@@ -1,0 +1,36 @@
+# Local data and generated copies that embed it
+/data/*
+!/data/README.md
+/dist/
+/private_workspace/
+/baselines/
+/reference/
+/templates/
+/MANIFEST.sha256
+
+# Test output and historical acceptance artifacts
+/qa/output/
+/qa/*regression*/
+*.log
+*.status
+*.exit
+
+# Local QA with recorded measurements or private workspace identifiers
+/qa/test105_edges.py
+/qa/test105_revision.py
+/qa/test107_fixed.py
+/qa/test107_release.py
+/qa/test108_e2e.py
+/qa/test108_scope.py
+
+# Local environments and caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+node_modules/
+.env
+.env.*
+.DS_Store
+Thumbs.db

@@ -1,0 +1,49 @@
+# Performance LAB
+
+Performance LAB 是推理性能测试的本地工作台，覆盖标准用例、测试设计、结果导入和模型性能基线。源码取自 V1.0.9.1 数据交付包，应用版本为 V1.0.9。
+
+## 目录结构
+
+| 路径 | 用途 |
+| --- | --- |
+| `src/` | 页面模板、样式、工作台与数据治理逻辑 |
+| `data/` | 本地构建数据的使用说明 |
+| `docs/` | 系统设计与数据契约 |
+| `qa/` | 现行浏览器回归、HTTP 与启动测试 |
+| `build.py` | 生成普通端和管理员端 HTML |
+| `start_local.py`、`start.bat`、`start.sh` | 启动本地工作台 |
+| `dist/` | 本地构建产物，由 Git 忽略 |
+
+## 构建和启动
+
+使用 Python 3.10 或更高版本，从工程根目录运行以下命令。将示例路径替换为原交付包内的 `data/` 目录。构建使用 Python 标准库。
+
+```text
+python build.py --data-dir "<原工程包的 data 目录>"
+python build.py --check --data-dir "<原工程包的 data 目录>"
+python start_local.py
+```
+
+本地服务地址为 [普通工作台](http://127.0.0.1:8765/) 和 [管理员工作台](http://127.0.0.1:8765/admin.html)。使用当前工作区时，沿用原浏览器和 `http://127.0.0.1:8765/`。浏览器工作区存放测试套和 Run，备份与恢复从管理员工作台进入。
+
+## 运行验收
+
+```text
+python -m pip install -r requirements-qa.txt
+python -m playwright install chromium
+python -X utf8 qa/test_port_restart.py
+python -X utf8 qa/test_http.py
+```
+
+测试使用临时端口或隔离浏览器。若复用本机浏览器程序，可将 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 设为 Chromium 或 Chrome 的可执行文件路径。运行下列浏览器回归前，将原交付包的 V1.0.3 和 V1.0.7 两份工作区 JSON 放入本地 `private_workspace/`。全量回归还需从本地交付目录补齐 `.gitignore` 列出的 6 个专用脚本。输出位于 `qa/output/`。
+
+```text
+python -X utf8 qa/test109_e2e.py
+python -X utf8 qa/run109_regression.py
+```
+
+## 数据和交付记录
+
+原交付包存放原始数据及导入记录、工作区快照、参考表格、模板示例和历史验收证据。两份应用构建数据也从原包读取，生成的两个 HTML 均包含历史数据。
+
+应用支持导出配置并回填结果。现场 AISBench 执行由已有测试流程负责。 [系统设计与数据契约](docs/系统设计与数据契约.md)
