@@ -1,0 +1,15 @@
+{
+	admin off
+	persist_config off
+}
+
+{$LAB_SITE:http://:8080} {
+	header X-Performance-LAB shared-single-operator
+	basic_auth {
+		lab {$LAB_GATEWAY_HASH}
+	}
+
+	reverse_proxy 127.0.0.1:{$LAB_EDITOR_PORT:8766} {
+		header_up -Authorization
+	}
+}

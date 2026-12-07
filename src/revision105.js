@@ -18,7 +18,7 @@ const validateBefore105=validateImport;validateImport=function(s,rows,file,hash)
 // A successful import is an irreversible lock even if the Run is later withdrawn/deleted.
 function historicalRuns105(){return [...DB.results,...(DB.trash||[]).flatMap(t=>t.type==='suite'?(t.payload.runs||[]):t.type==='run'&&t.payload.run?[t.payload.run]:[])];}
 function knownSuites105(){return [...DB.suites,...(DB.trash||[]).filter(t=>t.type==='suite'&&t.payload.suite).map(t=>t.payload.suite)];}
-function editBlock105(s){if(!s)return '测试套不存在';if(s.reconstructed)return '历史归集配置不完整，不可原位修改';if(historicalRuns105().some(r=>r.suiteId===s.id)||DB.imports.some(i=>i.suiteId===s.id&&Number(i.accepted)>0))return '曾成功导入测试结果，配置永久锁定';
+function editBlock105(s){if(!s)return '测试套不存在';if(s.reconstructed)return '历史归集配置不完整，不可原位修改';if(LAB_SHARED.isLocked(s.id)||historicalRuns105().some(r=>r.suiteId===s.id)||DB.imports.some(i=>i.suiteId===s.id&&Number(i.accepted)>0))return '曾成功导入测试结果，配置永久锁定';
  const groups=new Set(s.rows.map(c=>c.searchGroup).filter(Boolean));if(knownSuites105().some(other=>other.id!==s.id&&other.rows.some(c=>c.inheritGroup&&groups.has(c.inheritGroup))))return '存在引用本摸高组的补测/复测测试套；保护依赖，请复制为新套';return '';}
 function nextRevision105(s){const m=String(s.version||'1.0').match(/^(\d+)\.(\d+)$/);if(!m)throw Error('配置版本格式不支持，请复制为新测试套');return m[1]+'.'+(Number(m[2])+1);}
 function snapshot105(s){return clone({id:s.id,name:s.name,version:s.version,group:s.group,route:s.route,standard:s.standard,standardVersion:s.standardVersion,profile:s.profile,rows:s.rows,validation:s.validation,created:s.created,exported:!!s.exported,exportedAt:s.exportedAt||null,copyOf:s.copyOf||null});}

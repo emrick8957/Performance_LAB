@@ -83,3 +83,7 @@ th,td{padding:6px 8px}th .thsub{margin-top:1px}td .muted{margin-top:2px}.pill{pa
 .conf109-hint{background:var(--panel,#fff);border:1px solid #d8e2ed;border-radius:6px;padding:8px 10px;margin:0 0 10px;font-size:12px;line-height:1.6;color:#526275}.conf109-hint b{color:#243b55}.conf109-hint span{margin-left:8px;color:#66758a}.suite109-name{flex:1;min-width:0;width:100%;font-weight:500}.suite109-name+button{white-space:nowrap;flex-shrink:0}
 
 .conf109-fields .field label{display:flex;align-items:center;gap:6px}.conf109-fields .field label input[type="checkbox"]{width:auto;height:auto;min-height:0;margin:0;flex:none}
+
+body[data-shared-lab="public"] :is(button[data-v6="publish"], button[data-v6="publish-now"], button[data-v6="scan-confirm"], button[data-v6="scan-confirm-now"], button[data-lc="delete-suite"], button[data-lc="delete-run"], button[data-lc="delete-selected-suite"], button[data-lc="delete-selected-run"]) {
+  display: none !important;
+}

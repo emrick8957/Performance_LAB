@@ -1,0 +1,66 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string] $PythonExe,
+    [Parameter(Mandatory)] [string] $CaddyExe,
+    [Parameter(Mandatory)] [string] $Database,
+    [Parameter(Mandatory)] [string] $GatewayHashFile,
+    [string] $Site = 'http://:8080',
+    [int] $EditorPort = 8766,
+    [int] $AdminPort = 8767
+)
+
+$ErrorActionPreference = 'Stop'
+$appRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$pythonPath = (Resolve-Path -LiteralPath $PythonExe).Path
+$caddyPath = (Resolve-Path -LiteralPath $CaddyExe).Path
+$dbPath = (Resolve-Path -LiteralPath $Database).Path
+$configPath = Join-Path $PSScriptRoot 'Caddyfile'
+$hash = (Get-Content -LiteralPath $GatewayHashFile -Raw).Trim()
+if ($hash -notmatch '^\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}$') {
+    throw 'GatewayHashFile must contain a Caddy bcrypt hash.'
+}
+if ($EditorPort -eq $AdminPort) { throw 'The editor and the admin require separate ports.' }
+
+$logs = Join-Path (Split-Path -Parent $dbPath) ('logs-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+[IO.Directory]::CreateDirectory($logs) | Out-Null
+$env:LAB_SITE = $Site
+$env:LAB_GATEWAY_HASH = $hash
+$env:LAB_EDITOR_PORT = [string] $EditorPort
+$env:XDG_CONFIG_HOME = Join-Path $logs 'caddy-config'
+$env:XDG_DATA_HOME = Join-Path $logs 'caddy-data'
+
+& $caddyPath validate --config $configPath --adapter caddyfile
+if ($LASTEXITCODE) { throw 'Caddy configuration validation failed.' }
+
+$api = $null
+$gateway = $null
+try {
+    $apiArgs = '"{0}" --db "{1}" serve --editor-port {2} --admin-port {3}' -f (Join-Path $appRoot 'serve_shared.py'), $dbPath, $EditorPort, $AdminPort
+    $api = Start-Process -FilePath $pythonPath -ArgumentList $apiArgs -WorkingDirectory $appRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'api.log') -RedirectStandardError (Join-Path $logs 'api-error.log')
+    $ready = $false
+    foreach ($attempt in 1..40) {
+        if ($api.HasExited) { break }
+        try {
+            $ready = (Invoke-RestMethod -Uri "http://127.0.0.1:$AdminPort/healthz" -TimeoutSec 1).status -eq 'ok'
+            if ($ready) { break }
+        } catch {}
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $ready) { throw "API did not start. See $logs." }
+    $caddyArgs = 'run --config "{0}" --adapter caddyfile' -f $configPath
+    $gateway = Start-Process -FilePath $caddyPath -ArgumentList $caddyArgs -WorkingDirectory $appRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'caddy.log') -RedirectStandardError (Join-Path $logs 'caddy-error.log')
+    if ($gateway.WaitForExit(700)) { throw "Caddy did not start. See $logs." }
+    [pscustomobject] @{
+        Site = $Site
+        Administrator = "http://127.0.0.1:$AdminPort/admin.html"
+        ApiPid = $api.Id
+        GatewayPid = $gateway.Id
+        Logs = $logs
+    }
+} catch {
+    if ($gateway -and -not $gateway.HasExited) { $gateway.Kill() }
+    if ($api -and -not $api.HasExited) { $api.Kill() }
+    throw
+} finally {
+    Remove-Item Env:\LAB_GATEWAY_HASH -ErrorAction SilentlyContinue
+}

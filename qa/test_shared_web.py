@@ -1,0 +1,204 @@
+"""Exercise the real Caddy, two independent browsers and local administration."""
+import base64
+from contextlib import ExitStack
+import csv
+from io import StringIO
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def free_ports():
+    with ExitStack() as stack:
+        listeners = [stack.enter_context(socket.socket()) for _ in range(3)]
+        for listener in listeners:
+            listener.bind(("127.0.0.1", 0))
+        return [item.getsockname()[1] for item in listeners]
+
+
+def ready(url, status, processes):
+    for _ in range(70):
+        if any(p.poll() is not None for p in processes):
+            raise AssertionError("A test service exited")
+        try:
+            with urlopen(url, timeout=1) as response:
+                if response.status == status:
+                    return
+        except HTTPError as error:
+            if error.code == status:
+                return
+        except URLError:
+            pass
+        time.sleep(0.1)
+    raise AssertionError(f"Service not ready: {url}")
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def hit(page, action, key=None, area="#content"):
+    selector = f'{area} button[data-v6="{action}"]'
+    if key is not None:
+        selector += f'[data-key="{key}"]'
+    page.locator(selector).first.click()
+
+
+def nav(page, view):
+    page.locator(f'.nav[data-view="{view}"]').click()
+
+
+def open_suite(page, suite_id):
+    nav(page, "results")
+    hit(page, "open-suite", suite_id)
+
+
+def test_browser(site, local, credentials, engine):
+    issues = []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=engine, headless=True,
+                                     args=["--no-sandbox", "--disable-dev-shm-usage"])
+        first = browser.new_context(http_credentials=credentials, accept_downloads=True)
+        second = browser.new_context(http_credentials=credentials)
+        private = browser.new_context()
+        operator, viewer, admin = first.new_page(), second.new_page(), private.new_page()
+        for page in (operator, viewer, admin):
+            page.on("pageerror", lambda error: issues.append(str(error)))
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.set_default_timeout(10000)
+        for page in (operator, viewer):
+            assert page.goto(site).ok
+            assert page.evaluate("LAB_SHARED.publicEntry && DB.suites.length===0")
+            assert page.locator('a[href="admin.html"]').count() == 0
+
+        nav(operator, "design")
+        hit(operator, "new-draft")
+        hit(operator, "next")
+        hit(operator, "next")
+        operator.locator("#w-product_combination").select_option("双机灵衢")
+        for _ in range(4):
+            hit(operator, "next")
+        operator.locator("#suite109-ASCEND_NATIVE").fill("QA shared native")
+        operator.locator("#suite109-MA_SERVICE").fill("QA shared MA")
+        hit(operator, "create-suite")
+        assert operator.evaluate("DB.suites.length") == 2, operator.locator("#toast").inner_text()
+        suite_id = operator.evaluate("DB.suites[0].id")
+        viewer.reload()
+        assert viewer.evaluate("DB.suites.length") == 2
+
+        nav(operator, "suites")
+        operator.locator(f'button[data-rev105="edit"][data-key="{suite_id}"]').first.click()
+        operator.locator('input[data-edit="seed"]').first.fill("123")
+        operator.locator('input[data-edit="seed"]').first.dispatch_event("change")
+        hit(operator, "next")
+        hit(operator, "next")
+        operator.locator("#edit105-reason").fill("QA shared revision")
+        operator.locator('button[data-rev105="save"]').click()
+        state = operator.evaluate("(id)=>suiteOf(id)", suite_id)
+        assert state["version"] == "1.1", operator.locator("#toast").inner_text()
+        assert state["rows"][0]["seed"] == 123
+        viewer.reload()
+        assert viewer.evaluate("(id)=>suiteOf(id).version", suite_id) == "1.1"
+
+        open_suite(operator, suite_id)
+        row = state["rows"][0]
+        fingerprint = operator.evaluate("(id)=>PL105.fingerprint(id)", suite_id)
+        payload = {"runtime_name": row["name"], "case_id": row["case_id"], "run_id": "QA-shared-run",
+                   "suite_id": suite_id, "config_version": state["version"], "config_fingerprint": fingerprint,
+                   "actual_input": row["input_len"], "actual_output": row["output_len"], "total_req": row["data_num"],
+                   "max_concurrency": row["concurrency"], "request_rate": row["request_rate"],
+                   "ttft_avg_ms": 3500, "tpot_avg_ms": 15, "qps": 2.2, "output_tps": 2200}
+        stream = StringIO()
+        writer = csv.DictWriter(stream, fieldnames=payload)
+        writer.writeheader()
+        writer.writerow(payload)
+        operator.locator("#result-file").set_input_files(
+            {"name": "QA-shared.csv", "mimeType": "text/csv", "buffer": stream.getvalue().encode()})
+        operator.wait_for_function("importStage!==null")
+        assert operator.evaluate("importStage.preview[0].valid"), operator.evaluate("importStage.preview")
+        hit(operator, "commit-import")
+        assert operator.evaluate("DB.results.length") == 1, operator.locator("#toast").inner_text()
+        assert operator.evaluate("(id)=>PL105.lock(id)", suite_id)
+        assert operator.evaluate("baselineTable103().length") == 0
+        run_id = operator.evaluate("DB.results[0].id")
+        viewer.reload()
+        assert viewer.evaluate("DB.results.length===1 && baselineTable103().length===0")
+        print("PASS real HTTP two browsers: dual-path freeze, revision, versioned CSV, lock, shared data", flush=True)
+
+        assert admin.goto(local + "/index.html").ok
+        open_suite(admin, suite_id)
+        hit(admin, "publish")
+        hit(admin, "publish-now", area="#drawerfoot")
+        assert admin.evaluate("baselineTable103().length") == 1, admin.locator("#toast").inner_text()
+        viewer.reload()
+        assert viewer.evaluate("baselineTable103().length") == 1
+        assert admin.goto(local + "/admin.html").ok
+        admin.evaluate("(id)=>lcAsk('withdraw',[id])", run_id)
+        admin.locator("#lc-reason").fill("QA shared withdrawal")
+        admin.locator('button[data-lc="confirm-lc"]').click()
+        viewer.reload()
+        assert viewer.evaluate("DB.results.length===1 && baselineTable103().length===0")
+        assert not issues, issues
+        print("PASS only local publish and withdrawal update the public baseline; original Run retained", flush=True)
+        browser.close()
+
+
+def main():
+    caddy = Path(os.environ["LAB_QA_CADDY"])
+    engine = os.environ["PLAYWRIGHT_CHROMIUM_EXECUTABLE"]
+    gateway_port, editor_port, admin_port = free_ports()
+    site, local = f"http://127.0.0.1:{gateway_port}", f"http://127.0.0.1:{admin_port}"
+    username, password = "lab", "QA-only-shared-gateway-password"
+    hashed = subprocess.check_output([str(caddy), "hash-password", "--plaintext", password], text=True).strip()
+    env = {**os.environ, "LAB_SITE": site, "LAB_GATEWAY_HASH": hashed, "LAB_EDITOR_PORT": str(editor_port)}
+    headers = {"Authorization": "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()}
+    with TemporaryDirectory() as directory, ExitStack() as stack:
+        env.update(XDG_CONFIG_HOME=directory, XDG_DATA_HOME=directory)
+        api_log = stack.enter_context(open(Path(directory) / "api.log", "w+b"))
+        gateway_log = stack.enter_context(open(Path(directory) / "gateway.log", "w+b"))
+        backend = subprocess.Popen([sys.executable, "-X", "utf8", str(ROOT / "serve_shared.py"),
+                                    "--db", str(Path(directory) / "test.sqlite"), "serve",
+                                    "--editor-port", str(editor_port), "--admin-port", str(admin_port)],
+                                   stdout=api_log, stderr=subprocess.STDOUT)
+        stack.callback(stop, backend)
+        gateway = subprocess.Popen([str(caddy), "run", "--config", str(ROOT / "deploy/Caddyfile"), "--adapter", "caddyfile"],
+                                   env=env, stdout=gateway_log, stderr=subprocess.STDOUT)
+        stack.callback(stop, gateway)
+        try:
+            ready(local + "/healthz", 200, (backend, gateway))
+            ready(site, 401, (backend, gateway))
+            for path in ("/admin.html", "/workspace.sqlite", "/private_workspace/backup.json"):
+                try:
+                    urlopen(Request(site + path, headers=headers), timeout=3).close()
+                except HTTPError as error:
+                    assert error.code == 404, (path, error.code)
+                else:
+                    raise AssertionError(f"Unexpected public access: {path}")
+            print("PASS Caddy denies unauthenticated clients and serves no private routes", flush=True)
+            test_browser(site, local, {"username": username, "password": password}, engine)
+        except Exception:
+            for log in (api_log, gateway_log):
+                log.flush()
+                log.seek(0)
+                print(log.read().decode("utf-8", errors="replace"), file=sys.stderr)
+            raise
+
+
+if __name__ == "__main__":
+    main()

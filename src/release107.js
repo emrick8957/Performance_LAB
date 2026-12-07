@@ -7,6 +7,7 @@ const go107Before=go;
 go=function(v){
  if(['multimodal','prediction'].includes(v))v='overview';
  if(isManaged107(v)){
+  if(LAB_SHARED.publicEntry){toast('此入口仅在本机管理员工作台可用');return;}
   if(!LC_ADMIN){navigate107(true,v,v==='matrix'&&S.q?{case:S.q}:{});return;}
   lcAdminTab=v;S.view=v;lcSelected.clear();ui104Reset=true;render();window.scrollTo(0,0);return;
  }
@@ -17,8 +18,8 @@ const shell107Before=lcAdminShell;
 lcAdminShell=function(){
  shell107Before();const side=document.querySelector('.side'),foot=side.querySelector('.sidefoot');
  foot.insertAdjacentHTML('beforebegin',`<div class="navgroup">测试规划与规范</div>${['matrix','rules'].map(k=>`<button class="nav ${lcAdminTab===k?'active':''}" data-lc="admin-tab" data-key="${k}"><span class="navico">${k==='matrix'?'▦':'◉'}</span>${MANAGED107[k]}</button>`).join('')}<div class="navgroup">评审与证据</div><button class="nav ${lcAdminTab==='review'?'active':''}" data-lc="admin-tab" data-key="review"><span class="navico">◎</span>原型评审说明</button>`);
- foot.innerHTML='V1.0.9 · 管理员控制台<br>仅本地前端隔离，未实现身份认证<br><a class="entry107" href="index.html">返回正常工作台 ↗</a>';
- document.querySelector('.topright').innerHTML='<span>本地管理员入口（未鉴权）</span><a class="entry107" href="index.html">正常工作台 ↗</a>';
+ foot.innerHTML='V1.0.9 · 管理员控制台<br>'+(LAB_SHARED.mode?'仅本机回环入口':'仅本地前端隔离，未实现身份认证')+'<br><a class="entry107" href="index.html">返回正常工作台 ↗</a>';
+ document.querySelector('.topright').innerHTML='<span>'+(LAB_SHARED.mode?'本机管理员控制台':'本地管理员入口（未鉴权）')+'</span><a class="entry107" href="index.html">正常工作台 ↗</a>';
 };
 const adminRender107Before=lcAdminRender;
 lcAdminRender=function(){
