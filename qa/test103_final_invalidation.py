@@ -25,7 +25,7 @@ with sync_playwright() as pw:
  def pub():
   hit('publish');p.locator('button[data-v6="publish-now"]').click()
  def fixture(s,c,run,tp=18,tt=3500,qps=3.0,missing=False):
-  r={'runtime_name':c['name'],'case_id':c['case_id'],'run_id':run,'route':s['route'],'actual_input':c['input_len'],'actual_output':c['output_len'],'total_req':c['data_num'],'max_concurrency':c['concurrency'],'request_rate':c['request_rate'],'ttft_p90_ms':tt,'tpot_p90_ms':tp,'ttft_avg_ms':tt*.9,'tpot_avg_ms':tp*.9,'qps':qps,'output_tps':qps*c['output_len'],'success_rate':1,'joint_slo_rate':.95,'actual_cache_rate':0 if c['target_cache']==0 else .9,'e2e':c['data_num']/qps}
+  r={'runtime_name':c['name'],'case_id':c['case_id'],'run_id':run,'route':s['route'],'actual_input':c['input_len'],'actual_output':c['output_len'],'total_req':c['data_num'],'max_concurrency':c['concurrency'],'request_rate':c['request_rate'],'ttft_p90_ms':tt,'tpot_p90_ms':tp,'ttft_avg_ms':tt*.9,'tpot_avg_ms':tp*.9,'qps':qps,'output_tps':qps*c['output_len'],'success_rate':1,'joint_slo_rate':.95,'actual_cache_rate':.42,'e2e':c['data_num']/qps}
   if missing:r.pop('joint_slo_rate')
   return r
  assert get('PL07.visibleCount')==0 and get('PL07.historyCount')==626
@@ -56,7 +56,7 @@ with sync_playwright() as pw:
  with p.expect_download() as d:hit('result-template-xlsx')
  d.value.save_as(out/'V1.0.3_摸高回填模板示例.xlsx')
  with p.expect_download() as d:hit('result-template')
- d.value.save_as(out/'V1.0.3_摸高回填模板示例.csv');hdr=list(csv.reader(io.StringIO((out/'V1.0.3_摸高回填模板示例.csv').read_text(encoding='utf-8-sig'))))[0];assert len(hdr)==54 and '摸高组ID' in hdr
+ d.value.save_as(out/'V1.0.3_摸高回填模板示例.csv');hdr=list(csv.reader(io.StringIO((out/'V1.0.3_摸高回填模板示例.csv').read_text(encoding='utf-8-sig'))))[0];assert len(hdr)==53 and '公共前缀比例(0-1)' in hdr and '目标缓存条件(%)' not in hdr and '摸高组ID' in hdr
  rs=[]
  for c in native['rows']:
   if c['case_id']!='C03':continue

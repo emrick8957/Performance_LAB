@@ -18,7 +18,7 @@ const shell107Before=lcAdminShell;
 lcAdminShell=function(){
  shell107Before();const side=document.querySelector('.side'),foot=side.querySelector('.sidefoot');
  foot.insertAdjacentHTML('beforebegin',`<div class="navgroup">测试规划与规范</div>${['workloads','matrix','rules'].map(k=>`<button class="nav ${lcAdminTab===k?'active':''}" data-lc="admin-tab" data-key="${k}"><span class="navico">${k==='matrix'?'▦':'◉'}</span>${MANAGED107[k]}</button>`).join('')}<div class="navgroup">评审与证据</div><button class="nav ${lcAdminTab==='review'?'active':''}" data-lc="admin-tab" data-key="review"><span class="navico">◎</span>原型评审说明</button>`);
- foot.innerHTML='V1.0.9 · 管理员控制台<br>'+(LAB_SHARED.mode?'仅本机回环入口':'仅本地前端隔离，未实现身份认证')+'<br><a class="entry107" href="index.html">返回正常工作台 ↗</a>';
+ foot.innerHTML='V1.0.9.2 · 管理员控制台<br>'+(LAB_SHARED.mode?'仅本机回环入口':'仅本地前端隔离，未实现身份认证')+'<br><a class="entry107" href="index.html">返回正常工作台 ↗</a>';
  document.querySelector('.topright').innerHTML='<span>'+(LAB_SHARED.mode?'本机管理员控制台':'本地管理员入口（未鉴权）')+'</span><a class="entry107" href="index.html">正常工作台 ↗</a>';
 };
 const adminRender107Before=lcAdminRender;
@@ -26,7 +26,7 @@ lcAdminRender=function(){
  if(!isManaged107(lcAdminTab)){S.view='overview';adminRender107Before();return;}
  S.view=lcAdminTab;lcAdminShell();$('crumb').textContent='管理员控制台 / '+MANAGED107[lcAdminTab];
  const f={workloads:renderWorkloadAdmin,matrix:renderMatrix6,rules:renderRules,review:renderReview6};$('content').innerHTML=f[lcAdminTab]();
- if(lcAdminTab==='review'){const d=$('content').querySelector('.desc');if(d)d.textContent='数据来源、执行边界、评审记录及工作区备份与恢复。';}
+ if(lcAdminTab==='review'){const d=$('content').querySelector('.desc');if(d)d.textContent='数据来源、执行边界、评审记录及工作区备份与恢复。';$('content').insertAdjacentHTML('beforeend',section('历史 CONF 前缀证据','<div class="field"><label for="archived-prefix-conf">选择与历史测试套同版本的完整配置包（ZIP）</label><input id="archived-prefix-conf" type="file" accept=".zip"></div>'));}
 };
 const render107Before=render;
 render=function(){render107Before();if(!LC_ADMIN){for(const b of document.querySelectorAll('#content [data-action="case-to-matrix"],#content [data-view="matrix"],#drawerbody [data-action="case-to-matrix"],#drawerfoot [data-action="case-to-matrix"]'))b.textContent='管理员控制台 · 查看补测';}};

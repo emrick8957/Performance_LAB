@@ -177,7 +177,11 @@ def main():
                                     "--editor-port", str(editor_port), "--admin-port", str(admin_port)],
                                    stdout=api_log, stderr=subprocess.STDOUT)
         stack.callback(stop, backend)
-        gateway = subprocess.Popen([str(caddy), "run", "--config", str(ROOT / "deploy/Caddyfile"), "--adapter", "caddyfile"],
+        config = Path(directory) / "Caddyfile"
+        template = (ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+        config.write_text(template.replace("{$LAB_SITE:http://:8080} {",
+                                           "{$LAB_SITE:http://:8080} {\n\tbind 127.0.0.1"), encoding="utf-8")
+        gateway = subprocess.Popen([str(caddy), "run", "--config", str(config), "--adapter", "caddyfile"],
                                    env=env, stdout=gateway_log, stderr=subprocess.STDOUT)
         stack.callback(stop, gateway)
         try:

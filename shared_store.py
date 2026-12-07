@@ -78,9 +78,10 @@ def validate_workload_catalog(catalog):
         for field in ("input", "output"):
             if type(definition.get(field)) is not int or not 0 < definition[field] <= 2**53 - 1:
                 raise InvalidWorkspace("Token 须为正整数")
-        cache, ttft = definition.get("cache"), definition.get("ttft")
-        if not number(cache) or not 0 <= cache <= 100 or (ttft is not None and (not number(ttft) or ttft <= 0)):
-            raise InvalidWorkspace("缓存目标或 TTFT 格式无效")
+        field, upper = ("prefix_ratio", 1) if "prefix_ratio" in definition else ("cache", 100)
+        ratio, ttft = definition.get(field), definition.get("ttft")
+        if not number(ratio) or not 0 <= ratio <= upper or (ttft is not None and (not number(ttft) or ttft <= 0)):
+            raise InvalidWorkspace("公共前缀比例或 TTFT 格式无效")
         phases = definition.get("phases")
         if not isinstance(phases, list) or not phases or phases != [p for p in WORKLOAD_PHASE_CASES if p in phases]:
             raise InvalidWorkspace("派生阶段无效")
@@ -322,7 +323,24 @@ def check_editor_imports(before, after):
         additions.setdefault(batch["id"], []).append(run)
     for key in batches.keys() - old_batches.keys():
         rows = additions.get(key, [])
-        if (not rows or batches[key].get("accepted") != len(rows)
+        batch = batches[key]
+        if not rows and batch.get("accepted") == 0 and batch.get("suiteId") in old_suites:
+            issues = batch.get("issues")
+            checks = batch.get("prefixVerifications")
+            if isinstance(checks, list) and checks and all(
+                isinstance(check, dict) and isinstance(check.get("raw"), dict)
+                and check.get("identity") in known_identities
+                and check.get("version") == suites[batch["suiteId"]].get("version")
+                for check in checks
+            ):
+                continue
+            if isinstance(issues, list) and any(
+                isinstance(issue, dict) and isinstance(issue.get("prefixConflict"), dict)
+                and isinstance(issue.get("raw"), dict) and issue.get("valid") is False
+                for issue in issues
+            ):
+                continue
+        if (not rows or batch.get("accepted") != len(rows)
                 or len({run["configFingerprint"] for run in rows}) != 1):
             raise InvalidWorkspace("导入批次与有效 Run 数量或配置不一致")
 
@@ -415,6 +433,8 @@ class WorkspaceStore:
             if admin:
                 state = dict(submitted)
             else:
+                if submitted.get("prefixConfEvidence") != current.get("prefixConfEvidence"):
+                    raise ForbiddenChange("历史 CONF 证据仅可从本机管理入口登记")
                 if submitted.get("workloadCatalog") != current.get("workloadCatalog"):
                     raise ForbiddenChange("基础负载库仅可从本机管理入口修改")
                 if (submitted["seq"] < previous["seq"]

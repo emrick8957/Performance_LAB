@@ -25,6 +25,11 @@ function workloadSlots(phases) {
     ([phase, prefix, targets, mechanism]) => targets.map(tpot => ({phase, prefix, tpot, mechanism})));
 }
 
+function catalogDefinitionPrefix(definition) {
+  return Object.hasOwn(definition,'prefix_ratio')
+    ? prefixRatio(definition.prefix_ratio) : legacyPrefixPercent(definition.cache);
+}
+
 function catalogCaseDefinition(definition, slot, id) {
   const pureP = slot.prefix === 'P';
   const pureD = slot.prefix === 'D';
@@ -36,7 +41,7 @@ function catalogCaseDefinition(definition, slot, id) {
     '测试方式':slot.phase,
     '输入Token':definition.input,
     '实际输出目标':pureP ? 1 : definition.output,
-    '目标缓存条件(%)':pureD ? 100 : definition.cache,
+    prefix_ratio:pureD ? null : catalogDefinitionPrefix(definition),
     'TTFT上限(s)':pureD ? null : definition.ttft,
     'TPOT上限(ms)':slot.tpot,
     '主执行机制':slot.mechanism,
@@ -56,9 +61,9 @@ function catalogWorkload(definition) {
     '名称':definition.name,
     '输入Token':definition.input,
     '输出Token':definition.output,
-    '目标复用率(%)':definition.cache,
+    prefix_ratio:catalogDefinitionPrefix(definition),
     'TTFT上限(s)':definition.ttft,
-    '缓存构造原则':'按目标设计前缀条件，实际复用率独立测量',
+    '缓存构造原则':'按公共前缀比例构造输入',
     '适用条件':definition.conditions,
     '依据及边界':'管理员录入，待测试',
     workloadRevision:definition.revision,
@@ -69,13 +74,16 @@ function catalogWorkload(definition) {
 function workloadCatalogView() {
   const state = workloadCatalog();
   if (workloadViewCache?.state === state) return workloadViewCache;
-  const byWorkload = new Map(D.workloads.map(w => [w['基础负载ID'], w]));
+  const originalWorkloads = new Map(D.workloads.map(({['目标复用率(%)']:percent, ...workload}) => [
+    workload['基础负载ID'], {...workload, prefix_ratio:legacyPrefixPercent(percent)},
+  ]));
+  const byWorkload = new Map(originalWorkloads);
   const latest = new Map(state.definitions.map(definition => [definition.id, definition]));
   for (const definition of latest.values()) byWorkload.set(definition.id, catalogWorkload(definition));
-  const cases = new Map(Object.entries(caseBy));
-  const workloadByCase = new Map(D.cases.map(c => [
-    c['Case ID'], D.workloads.find(w => w['基础负载ID'] === c['基础负载ID']),
+  const cases = new Map(D.cases.map(({['目标缓存条件(%)']:unused, ...c}) => [
+    c['Case ID'], {...c, prefix_ratio:c['测试方式'] === '纯D' ? null : originalWorkloads.get(c['基础负载ID'])?.prefix_ratio ?? null},
   ]));
+  const workloadByCase = new Map(D.cases.map(c => [c['Case ID'], originalWorkloads.get(c['基础负载ID'])]));
   for (const definition of state.definitions) {
     const workload = catalogWorkload(definition);
     workloadSlots(definition.phases).forEach((slot, index) => {
@@ -121,8 +129,10 @@ function catalogDefaultSelection(ids) {
 
 function catalogMatrix(all = false) {
   const cases = catalogCases(all);
-  const ids = new Set(cases.map(c => c['Case ID']));
-  const rows = D.matrix.filter(row => ids.has(row['Case ID']));
+  const byId = new Map(cases.map(c => [c['Case ID'],c]));
+  const rows = D.matrix.filter(row => byId.has(row['Case ID'])).map(({['缓存目标(%)']:unused,...row}) => ({
+    ...row,[PREFIX_LABEL]:byId.get(row['Case ID']).prefix_ratio,
+  }));
   const models = [...new Set(D.matrix.map(row => row['模型']))];
   for (const c of cases.filter(c => c.workloadRevision)) {
     for (const model of models) rows.push({
@@ -131,7 +141,7 @@ function catalogMatrix(all = false) {
       '测试方式':c['测试方式'],
       '输入Token':c['输入Token'],
       '输出Token':c['实际输出目标'],
-      '缓存目标(%)':c['目标缓存条件(%)'],
+      [PREFIX_LABEL]:c.prefix_ratio,
       'TTFT(s)':c['TTFT上限(s)'],
       'TPOT(ms)':c['TPOT上限(ms)'],
       '同SLO候选记录数':0,
@@ -149,11 +159,14 @@ function catalogMatrix(all = false) {
 
 function catalogEditableValues(id) {
   const view = workloadCatalogView();
-  if (view.latest.has(id)) return view.latest.get(id);
+  if (view.latest.has(id)) {
+    const definition = view.latest.get(id);
+    return {...definition, prefix_ratio:catalogDefinitionPrefix(definition)};
+  }
   const w = view.allWorkloads.find(w => w['基础负载ID'] === id);
-  if (!w) return {name:'', input:null, output:1024, cache:0, ttft:null, phases:['完整PD'], conditions:''};
+  if (!w) return {name:'', input:null, output:1024, prefix_ratio:0, ttft:null, phases:['完整PD'], conditions:''};
   return {
-    name:w['名称'] || '', input:w['输入Token'], output:w['输出Token'], cache:w['目标复用率(%)'],
+    name:w['名称'] || '', input:w['输入Token'], output:w['输出Token'], prefix_ratio:w.prefix_ratio,
     ttft:w['TTFT上限(s)'], phases:workloadPhases.map(([phase]) => phase).filter(
       phase => D.cases.some(c => c['基础负载ID'] === id && c['测试方式'] === phase)),
     conditions:w['适用条件'] || '',
@@ -166,11 +179,11 @@ function nextCatalogId(prefix, ids) {
 }
 
 function validateCatalogValues(values) {
-  const {name,input,output,cache,ttft,phases,conditions} = values;
+  const {name,input,output,ttft,phases,conditions} = values;
   if (typeof name !== 'string' || name.length > 80 || typeof conditions !== 'string' || conditions.length > 500)
     throw Error('名称最多80字，适用条件最多500字');
   if (![input,output].every(n => Number.isSafeInteger(n) && n > 0)) throw Error('输入和输出 Token 须为正整数');
-  if (!Number.isFinite(cache) || cache < 0 || cache > 100) throw Error('缓存复用目标须在 0% 到 100% 之间');
+  if (catalogDefinitionPrefix(values) === null) throw Error('公共前缀比例须在 0 到 1 之间');
   if (ttft !== null && (!Number.isFinite(ttft) || ttft <= 0 || ttft > Number.MAX_SAFE_INTEGER)) throw Error('TTFT 须为正数，也可留空待标定');
   const phaseNames = workloadPhases.map(([phase]) => phase);
   if (!Array.isArray(phases) || !phases.length || phases.join() !== phaseNames.filter(phase => phases.includes(phase)).join())
@@ -231,7 +244,7 @@ function renderWorkloadAdmin() {
   const controls = !lcStorageOK ? note('当前工作区不可写，请使用本地 HTTP 管理入口。','warning') : '';
   return head('基础负载库','维护负载参数和派生评价点。','<button class="primary" data-workload="new">新增基础负载</button>')
     + controls + section('基础负载', '<div class="tablewrap"><table><thead><tr>'
-    + ['编号','名称','输入 / 输出 (Token)','缓存目标','TTFT (s)','现行修订','派生评价点','操作'].map(label => th(label)).join('')
+    + ['编号','名称','输入 / 输出 (Token)',PREFIX_LABEL,'TTFT (s)','现行修订','派生评价点','操作'].map(label => th(label)).join('')
     + '</tr></thead><tbody>' + allWorkloads.map(w => {
       const id = w['基础负载ID'];
       const stopped = disabled.has(id);
@@ -239,7 +252,7 @@ function renderWorkloadAdmin() {
       const edit = id === 'W07' ? '' : '<button data-workload="edit" data-key="'+id+'">编辑</button>';
       return '<tr><td>'+id+'</td><td>'+esc(w['名称'] || '—')+'</td><td>'
         +(w['动态负载'] ? '动态最长' : fmt(w['输入Token'],0))+' / '+fmt(w['输出Token'],0)+'</td>'
-        +'<td>'+fmt(w['目标复用率(%)'])+'%</td><td>'+(w['TTFT上限(s)'] == null ? '待标定' : fmt(w['TTFT上限(s)']))+'</td>'
+        +'<td>'+showPrefixRatio(w.prefix_ratio)+'</td><td>'+(w['TTFT上限(s)'] == null ? '待标定' : fmt(w['TTFT上限(s)']))+'</td>'
         +'<td>'+String(w.workloadRevision || 1)+'</td><td>'+(stopped ? '已停用' : esc(ids))+'</td>'
         +'<td><div class="row">'+edit+'<button data-workload="copy" data-key="'+id+'">复制</button>'
         +'<button data-workload="'+(stopped ? 'enable' : 'disable')+'" data-key="'+id+'">'+(stopped ? '启用' : '停用')+'</button></div></td></tr>';
@@ -261,7 +274,7 @@ function openWorkloadEditor(id, copyFrom, previous = null) {
       +workloadInput('name','名称',name,'text','maxlength="80"')
       +workloadInput('input','输入 Token',input,'number','min="1" step="1"')
       +workloadInput('output','输出 Token',values.output,'number','min="1" step="1"')
-      +workloadInput('cache','缓存复用目标 (%)',values.cache,'number','min="0" max="100" step="any"')
+      +workloadInput('prefix_ratio',PREFIX_LABEL,values.prefix_ratio,'number','min="0" max="1" step="any"')
       +workloadInput('ttft','TTFT 目标 (s)',values.ttft,'number','min="0" step="any" placeholder="待标定"')
       +'</div><fieldset><legend>派生方式</legend><div class="row">'
       +workloadPhases.map(([phase]) => '<label class="inline-check"><input type="checkbox" name="phases" value="'+phase+'"'
@@ -279,7 +292,7 @@ function previewWorkload() {
   const numeric = key => String(form.get(key)).trim() === '' ? null : Number(form.get(key));
   const values = {
     name:String(form.get('name')).trim(), input:numeric('input'), output:numeric('output'),
-    cache:numeric('cache'), ttft:numeric('ttft'), phases:form.getAll('phases'),
+    prefix_ratio:numeric('prefix_ratio'), ttft:numeric('ttft'), phases:form.getAll('phases'),
     conditions:String(form.get('conditions')).trim(),
   };
   const id = editor.dataset.key;
@@ -289,7 +302,7 @@ function previewWorkload() {
     const old = id ? catalogEditableValues(id) : null;
     const format = (v, unit) => v == null ? '待标定' : fmt(v)+unit;
     const fields = [['输入 / 输出 Token',v => fmt(v.input,0)+' / '+fmt(v.output,0)],
-      ['缓存目标',v => format(v.cache,'%')],['TTFT',v => format(v.ttft,' s')]];
+      [PREFIX_LABEL,v => showPrefixRatio(v.prefix_ratio)],['TTFT',v => format(v.ttft,' s')]];
     const comparison = kv(fields.map(([label, display]) => [label, (old ? display(old)+' → ' : '')+display(definition)]));
     openDrawer('确认 '+definition.id+' · 修订 '+definition.revision,'保存后供新建测试套选用',
       comparison + kv(workloadSlots(definition.phases).map((slot,i) => [definition.caseIds[i],slot.phase+(slot.tpot ? ' · TPOT '+slot.tpot+' ms' : '')]))

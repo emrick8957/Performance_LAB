@@ -36,9 +36,8 @@ const validateBefore106=validateRows;validateRows=function(rows,profile=W){let v
  if(JSON.stringify(canonical105(plan))!==JSON.stringify(canonical105(Object.fromEntries(Object.keys(plan).map(k=>[k,m[k]])))))push(v.errors,'有效上下文/预留/用途已变，请重新生成W07；禁止静默覆盖');
  if(!Number.isSafeInteger(m.targetInput)||m.targetInput<=0||m.targetInput>m.boundaryInput||r.input_len!==m.targetInput||m.purpose==='max'&&m.targetInput!==m.boundaryInput)push(v.errors,'W07输入必须匹配冻结长度；变更容量后重新生成');
  let out=r.phase==='纯P'?1:1024;if(r.output_len!==out||r.input_len+1024+m.reserve>m.effectiveContext)push(v.errors,'输出目标或模板预留超出最长序列预算');
- if(r.phase!=='纯D'&&(r.target_cache!==0||r.dataset_type!=='normal'||r.prefix_ratio!==0||r.prefix_num!==0||r.prefix_test!==false))push(v.errors,'W07完整PD/纯P必须保持0%共享前缀构造');
+ if(r.phase!=='纯D'&&(r.dataset_type!=='normal'||r.prefix_ratio!==0||r.prefix_num!==0||r.prefix_test!==false))push(v.errors,'W07 完整 PD / 纯 P 须使用公共前缀比例 0');
  if(r.phase==='纯D'&&(profile.dMechanism!=='D-REAL-KV'||profile.maxSequenceKVConfirmed!=='confirmed'))push(v.pending,'最长序列真实KV就绪/隔离机制未确认');
- if(r.phase==='纯D'&&r.target_cache!==100)push(v.errors,'纯D须保留KV就绪目标100%（非前缀命中率）');
  if(profile.mode==='slo'&&r.phase!=='纯D'&&(!finite(r.ttft)||r.ttft<=0))push(v.errors,'W07固定SLO须填写已标定TTFT');
  if(m.purpose==='probe'&&(profile.mode!=='fixed'||r.phase==='纯D'||r.concurrency!==1||r.request_rate!==0||r.data_num!==8||r.repeat!==1||!maxProbeLevels106(m.boundaryInput).includes(r.input_len)))push(v.errors,'边界探索仅固定负载、C=1、N=8、R=0、repeat=1及计划长度档位');
  if(!['max','probe'].includes(m.purpose))push(v.errors,'未知最长序列用途');
