@@ -1,0 +1,351 @@
+// Standard workload revisions. The bundled evidence and Case definitions remain read-only.
+const workloadPhases = [
+  ['完整PD', 'C', [20, 50], 'PD-E2E'],
+  ['纯P', 'P', [null], 'P-ISO'],
+  ['纯D', 'D', [20, 50], 'D-REAL-KV'],
+];
+const emptyWorkloadCatalog = {version:1, definitions:[], disabled:[]};
+let workloadViewCache;
+
+function workloadCatalog() {
+  return DB.workloadCatalog || emptyWorkloadCatalog;
+}
+
+function numberSuffix(id) {
+  return Number(id.slice(1));
+}
+
+function compareCatalogCases(a, b) {
+  const phaseIndex = c => workloadPhases.findIndex(([phase]) => phase === c['测试方式']);
+  return phaseIndex(a) - phaseIndex(b) || numberSuffix(a['Case ID']) - numberSuffix(b['Case ID']);
+}
+
+function workloadSlots(phases) {
+  return workloadPhases.filter(([phase]) => phases.includes(phase)).flatMap(
+    ([phase, prefix, targets, mechanism]) => targets.map(tpot => ({phase, prefix, tpot, mechanism})));
+}
+
+function catalogCaseDefinition(definition, slot, id) {
+  const pureP = slot.prefix === 'P';
+  const pureD = slot.prefix === 'D';
+  const original = D.cases.find(c => c['基础负载ID'] === definition.id
+    && c['测试方式'] === slot.phase && c['TPOT上限(ms)'] === slot.tpot);
+  return {
+    'Case ID':id,
+    '基础负载ID':definition.id,
+    '测试方式':slot.phase,
+    '输入Token':definition.input,
+    '实际输出目标':pureP ? 1 : definition.output,
+    '目标缓存条件(%)':pureD ? 100 : definition.cache,
+    'TTFT上限(s)':pureD ? null : definition.ttft,
+    'TPOT上限(ms)':slot.tpot,
+    '主执行机制':slot.mechanism,
+    '正式统计口径':'P90（请求级）',
+    '寻优目标':pureP ? '输入有效吞吐' : '输出有效吞吐',
+    '首批优先级':original?.['首批优先级'] || 'P1',
+    '路径适用':'两路径均需能力核验',
+    '设计状态':'用户配置，待测试',
+    workloadRevision:definition.revision,
+    source_type:'DERIVED',
+  };
+}
+
+function catalogWorkload(definition) {
+  return {
+    '基础负载ID':definition.id,
+    '名称':definition.name,
+    '输入Token':definition.input,
+    '输出Token':definition.output,
+    '目标复用率(%)':definition.cache,
+    'TTFT上限(s)':definition.ttft,
+    '缓存构造原则':'按目标设计前缀条件，实际复用率独立测量',
+    '适用条件':definition.conditions,
+    '依据及边界':'管理员录入，待测试',
+    workloadRevision:definition.revision,
+    source_type:'USER_INPUT',
+  };
+}
+
+function workloadCatalogView() {
+  const state = workloadCatalog();
+  if (workloadViewCache?.state === state) return workloadViewCache;
+  const byWorkload = new Map(D.workloads.map(w => [w['基础负载ID'], w]));
+  const latest = new Map(state.definitions.map(definition => [definition.id, definition]));
+  for (const definition of latest.values()) byWorkload.set(definition.id, catalogWorkload(definition));
+  const cases = new Map(Object.entries(caseBy));
+  const workloadByCase = new Map(D.cases.map(c => [
+    c['Case ID'], D.workloads.find(w => w['基础负载ID'] === c['基础负载ID']),
+  ]));
+  for (const definition of state.definitions) {
+    const workload = catalogWorkload(definition);
+    workloadSlots(definition.phases).forEach((slot, index) => {
+      const id = definition.caseIds[index];
+      cases.set(id, catalogCaseDefinition(definition, slot, id));
+      workloadByCase.set(id, workload);
+    });
+  }
+  const disabled = new Set(state.disabled);
+  const allCases = [...cases.values()].sort(compareCatalogCases);
+  const activeCases = allCases.filter(c => {
+    const id = c['基础负载ID'];
+    const revision = latest.get(id);
+    return !disabled.has(id) && (revision ? c.workloadRevision === revision.revision : !c.workloadRevision);
+  });
+  workloadViewCache = {state, latest, disabled, cases, workloadByCase, activeCases, allCases, allWorkloads:[...byWorkload.values()]};
+  return workloadViewCache;
+}
+
+function catalogCases(all = false) {
+  const view = workloadCatalogView();
+  return all ? view.allCases : view.activeCases;
+}
+
+function catalogCase(id) {
+  return workloadCatalogView().cases.get(id);
+}
+
+function catalogWorkloadForCase(id) {
+  return workloadCatalogView().workloadByCase.get(id);
+}
+
+function catalogDefaultSelection(ids) {
+  const active = catalogCases();
+  return ids.map(id => {
+    if (active.some(c => c['Case ID'] === id)) return id;
+    const previous = catalogCase(id);
+    return active.find(c => c['基础负载ID'] === previous?.['基础负载ID']
+      && c['测试方式'] === previous['测试方式']
+      && c['TPOT上限(ms)'] === previous['TPOT上限(ms)'])?.['Case ID'];
+  }).filter(Boolean);
+}
+
+function catalogMatrix(all = false) {
+  const cases = catalogCases(all);
+  const ids = new Set(cases.map(c => c['Case ID']));
+  const rows = D.matrix.filter(row => ids.has(row['Case ID']));
+  const models = [...new Set(D.matrix.map(row => row['模型']))];
+  for (const c of cases.filter(c => c.workloadRevision)) {
+    for (const model of models) rows.push({
+      '模型':model,
+      'Case ID':c['Case ID'],
+      '测试方式':c['测试方式'],
+      '输入Token':c['输入Token'],
+      '输出Token':c['实际输出目标'],
+      '缓存目标(%)':c['目标缓存条件(%)'],
+      'TTFT(s)':c['TTFT上限(s)'],
+      'TPOT(ms)':c['TPOT上限(ms)'],
+      '同SLO候选记录数':0,
+      '人工确认测试数':0,
+      '昇腾归集状态':'缺同SLO记录｜待补',
+      '来源记录':null,
+      'MA归集状态':'待补',
+      '正式基线':'未授予',
+      '下一步动作':'能力确认后补齐同SLO数据',
+      '优先级':c['首批优先级'],
+    });
+  }
+  return rows;
+}
+
+function catalogEditableValues(id) {
+  const view = workloadCatalogView();
+  if (view.latest.has(id)) return view.latest.get(id);
+  const w = view.allWorkloads.find(w => w['基础负载ID'] === id);
+  if (!w) return {name:'', input:null, output:1024, cache:0, ttft:null, phases:['完整PD'], conditions:''};
+  return {
+    name:w['名称'] || '', input:w['输入Token'], output:w['输出Token'], cache:w['目标复用率(%)'],
+    ttft:w['TTFT上限(s)'], phases:workloadPhases.map(([phase]) => phase).filter(
+      phase => D.cases.some(c => c['基础负载ID'] === id && c['测试方式'] === phase)),
+    conditions:w['适用条件'] || '',
+  };
+}
+
+function nextCatalogId(prefix, ids) {
+  const next = Math.max(0, ...ids.filter(id => id[0] === prefix).map(numberSuffix)) + 1;
+  return prefix + String(next).padStart(2, '0');
+}
+
+function validateCatalogValues(values) {
+  const {name,input,output,cache,ttft,phases,conditions} = values;
+  if (typeof name !== 'string' || name.length > 80 || typeof conditions !== 'string' || conditions.length > 500)
+    throw Error('名称最多80字，适用条件最多500字');
+  if (![input,output].every(n => Number.isSafeInteger(n) && n > 0)) throw Error('输入和输出 Token 须为正整数');
+  if (!Number.isFinite(cache) || cache < 0 || cache > 100) throw Error('缓存复用目标须在 0% 到 100% 之间');
+  if (ttft !== null && (!Number.isFinite(ttft) || ttft <= 0 || ttft > Number.MAX_SAFE_INTEGER)) throw Error('TTFT 须为正数，也可留空待标定');
+  const phaseNames = workloadPhases.map(([phase]) => phase);
+  if (!Array.isArray(phases) || !phases.length || phases.join() !== phaseNames.filter(phase => phases.includes(phase)).join())
+    throw Error('请至少选择一种派生方式');
+}
+
+function validateWorkloadCatalog(state) {
+  if (state === undefined) return;
+  if (state?.version !== 1 || !Array.isArray(state.definitions) || !Array.isArray(state.disabled))
+    throw Error('基础负载目录格式无效');
+  const workloads = new Set(D.workloads.map(w => w['基础负载ID']));
+  const caseIds = new Set(Object.keys(caseBy));
+  const revisions = new Map();
+  for (const definition of state.definitions) {
+    validateCatalogValues(definition);
+    const {id, revision, caseIds:ids} = definition;
+    if (!/^W(?:0[1-9]|[1-9]\d+)$/.test(id) || id === 'W07'
+      || revision !== (revisions.get(id) || (workloads.has(id) ? 1 : 0)) + 1)
+      throw Error('基础负载编号或修订号无效');
+    const slots = workloadSlots(definition.phases);
+    if (!Array.isArray(ids) || ids.length !== slots.length) throw Error('派生评价点数量无效');
+    ids.forEach((caseId,index) => {
+      if (!new RegExp('^'+slots[index].prefix+'(?:0[1-9]|[1-9]\\d+)$').test(caseId) || caseIds.has(caseId))
+        throw Error('派生评价点编号无效或重复');
+      caseIds.add(caseId);
+    });
+    workloads.add(id);
+    revisions.set(id, revision);
+  }
+  if (new Set(state.disabled).size !== state.disabled.length || state.disabled.some(id => !workloads.has(id)))
+    throw Error('停用基础负载列表无效');
+}
+
+function proposeWorkload(id, values) {
+  validateCatalogValues(values);
+  const {latest, allWorkloads, allCases} = workloadCatalogView();
+  if (id === 'W07') throw Error('W07 使用独立的动态最长序列配置');
+  if (id && !allWorkloads.some(w => w['基础负载ID'] === id)) throw Error('基础负载不存在');
+  if (id && Object.entries(values).every(([key,value]) => JSON.stringify(value) === JSON.stringify(catalogEditableValues(id)[key])))
+    throw Error('没有需要保存的变更');
+  const used = allCases.map(c => c['Case ID']);
+  const caseIds = workloadSlots(values.phases).map(({prefix}) => {
+    const assigned = nextCatalogId(prefix, used);
+    used.push(assigned);
+    return assigned;
+  });
+  return {
+    ...values,
+    id:id || nextCatalogId('W', allWorkloads.map(w => w['基础负载ID'])),
+    revision:id ? (latest.get(id)?.revision || 1)+1 : 1,
+    caseIds,
+    source_type:'USER_INPUT',
+  };
+}
+
+function renderWorkloadAdmin() {
+  const {allWorkloads, disabled, activeCases} = workloadCatalogView();
+  const controls = !lcStorageOK ? note('当前工作区不可写，请使用本地 HTTP 管理入口。','warning') : '';
+  return head('基础负载库','维护负载参数和派生评价点。','<button class="primary" data-workload="new">新增基础负载</button>')
+    + controls + section('基础负载', '<div class="tablewrap"><table><thead><tr>'
+    + ['编号','名称','输入 / 输出 (Token)','缓存目标','TTFT (s)','现行修订','派生评价点','操作'].map(label => th(label)).join('')
+    + '</tr></thead><tbody>' + allWorkloads.map(w => {
+      const id = w['基础负载ID'];
+      const stopped = disabled.has(id);
+      const ids = activeCases.filter(c => c['基础负载ID'] === id).map(c => c['Case ID']).join('、');
+      const edit = id === 'W07' ? '' : '<button data-workload="edit" data-key="'+id+'">编辑</button>';
+      return '<tr><td>'+id+'</td><td>'+esc(w['名称'] || '—')+'</td><td>'
+        +(w['动态负载'] ? '动态最长' : fmt(w['输入Token'],0))+' / '+fmt(w['输出Token'],0)+'</td>'
+        +'<td>'+fmt(w['目标复用率(%)'])+'%</td><td>'+(w['TTFT上限(s)'] == null ? '待标定' : fmt(w['TTFT上限(s)']))+'</td>'
+        +'<td>'+String(w.workloadRevision || 1)+'</td><td>'+(stopped ? '已停用' : esc(ids))+'</td>'
+        +'<td><div class="row">'+edit+'<button data-workload="copy" data-key="'+id+'">复制</button>'
+        +'<button data-workload="'+(stopped ? 'enable' : 'disable')+'" data-key="'+id+'">'+(stopped ? '启用' : '停用')+'</button></div></td></tr>';
+    }).join('')+'</tbody></table></div>');
+}
+
+function workloadInput(name, label, value, type, options = '') {
+  return '<div class="field"><label for="wl-'+name+'">'+label+'</label><input id="wl-'+name+'" name="'+name+'" type="'+type
+    +'" value="'+esc(value ?? '')+'" '+options+'></div>';
+}
+
+function openWorkloadEditor(id, copyFrom, previous = null) {
+  const values = previous || catalogEditableValues(id || copyFrom);
+  const name = !previous && copyFrom && values.name ? (values.name.slice(0,77)+' 副本') : values.name;
+  const input = !previous && copyFrom === 'W07' ? null : values.input;
+  const title = id ? '编辑 '+id : '新增基础负载';
+  openDrawer(title,'设置基础负载并预览派生评价点',
+    '<form id="wl-editor" data-key="'+(id || '')+'"><div class="formgrid">'
+      +workloadInput('name','名称',name,'text','maxlength="80"')
+      +workloadInput('input','输入 Token',input,'number','min="1" step="1"')
+      +workloadInput('output','输出 Token',values.output,'number','min="1" step="1"')
+      +workloadInput('cache','缓存复用目标 (%)',values.cache,'number','min="0" max="100" step="any"')
+      +workloadInput('ttft','TTFT 目标 (s)',values.ttft,'number','min="0" step="any" placeholder="待标定"')
+      +'</div><fieldset><legend>派生方式</legend><div class="row">'
+      +workloadPhases.map(([phase]) => '<label class="inline-check"><input type="checkbox" name="phases" value="'+phase+'"'
+        +(values.phases.includes(phase)?' checked':'')+'>'+phase+'</label>').join('')
+      +'</div></fieldset><div class="field"><label for="wl-conditions">适用条件</label><textarea id="wl-conditions" name="conditions" maxlength="500">'
+      +esc(values.conditions)+'</textarea></div><div id="wl-error" role="alert"></div></form>',
+    b6('取消','close6')+'<button class="primary" data-workload="preview">预览变更</button>');
+}
+
+let pendingWorkload;
+function previewWorkload() {
+  const editor = $('wl-editor');
+  if (!editor) return;
+  const form = new FormData(editor);
+  const numeric = key => String(form.get(key)).trim() === '' ? null : Number(form.get(key));
+  const values = {
+    name:String(form.get('name')).trim(), input:numeric('input'), output:numeric('output'),
+    cache:numeric('cache'), ttft:numeric('ttft'), phases:form.getAll('phases'),
+    conditions:String(form.get('conditions')).trim(),
+  };
+  const id = editor.dataset.key;
+  try {
+    const definition = proposeWorkload(id,values);
+    pendingWorkload = {definition, values, id, catalog:workloadCatalog()};
+    const old = id ? catalogEditableValues(id) : null;
+    const format = (v, unit) => v == null ? '待标定' : fmt(v)+unit;
+    const fields = [['输入 / 输出 Token',v => fmt(v.input,0)+' / '+fmt(v.output,0)],
+      ['缓存目标',v => format(v.cache,'%')],['TTFT',v => format(v.ttft,' s')]];
+    const comparison = kv(fields.map(([label, display]) => [label, (old ? display(old)+' → ' : '')+display(definition)]));
+    openDrawer('确认 '+definition.id+' · 修订 '+definition.revision,'保存后供新建测试套选用',
+      comparison + kv(workloadSlots(definition.phases).map((slot,i) => [definition.caseIds[i],slot.phase+(slot.tpot ? ' · TPOT '+slot.tpot+' ms' : '')]))
+        + (id ? note('已有测试套和已发布结果继续使用原配置。') : ''),
+      '<button data-workload="back">返回编辑</button><button class="primary" data-workload="save">保存基础负载</button>');
+  } catch (error) {
+    $('wl-error').textContent = error.message;
+  }
+}
+
+function saveWorkload() {
+  if (!pendingWorkload || !$('drawerfoot').querySelector('[data-workload="save"]')) return;
+  const {definition, catalog} = pendingWorkload;
+  lcTransaction(() => {
+    if (workloadCatalog() !== catalog) throw Error('基础负载目录已更新，请重新预览');
+    const updated = {...catalog, definitions:[...catalog.definitions, definition]};
+    validateWorkloadCatalog(updated);
+    DB.workloadCatalog = updated;
+    lcAudit('保存基础负载', [definition.id], '修订 '+definition.revision, {
+      revision:definition.revision, caseIds:definition.caseIds,
+    });
+  });
+  pendingWorkload = null;
+  closeDrawer();
+  render();
+  toast('基础负载已保存');
+}
+
+function changeWorkloadAvailability(id, enabled) {
+  const view = workloadCatalogView();
+  if (!view.allWorkloads.some(w => w['基础负载ID'] === id) || view.disabled.has(id) === !enabled) return;
+  if (!confirm((enabled ? '启用 ' : '停用 ')+id+'？')) return;
+  const catalog = workloadCatalog();
+  lcTransaction(() => {
+    if (workloadCatalog() !== catalog) throw Error('基础负载目录已更新，请重新操作');
+    const disabled = enabled ? catalog.disabled.filter(item => item !== id) : [...catalog.disabled,id];
+    DB.workloadCatalog = {...catalog, disabled};
+    lcAudit(enabled ? '启用基础负载' : '停用基础负载',[id],'调整目录可用状态');
+  });
+  render();
+}
+
+document.addEventListener('click', event => {
+  const target = event.target.closest('button[data-workload]');
+  if (!target || typeof LC_ADMIN === 'undefined' || !LC_ADMIN || lcAdminTab !== 'workloads') return;
+  if (!lcFresh()) return;
+  const {workload:action,key:id} = target.dataset;
+  try {
+    if (action === 'new') openWorkloadEditor();
+    if (action === 'edit' && id !== 'W07') openWorkloadEditor(id);
+    if (action === 'copy') openWorkloadEditor('',id);
+    if (action === 'preview') previewWorkload();
+    if (action === 'back' && pendingWorkload) openWorkloadEditor(pendingWorkload.id,'',pendingWorkload.values);
+    if (action === 'save') saveWorkload();
+    if (action === 'enable' || action === 'disable') changeWorkloadAvailability(id,action === 'enable');
+  } catch(error) {
+    toast(error.message);
+  }
+});

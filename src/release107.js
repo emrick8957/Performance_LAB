@@ -1,5 +1,5 @@
 // V1.0.9: approved R3 navigation and presentation; never initialize from preview data.
-const MANAGED107={matrix:'双路径补测工作台',rules:'执行规范与 Profile',review:'原型评审与数据说明'};
+const MANAGED107={workloads:'基础负载库',matrix:'双路径补测工作台',rules:'执行规范与 Profile',review:'原型评审与数据说明'};
 function isManaged107(v){return Object.prototype.hasOwnProperty.call(MANAGED107,v);}
 function url107(admin,view,extra={}){const q=new URLSearchParams({view,...extra});return (admin?'admin.html':'index.html')+'?'+q;}
 function navigate107(admin,view,extra={}){location.assign(url107(admin,view,extra));}
@@ -17,7 +17,7 @@ go=function(v){
 const shell107Before=lcAdminShell;
 lcAdminShell=function(){
  shell107Before();const side=document.querySelector('.side'),foot=side.querySelector('.sidefoot');
- foot.insertAdjacentHTML('beforebegin',`<div class="navgroup">测试规划与规范</div>${['matrix','rules'].map(k=>`<button class="nav ${lcAdminTab===k?'active':''}" data-lc="admin-tab" data-key="${k}"><span class="navico">${k==='matrix'?'▦':'◉'}</span>${MANAGED107[k]}</button>`).join('')}<div class="navgroup">评审与证据</div><button class="nav ${lcAdminTab==='review'?'active':''}" data-lc="admin-tab" data-key="review"><span class="navico">◎</span>原型评审说明</button>`);
+ foot.insertAdjacentHTML('beforebegin',`<div class="navgroup">测试规划与规范</div>${['workloads','matrix','rules'].map(k=>`<button class="nav ${lcAdminTab===k?'active':''}" data-lc="admin-tab" data-key="${k}"><span class="navico">${k==='matrix'?'▦':'◉'}</span>${MANAGED107[k]}</button>`).join('')}<div class="navgroup">评审与证据</div><button class="nav ${lcAdminTab==='review'?'active':''}" data-lc="admin-tab" data-key="review"><span class="navico">◎</span>原型评审说明</button>`);
  foot.innerHTML='V1.0.9 · 管理员控制台<br>'+(LAB_SHARED.mode?'仅本机回环入口':'仅本地前端隔离，未实现身份认证')+'<br><a class="entry107" href="index.html">返回正常工作台 ↗</a>';
  document.querySelector('.topright').innerHTML='<span>'+(LAB_SHARED.mode?'本机管理员控制台':'本地管理员入口（未鉴权）')+'</span><a class="entry107" href="index.html">正常工作台 ↗</a>';
 };
@@ -25,7 +25,7 @@ const adminRender107Before=lcAdminRender;
 lcAdminRender=function(){
  if(!isManaged107(lcAdminTab)){S.view='overview';adminRender107Before();return;}
  S.view=lcAdminTab;lcAdminShell();$('crumb').textContent='管理员控制台 / '+MANAGED107[lcAdminTab];
- const f={matrix:renderMatrix6,rules:renderRules,review:renderReview6};$('content').innerHTML=f[lcAdminTab]();
+ const f={workloads:renderWorkloadAdmin,matrix:renderMatrix6,rules:renderRules,review:renderReview6};$('content').innerHTML=f[lcAdminTab]();
  if(lcAdminTab==='review'){const d=$('content').querySelector('.desc');if(d)d.textContent='数据来源、执行边界、评审记录及工作区备份与恢复。';}
 };
 const render107Before=render;
@@ -44,11 +44,11 @@ document.addEventListener('click',e=>{
  if(e.target.closest('[data-release-all]')){Object.keys(B7.h).forEach(k=>B7.h[k]='');B7.applied={...B7.h};B7.sort='';B7.page=1;go('history');}
 },true);
 // Explicit restore is an atomic administrator action, fails closed if local storage is unavailable.
-restoreWorkspace=function(file){if(!file)return;if(!LC_ADMIN){toast('请在管理员控制台恢复工作区');return;}file.text().then(t=>{let data=JSON.parse(t);if(!data||data.version!==6||!Array.isArray(data.suites)||!Array.isArray(data.results)||!Number.isInteger(data.seq)||!data.suites.every(s=>s&&s.id&&validPath(s.route)&&s.profile&&Array.isArray(s.rows))||!data.results.every(r=>r&&r.id&&data.suites.some(s=>s.id===r.suiteId)&&r.values))throw Error('备份结构无效');if(!confirm('确认用所选备份替换当前工作区？请先备份当前数据。'))return;lcTransaction(()=>{DB=migrate8(data);DB.imports??=[];W=DB.draft||defaultDraft();});selectedSuite='';resultSelected.clear();importStage=null;closeDrawer();render();toast('已恢复本地工作区');}).catch(e=>toast('恢复失败：'+e.message));};
+restoreWorkspace=function(file){if(!file)return;if(!LC_ADMIN){toast('请在管理员控制台恢复工作区');return;}file.text().then(t=>{let data=JSON.parse(t);if(!data||data.version!==6||!Array.isArray(data.suites)||!Array.isArray(data.results)||!Number.isInteger(data.seq)||!data.suites.every(s=>s&&s.id&&validPath(s.route)&&s.profile&&Array.isArray(s.rows))||!data.results.every(r=>r&&r.id&&data.suites.some(s=>s.id===r.suiteId)&&r.values))throw Error('备份结构无效');validateWorkloadCatalog(data.workloadCatalog);if(!confirm('确认用所选备份替换当前工作区？请先备份当前数据。'))return;lcTransaction(()=>{DB=migrate8(data);DB.imports??=[];W=DB.draft||defaultDraft();});selectedSuite='';resultSelected.clear();importStage=null;closeDrawer();render();toast('已恢复本地工作区');}).catch(e=>toast('恢复失败：'+e.message));};
 // Route only to approved pages, using safe URL-encoded parameters. Actual page role is immutable.
 function applyRoute107(search){const params107=new URLSearchParams(search),view107=params107.get('view');
 if(LC_ADMIN){if(isManaged107(view107)||['published','suites','trash','audit'].includes(view107))lcAdminTab=view107;if(lcAdminTab==='matrix'&&params107.has('case'))S.q=params107.get('case');}
-else if(['overview','cases','design','suites','results','history','compare','versions','hardware','features','caseCompare'].includes(view107)){S.view=view107;if(view107==='caseCompare'){if(allModels.includes(params107.get('model')))S.compareModel=params107.get('model');if(caseBy[params107.get('case')])S.compareCase=params107.get('case');}}
+else if(['overview','cases','design','suites','results','history','compare','versions','hardware','features','caseCompare'].includes(view107)){S.view=view107;if(view107==='caseCompare'){if(allModels.includes(params107.get('model')))S.compareModel=params107.get('model');if(catalogCase(params107.get('case')))S.compareCase=params107.get('case');}}
 }
 applyRoute107(location.search);
 // Avoid leaving an uncommitted revision silently through the separate admin link.

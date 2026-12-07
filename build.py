@@ -14,7 +14,7 @@ DATA_FILES = {'data/dataset.json', 'data/legacy_cases.json'}
 SOURCE_FILES = {
     'src/styles.css', 'src/core.js', 'src/workflow.js', 'src/model_baseline.js',
     'src/scan.js', 'src/lifecycle.js', 'src/ui104.js', 'src/revision105.js',
-    'src/max106_helpers.js', 'src/max106.js', 'src/release107.js', 'src/table108.js', 'src/shared.js',
+    'src/max106_helpers.js', 'src/max106.js', 'src/release107.js', 'src/table108.js', 'src/shared.js', 'src/workload_catalog.js',
 }
 
 

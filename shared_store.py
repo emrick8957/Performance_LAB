@@ -47,6 +47,59 @@ def records(workspace, key):
     return indexed
 
 
+WORKLOAD_PHASE_CASES = {"完整PD": ("C", "C"), "纯P": ("P",), "纯D": ("D", "D")}
+BUILTIN_WORKLOADS = {f"W{n:02d}" for n in range(1, 8)}
+BUILTIN_CASE_LIMIT = {"C":14, "P":7, "D":10}
+
+
+def validate_workload_catalog(catalog):
+    """Validate the optional schema-6 workload catalog and its stable references."""
+    if (not isinstance(catalog, dict) or type(catalog.get("version")) is not int
+            or catalog["version"] != 1 or not isinstance(catalog.get("definitions"), list)
+            or not isinstance(catalog.get("disabled"), list)):
+        raise InvalidWorkspace("基础负载目录格式无效")
+    revisions = dict.fromkeys(BUILTIN_WORKLOADS, 1)
+    case_ids = {f"{prefix}{n:02d}" for prefix, limit in BUILTIN_CASE_LIMIT.items()
+                for n in range(1, limit + 1)}
+
+    def number(value):
+        return isinstance(value, (float, int)) and type(value) is not bool and abs(value) <= 2**53 - 1
+
+    for definition in catalog["definitions"]:
+        if not isinstance(definition, dict):
+            raise InvalidWorkspace("基础负载定义无效")
+        key, revision = definition.get("id"), definition.get("revision")
+        if (not isinstance(key, str) or not re.fullmatch(r"W(?:0[1-9]|[1-9][0-9]+)", key)
+                or key == "W07" or type(revision) is not int or revision != revisions.get(key, 0) + 1):
+            raise InvalidWorkspace("基础负载编号或修订号无效")
+        for field, limit in (("name", 80), ("conditions", 500)):
+            if not isinstance(definition.get(field), str) or len(definition[field]) > limit:
+                raise InvalidWorkspace("基础负载名称或适用条件格式无效")
+        for field in ("input", "output"):
+            if type(definition.get(field)) is not int or not 0 < definition[field] <= 2**53 - 1:
+                raise InvalidWorkspace("Token 须为正整数")
+        cache, ttft = definition.get("cache"), definition.get("ttft")
+        if not number(cache) or not 0 <= cache <= 100 or (ttft is not None and (not number(ttft) or ttft <= 0)):
+            raise InvalidWorkspace("缓存目标或 TTFT 格式无效")
+        phases = definition.get("phases")
+        if not isinstance(phases, list) or not phases or phases != [p for p in WORKLOAD_PHASE_CASES if p in phases]:
+            raise InvalidWorkspace("派生阶段无效")
+        prefixes = [prefix for phase in phases for prefix in WORKLOAD_PHASE_CASES[phase]]
+        ids = definition.get("caseIds")
+        if not isinstance(ids, list) or len(ids) != len(prefixes) or definition.get("source_type") != "USER_INPUT":
+            raise InvalidWorkspace("派生评价点数量或来源无效")
+        for case_id, prefix in zip(ids, prefixes):
+            if (not isinstance(case_id, str) or not re.fullmatch(prefix + r"(?:0[1-9]|[1-9][0-9]+)", case_id)
+                    or case_id in case_ids):
+                raise InvalidWorkspace("派生评价点编号无效或重复")
+            case_ids.add(case_id)
+        revisions[key] = revision
+    disabled = catalog["disabled"]
+    if (any(not isinstance(key, str) or key not in revisions for key in disabled)
+            or len(set(disabled)) != len(disabled)):
+        raise InvalidWorkspace("停用基础负载列表无效")
+
+
 def validate_workspace(workspace):
     if not isinstance(workspace, dict) or workspace.get("version") != 6:
         raise InvalidWorkspace("需要 schema 6 工作区")
@@ -66,6 +119,8 @@ def validate_workspace(workspace):
             raise InvalidWorkspace(f"Run {run['id']} 缺少活动测试套或指标")
     for key in ("imports", "trash", "audit", "baselineReleases"):
         records(workspace, key)
+    if "workloadCatalog" in workspace:
+        validate_workload_catalog(workspace["workloadCatalog"])
     json_text(workspace)
 
 
@@ -103,6 +158,8 @@ def snapshot(revision, workspace, admin):
     state = {key: workspace[key] for key in ("version", "seq", "suites", "results")}
     state.update(imports=workspace.get("imports", []), baselineReleases=workspace.get("baselineReleases", []),
                  draft=None, audit=[], trash=[])
+    if "workloadCatalog" in workspace:
+        state["workloadCatalog"] = workspace["workloadCatalog"]
     return {"revision": revision, "workspace": state, "lockedSuites": locked_suite_ids(workspace)}
 
 
@@ -358,6 +415,8 @@ class WorkspaceStore:
             if admin:
                 state = dict(submitted)
             else:
+                if submitted.get("workloadCatalog") != current.get("workloadCatalog"):
+                    raise ForbiddenChange("基础负载库仅可从本机管理入口修改")
                 if (submitted["seq"] < previous["seq"]
                         or submitted.get("baselineReleases", []) != current["baselineReleases"]
                         or submitted.get("trash") or submitted.get("audit")):
