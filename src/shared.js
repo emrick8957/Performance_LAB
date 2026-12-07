@@ -74,7 +74,6 @@ const LAB_SHARED = (() => {
  function isLocked(id){return publicEntry&&(server?.lockedSuites||[]).includes(id);}
  if(publicEntry){
   for(const element of document.querySelectorAll('a[href="admin.html"],button[data-view="review"]'))element.remove();
-  document.querySelector('.tiny-dot')?.parentElement.replaceChildren('共享工作区');
  }
  return {mode,publicEntry,load,refresh,observe,save,saveDraft,isLocked};
 })();

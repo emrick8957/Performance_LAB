@@ -29,7 +29,7 @@ function t108Matches(v,f){if(!f)return true;const missing=t108Missing(v);if(f.bl
  if(f.kind==='number'||f.kind==='date'){if(!f.min&&!f.max)return true;if(missing)return false;let n=f.kind==='number'?t108Num(v):t108Date(v);if(n===null)return false;let conv=f.kind==='number'?Number:String;return (!f.min||n>=conv(f.min))&&(!f.max||n<=conv(f.max));}return true;}
 function t108Rules(id){return t108Prefs.filters[id]||{};}
 function t108Active(id){return Object.keys(t108Rules(id)).length>0;}
-const T108_NUM=new Set(['pi','di','pc','dc','cards','context','input','output','prefix','designPrefix','prefixRatio','cttft','ctpot','ain','aout','n','c','sysc','rate','ttft','ttft90','tpot','tpot90','time','in','perin','out','perout','total','pertotal','qps','reqIn','reqOut','prefill','success','joint','actualcache','goodput']);
+const T108_NUM=new Set(['pi','di','pc','dc','cards','context','input','output','prefix','designPrefix','prefixRatio','cttft','ctpot','ain','aout','n','c','sysc','rate','prefixCount','ttft','ttft90','tpot','tpot90','time','in','perin','out','perout','total','pertotal','qps','reqIn','reqOut','prefill','success','joint','actualcache','goodput']);
 const t108BaseValue=(r,k)=>k==='path'?v7route(r):k==='seq'?`${v7disp(r.input)} / ${v7disp(r.output)}`:k==='features'?(r.features||'查看明细'):k==='config'?(r.config||null):r[k];
 const t108Q0=v7queryRows,t108C0=v7cmpRows;
 function t108BaseMatch(r,id){return Object.entries(t108Rules(id)).every(([k,f])=>t108Matches(t108BaseValue(r,k),f));}
