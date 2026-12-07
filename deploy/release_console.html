@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="release-token" content="@@TOKEN@@">
+  <title>Performance LAB · 本机发布台</title>
+  <style>
+    :root { color-scheme: light; --bg:#f1f4f6; --ink:#152831; --muted:#536871; --line:#dce4e7; --green:#116858; --light:#e6f4ee; --red:#a42836; --white:#fff; font:14px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--bg); }
+    button,input { font:inherit; }
+    button { cursor:pointer; color:var(--ink); background:var(--white); border:1px solid #cad7dc; padding:8px 13px; border-radius:7px; font-weight:600; }
+    button:hover:not(:disabled) { background:#edf4f4; }
+    button:disabled { opacity:.46; cursor:default; }
+    button.primary { background:var(--green); color:white; border-color:var(--green); }
+    button.primary:hover:not(:disabled) { background:#0b5548; }
+    button:focus-visible,input:focus-visible { outline:2px solid #218c78; outline-offset:2px; }
+    input[type=checkbox],input[type=radio] { accent-color:var(--green); }
+    a { color:var(--green); }
+    code,pre { font-family:"Cascadia Mono",Consolas,monospace; }
+    h1,h2,h3,p { margin:0; }
+    h1 { font-size:29px; letter-spacing:-.035em; line-height:1.28; }
+    h2 { font-size:17px; letter-spacing:-.02em; }
+    h3 { font-size:13px; }
+    .appbar { background:#122a32; color:white; }
+    .appbar-inner { max-width:1340px; margin:auto; min-height:62px; display:flex; align-items:center; justify-content:space-between; padding:0 26px; gap:10px; }
+    .brand { display:flex; align-items:center; gap:10px; font-weight:700; letter-spacing:.005em; }
+    .mark { display:block; width:23px; height:19px; border:1px solid #74ccaf; border-left:4px solid #74ccaf; border-radius:4px; position:relative; }
+    .mark::before,.mark::after { content:""; position:absolute; left:4px; width:9px; height:1px; background:#74ccaf; }
+    .mark::before { top:5px; } .mark::after { top:10px; }
+    .appbar-status { color:#d5e8e8; font-size:12px; display:flex; align-items:center; gap:8px; }
+    .dot { height:8px; width:8px; border-radius:100%; background:#b7bdc2; }
+    .dot.ready { background:#79dcaa; }
+    main { padding:26px; margin:auto; max-width:1340px; }
+    .pagehead { display:flex; align-items:flex-start; justify-content:space-between; gap:18px; margin-bottom:17px; }
+    .path { margin-top:4px; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+    .versions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); background:var(--white); border:1px solid var(--line); border-radius:11px; margin:0 0 19px; overflow:hidden; }
+    .version { min-width:0; padding:11px 16px 12px; }
+    .version:not(:last-child) { border-right:1px solid var(--line); }
+    .version dt { color:var(--muted); font-size:12px; }
+    .version dd { margin:4px 0 0; min-width:0; display:flex; align-items:center; flex-wrap:wrap; gap:7px; }
+    .version code { background:#eef3f4; padding:2px 7px; border-radius:4px; font-weight:700; font-size:13px; }
+    .version .live { color:var(--green); background:var(--light); }
+    .muted { color:var(--muted); font-size:12px; }
+    .layout { display:grid; grid-template-columns:minmax(0,1.8fr) minmax(310px,1fr); gap:17px; }
+    .card { min-width:0; border:1px solid var(--line); border-radius:11px; background:var(--white); padding:16px; }
+    .section-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:9px; margin-bottom:12px; }
+    .actions { display:flex; gap:7px; align-items:center; flex-wrap:wrap; }
+    .panes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+    .pane { border:1px solid var(--line); border-radius:8px; overflow:hidden; min-width:0; }
+    .pane-head,.pane-foot { padding:8px 10px; display:flex; justify-content:space-between; align-items:center; gap:8px; background:#f8fafb; }
+    .pane-head { border-bottom:1px solid var(--line); font-size:12px; font-weight:700; }
+    .pane-head label { display:flex; align-items:center; gap:5px; }
+    .pane-foot { border-top:1px solid var(--line); }
+    .pane-foot button { padding:5px 9px; font-size:12px; }
+    .files { height:168px; overflow:auto; padding:5px; }
+    .empty { display:grid; place-items:center; height:100%; color:var(--muted); font-size:12px; text-align:center; padding:12px; }
+    .file { display:flex; align-items:start; gap:7px; padding:6px 4px; font-size:12px; border-radius:5px; }
+    .file:hover,.file:has(input:checked) { background:#edf5f2; }
+    .file input { margin-top:3px; flex:none; }
+    .file code { overflow-wrap:anywhere; flex:1; line-height:1.45; }
+    .file-state { background:#eaf0f3; padding:1px 5px; border-radius:4px; font-size:11px; }
+    .file-state.protected { background:#faeae9; color:var(--red); }
+    .commit { margin-top:12px; display:flex; flex-wrap:wrap; align-items:end; gap:8px; }
+    .commit label { min-width:180px; flex:1; font-size:12px; font-weight:650; }
+    .commit input { display:block; margin-top:3px; width:100%; padding:8px 10px; border:1px solid #c8d7dd; border-radius:6px; }
+    .profile { border:0; margin:2px 0 12px; padding:0; display:grid; gap:8px; }
+    .profile legend { margin-bottom:6px; padding:0; color:var(--muted); font-size:12px; }
+    .profile label { display:flex; align-items:start; gap:8px; padding:9px 10px; border:1px solid var(--line); border-radius:8px; }
+    .profile label:has(input:checked) { border-color:#83b6a7; background:#f1f9f6; }
+    .profile input { margin-top:4px; }
+    .profile small { display:block; color:var(--muted); font-size:11px; }
+    .release-target { background:#f5f8f9; padding:8px 10px; border-radius:7px; margin:0 0 11px; font-size:12px; }
+    .deploy .actions button { flex:1; min-width:124px; }
+    .message { margin-top:8px; min-height:1.5em; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+    .message.error { color:var(--red); }
+    .activity { margin-top:17px; }
+    .activity-grid { display:grid; grid-template-columns:minmax(180px,.75fr) minmax(0,2fr); gap:10px; }
+    .jobs { min-height:150px; max-height:248px; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:5px; }
+    .job { text-align:left; width:100%; border:0; border-radius:5px; background:white; padding:6px 8px; display:grid; gap:1px; font-size:12px; }
+    .job.active { background:#eaf5ef; }
+    .job .fine { color:var(--muted); font-size:11px; font-weight:400; }
+    .logger { min-width:0; background:#14292f; color:#dce9eb; border-radius:8px; overflow:hidden; }
+    .logbar { min-height:38px; padding:8px 12px; border-bottom:1px solid #365057; font-size:12px; overflow-wrap:anywhere; }
+    .logbar .failed { color:#ffa8aa; }
+    .logger pre { height:174px; overflow:auto; margin:0; padding:9px 12px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:11px; }
+    dialog { width:min(440px,calc(100vw - 26px)); border:1px solid var(--line); border-radius:12px; padding:22px; color:var(--ink); box-shadow:0 14px 70px #142b3440; }
+    dialog::backdrop { background:#112d3877; }
+    dialog p { margin:8px 0 16px; font-size:13px; color:var(--muted); }
+    dialog .actions { justify-content:flex-end; }
+    @media(max-width:920px) { .layout { grid-template-columns:1fr; } }
+    @media(max-width:570px) {
+      main,.appbar-inner { padding-left:13px; padding-right:13px; }
+      .pagehead { flex-wrap:wrap; }
+      .panes,.activity-grid { grid-template-columns:1fr; }
+      .version { padding:9px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="appbar">
+    <div class="appbar-inner">
+      <div class="brand"><span class="mark" aria-hidden="true"></span>Performance LAB</div>
+      <div class="appbar-status"><span id="dot" class="dot"></span><span id="connected">连接中</span></div>
+    </div>
+  </header>
+  <main>
+    <div class="pagehead">
+      <div><h1>本机发布台</h1><p class="path" id="repo">正在读取 Git 工作区…</p></div>
+      <button type="button" id="refresh">刷新状态</button>
+    </div>
+    <dl class="versions">
+      <div class="version"><dt>本地 HEAD</dt><dd><code id="head">—</code><span class="muted" id="branch"></span></dd></div>
+      <div class="version"><dt>已获取的 origin/main</dt><dd><code id="remote">—</code><span class="muted" id="relation"></span></dd></div>
+      <div class="version"><dt>生产运行版本</dt><dd><code class="live" id="production">—</code></dd></div>
+    </dl>
+    <div class="layout">
+      <section class="card" aria-labelledby="git-heading">
+        <div class="section-head">
+          <h2 id="git-heading">Git 工作区</h2>
+          <div class="actions"><button type="button" data-action="fetch">获取远端</button><button type="button" data-action="pull">快进拉取 main</button></div>
+        </div>
+        <div class="panes">
+          <div class="pane">
+            <div class="pane-head"><label><input type="checkbox" id="all-worktree">未暂存</label><span id="count-worktree">0</span></div>
+            <div id="list-worktree" class="files" aria-label="未暂存文件"></div>
+            <div class="pane-foot"><span class="muted" id="selected-worktree">已选 0</span><button type="button" data-action="stage">加入暂存</button></div>
+          </div>
+          <div class="pane">
+            <div class="pane-head"><label><input type="checkbox" id="all-staged">已暂存</label><span id="count-staged">0</span></div>
+            <div id="list-staged" class="files" aria-label="已暂存文件"></div>
+            <div class="pane-foot"><span class="muted" id="selected-staged">已选 0</span><button type="button" data-action="unstage">移出暂存</button></div>
+          </div>
+        </div>
+        <form class="commit" id="commit-form">
+          <label for="commit-message">提交说明<input id="commit-message" maxlength="200" spellcheck="false" placeholder="例如：修正工作台筛选逻辑"></label>
+          <button type="submit" data-action="commit">提交已暂存文件</button>
+          <button type="button" data-action="push">推送 origin/main</button>
+        </form>
+      </section>
+      <section class="card deploy" aria-labelledby="deploy-heading">
+        <div class="section-head"><h2 id="deploy-heading">本地 CI/CD</h2></div>
+        <fieldset class="profile" id="profiles">
+          <legend>验收范围</legend>
+          <label><input type="radio" name="profile" value="core" checked><span><b>核心验收</b><small>构建复核、JS 语法、SQLite 专项</small></span></label>
+          <label><input type="radio" name="profile" value="e2e"><span><b>端到端验收</b><small>增加双浏览器共享流程和业务专项</small></span></label>
+        </fieldset>
+        <p class="release-target">验收使用 <strong>当前 HEAD</strong>，发布使用快进拉取后的 <strong>origin/main</strong>。</p>
+        <div class="actions"><button type="button" data-action="verify">运行本地验收</button><button type="button" class="primary" data-action="deploy">拉取 main 并发布</button></div>
+        <p id="message" class="message" role="status"></p>
+      </section>
+    </div>
+    <section class="card activity" aria-labelledby="activity-heading">
+      <div class="section-head"><h2 id="activity-heading">任务记录</h2><span id="job-time" class="muted"></span></div>
+      <div class="activity-grid">
+        <div class="jobs" id="jobs" aria-label="最近任务"></div>
+        <div class="logger"><div id="logbar" class="logbar">尚未运行任务</div><pre id="output" aria-label="任务日志"></pre></div>
+      </div>
+    </section>
+  </main>
+  <dialog id="confirmation" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-body"></p>
+      <div class="actions"><button value="cancel">取消</button><button class="primary" value="confirm">确认</button></div>
+    </form>
+  </dialog>
+  <script>
+    const element = id => document.getElementById(id);
+    const token = document.querySelector('meta[name="release-token"]').content;
+    const selected = {worktree:new Set(), staged:new Set()};
+    const labels = {running:"运行中",passed:"通过",failed:"失败",interrupted:"已中断"};
+    const buttons = Array.from(document.querySelectorAll("button[data-action]"));
+    let state = null, currentJob = null, runningJob = null, sending = false, pending = null, refreshing = false;
+
+    function message(text, error=false) {
+      element("message").textContent = text;
+      element("message").className = error ? "message error" : "message";
+    }
+
+    async function api(path, payload) {
+      const options = payload ? {method:"POST", headers:{"Content-Type":"application/json","X-Release-Token":token}, body:JSON.stringify(payload)} : {};
+      const response = await fetch(path, options);
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || "操作失败");
+      return result;
+    }
+
+    function version(id, sha) {
+      const node = element(id);
+      node.textContent = sha ? sha.slice(0, 10) : "—";
+      node.title = sha || "";
+    }
+
+    function active() {
+      return sending || Boolean(state?.busy) || Boolean(runningJob);
+    }
+
+    function controls() {
+      const blocked = !state || active();
+      const main = state?.git.branch === "main";
+      for (const button of buttons) {
+        const action = button.dataset.action;
+        let enabled = !blocked;
+        if (["pull","push","deploy"].includes(action)) enabled = enabled && main;
+        if (action === "stage") enabled = enabled && selected.worktree.size > 0;
+        if (action === "unstage") enabled = enabled && selected.staged.size > 0;
+        if (action === "commit") enabled = enabled && Boolean(state?.git.staged.length) && Boolean(element("commit-message").value.trim());
+        button.disabled = !enabled;
+      }
+      for (const kind of ["worktree","staged"]) {
+        const list = state?.git[kind] || [];
+        const choices = list.filter(file => kind === "staged" || !file.protected);
+        const all = element("all-" + kind);
+        all.disabled = blocked || !choices.length;
+        all.checked = Boolean(choices.length) && selected[kind].size === choices.length;
+        all.indeterminate = selected[kind].size > 0 && selected[kind].size < choices.length;
+        element("selected-" + kind).textContent = "已选 " + selected[kind].size;
+        for (const checkbox of element("list-" + kind).querySelectorAll("input")) {
+          checkbox.disabled = blocked || checkbox.dataset.blocked === "true";
+          checkbox.checked = selected[kind].has(checkbox.value);
+        }
+      }
+    }
+
+    function filePane(kind, files) {
+      const pane = element("list-" + kind);
+      pane.replaceChildren();
+      element("count-" + kind).textContent = files.length;
+      const paths = new Set(files.filter(file => kind === "staged" || !file.protected).map(file => file.path));
+      for (const path of selected[kind]) if (!paths.has(path)) selected[kind].delete(path);
+      if (!files.length) {
+        const empty = document.createElement("p");
+        empty.className = "empty";
+        empty.textContent = kind === "worktree" ? "工作区干净" : "暂无待提交文件";
+        pane.append(empty);
+        return;
+      }
+      for (const file of files) {
+        const row = document.createElement("label");
+        row.className = "file";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.value = file.path;
+        box.dataset.blocked = String(file.protected && kind === "worktree");
+        box.addEventListener("change", () => {
+          if (box.checked) selected[kind].add(file.path);
+          else selected[kind].delete(file.path);
+          controls();
+        });
+        const name = document.createElement("code");
+        name.textContent = file.path;
+        const badge = document.createElement("span");
+        badge.className = "file-state" + (file.protected ? " protected" : "");
+        badge.textContent = file.protected ? "私有" : ({"?":"未跟踪",M:"修改",A:"新增",D:"删除",U:"冲突"}[file.status] || file.status);
+        row.append(box, name, badge);
+        pane.append(row);
+      }
+    }
+
+    function history() {
+      const pane = element("jobs");
+      pane.replaceChildren();
+      if (!state.history.length) {
+        const text = document.createElement("p");
+        text.className = "empty";
+        text.textContent = "尚无发布台操作";
+        pane.append(text);
+        return;
+      }
+      for (const job of state.history) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "job" + (job.id === currentJob ? " active" : "");
+        const title = document.createElement("span");
+        title.textContent = job.title + " · " + labels[job.state];
+        const fine = document.createElement("span");
+        fine.className = "fine";
+        fine.textContent = job.started.replace("T"," ").slice(0,19) + (job.revision ? "  " + job.revision.slice(0,8) : "");
+        button.append(title, fine);
+        button.addEventListener("click", () => { currentJob = job.id; history(); readJob(job.id); });
+        pane.append(button);
+      }
+    }
+
+    async function refresh() {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        state = await api("/api/state");
+        element("connected").textContent = "本机已连接";
+        element("dot").classList.add("ready");
+        element("repo").textContent = state.git.repo;
+        version("head", state.git.head);
+        version("remote", state.git.remote);
+        version("production", state.deployment.commit);
+        element("branch").textContent = state.git.branch || "分离 HEAD";
+        element("relation").textContent = state.git.remote ? "领先 " + state.git.ahead + " · 落后 " + state.git.behind : "待获取";
+        for (const kind of ["worktree","staged"]) filePane(kind, state.git[kind]);
+        const remoteRunning = state.history.find(job => job.state === "running")?.id;
+        if (remoteRunning) runningJob = remoteRunning;
+        else if (state.busy && !runningJob) runningJob = state.history[0]?.id || null;
+        if (!currentJob) currentJob = runningJob || state.history[0]?.id || null;
+        history();
+        controls();
+        if (currentJob) await readJob(currentJob);
+      } catch (error) {
+        element("connected").textContent = "连接失败";
+        element("dot").classList.remove("ready");
+        state = null;
+        controls();
+        message(error.message, true);
+      } finally {
+        refreshing = false;
+      }
+    }
+
+    async function readJob(id) {
+      try {
+        const job = await api("/api/jobs/" + id);
+        const previous = state?.history.find(item => item.id === id);
+        if (previous && previous.state !== job.state) {
+          Object.assign(previous, {state:job.state, phase:job.phase, revision:job.revision});
+          history();
+        }
+        if (currentJob === id) {
+          const bar = element("logbar");
+          const status = document.createElement("b");
+          status.className = job.state;
+          status.textContent = labels[job.state] + " · " + job.phase;
+          bar.replaceChildren(status, document.createTextNode(job.revision ? "  " + job.revision.slice(0,12) : ""));
+          element("job-time").textContent = job.started.replace("T"," ").slice(0,19);
+          const out = element("output");
+          const tracking = out.scrollHeight - out.scrollTop - out.clientHeight < 60;
+          if (out.textContent !== job.output) {
+            out.textContent = job.output;
+            if (tracking) out.scrollTop = out.scrollHeight;
+          }
+        }
+        if (runningJob === id && job.state !== "running") {
+          runningJob = null;
+          if (job.action === "commit" && job.state === "passed") element("commit-message").value = "";
+          message(job.detail || labels[job.state], job.state !== "passed");
+          if (state) state.busy = false;
+          controls();
+          setTimeout(refresh, 100);
+        }
+      } catch (error) {
+        message(error.message, true);
+      }
+    }
+
+    async function run(action) {
+      if (!state || active()) return;
+      const payload = {action, revision:state.git.head};
+      if (action === "stage" || action === "unstage") payload.paths = [...selected[action === "stage" ? "worktree" : "staged"]];
+      if (action === "commit") payload.message = element("commit-message").value.trim();
+      if (action === "verify" || action === "deploy") {
+        payload.profile = document.querySelector("input[name=profile]:checked").value;
+        payload.revision = state.git.head;
+      }
+      sending = true;
+      controls();
+      try {
+        const job = await api("/api/actions", payload);
+        runningJob = currentJob = job.id;
+        message("操作已启动");
+        await refresh();
+      } catch (error) {
+        message(error.message, true);
+      } finally {
+        sending = false;
+        controls();
+      }
+    }
+
+    function ask(action) {
+      pending = action;
+      const dialog = element("confirmation");
+      dialog.returnValue = "";
+      element("confirm-title").textContent = action === "push" ? "推送 origin/main" : "拉取 main 并发布";
+      element("confirm-body").textContent = action === "push"
+        ? "将本地提交 " + state.git.head.slice(0,10) + " 推送到当前仓库的 origin/main。"
+        : "先快进拉取 main，再执行所选验收。通过后备份 SQLite、切换本机服务并验证入口。";
+      dialog.showModal();
+    }
+
+    for (const kind of ["worktree","staged"]) {
+      element("all-" + kind).addEventListener("change", event => {
+        selected[kind].clear();
+        if (event.target.checked) {
+          for (const file of state.git[kind]) if (kind === "staged" || !file.protected) selected[kind].add(file.path);
+        }
+        controls();
+      });
+    }
+    element("refresh").addEventListener("click", refresh);
+    element("commit-message").addEventListener("input", controls);
+    element("commit-form").addEventListener("submit", event => { event.preventDefault(); run("commit"); });
+    element("confirmation").addEventListener("close", event => {
+      const action = pending;
+      pending = null;
+      if (event.target.returnValue === "confirm" && action) run(action);
+    });
+    for (const button of buttons.filter(button => button.dataset.action !== "commit")) {
+      button.addEventListener("click", () => {
+        const action = button.dataset.action;
+        if (action === "push" || action === "deploy") ask(action);
+        else run(action);
+      });
+    }
+    controls();
+    refresh();
+    let polling = false;
+    setInterval(async () => {
+      if (!runningJob || polling) return;
+      polling = true;
+      try { await readJob(runningJob); }
+      finally { polling = false; }
+    }, 1000);
+  </script>
+</body>
+</html>
