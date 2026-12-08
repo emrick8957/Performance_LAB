@@ -6,6 +6,7 @@ param(
     [string] $Site = 'http://:8080',
     [int] $EditorPort = 8766,
     [int] $AdminPort = 8767,
+    [int] $CatalogPort = 8768,
     [string] $PublicUrl
 )
 
@@ -33,24 +34,51 @@ if ($Site -match '^([a-z]+://):([0-9]+)/?$') {
 }
 $gatewayPort = ([uri]$localSite).Port
 $loopback = "http://127.0.0.1:$gatewayPort"
-$admin = "http://127.0.0.1:$AdminPort"
 if (-not $PublicUrl) { $PublicUrl = $loopback }
 $PublicUrl = $PublicUrl.TrimEnd('/')
-if (@($EditorPort,$AdminPort,$gatewayPort | Select-Object -Unique).Count -ne 3) {
-    throw 'The gateway, editor, and admin ports must be distinct.'
+$launcherFile = 'deploy\start_shared.ps1'
+$oldHasCatalog = (Get-Command -Name (Join-Path $app $launcherFile)).Parameters.ContainsKey('CatalogPort')
+$newHasCatalog = (Get-Command -Name (Join-Path $source $launcherFile)).Parameters.ContainsKey('CatalogPort')
+$ports = @($EditorPort, $AdminPort, $gatewayPort)
+if ($oldHasCatalog -or $newHasCatalog) { $ports += $CatalogPort }
+if (@($ports | Select-Object -Unique).Count -ne $ports.Count) {
+    throw 'The gateway, editor, and local listener ports must be distinct.'
 }
 if ($run -and $run.Site -and $run.Site -ne $Site) { throw 'The configured Caddy site differs from the active release.' }
-if ($run -and $run.Administrator -and ([uri]$run.Administrator).Port -ne $AdminPort) {
+$oldAdminPort = if ($oldHasCatalog) { $CatalogPort } else { $AdminPort }
+if ($run.Administrator -and ([uri]$run.Administrator).Port -ne $oldAdminPort) {
     throw 'The configured admin port differs from the active release.'
+}
+if ($run.LocalWorkbench -and ([uri]$run.LocalWorkbench).Port -ne $AdminPort) {
+    throw 'The configured local workbench port differs from the active release.'
 }
 
 $files = @('serve_shared.py','shared_store.py','requirements-shared.txt','dist\index.html','dist\admin.html',
-           'deploy\start_shared.ps1','deploy\Caddyfile')
-foreach ($file in $files) {
-    foreach ($folder in @($source,$app)) {
+           $launcherFile,'deploy\Caddyfile')
+$catalogFiles = @('config_catalog.py', 'src\config_catalog_seed.json')
+$previousFiles = $files
+$candidateFiles = $files
+if ($oldHasCatalog) { $previousFiles += $catalogFiles }
+if ($newHasCatalog) { $candidateFiles += $catalogFiles }
+
+function Copy-ReleaseFiles($folder, $destination, $paths) {
+    foreach ($file in $paths) {
         $resolved = (Resolve-Path -LiteralPath (Join-Path $folder $file)).Path
         if (-not $resolved.StartsWith($folder.TrimEnd([char]92)+[char]92,[StringComparison]::OrdinalIgnoreCase)) {
             throw "Deployment file escaped its directory: $file"
+        }
+        $target = Join-Path $destination $file
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
+        Copy-Item -LiteralPath $resolved -Destination $target -Force
+    }
+}
+
+function Install-ReleaseFiles($folder, $paths) {
+    Copy-ReleaseFiles $folder $app $paths
+    foreach ($file in $catalogFiles) {
+        $target = Join-Path $app $file
+        if ($file -notin $paths -and (Test-Path -LiteralPath $target -PathType Leaf)) {
+            Remove-Item -LiteralPath $target -Force
         }
     }
 }
@@ -86,6 +114,9 @@ function Find-ManagedProcess([int] $ProcessId, [string] $Executable, [string] $A
 $oldApi = Find-ManagedProcess $run.ApiPid $python $serve
 $oldGateway = Find-ManagedProcess $run.GatewayPid $caddy $caddyConfig
 $expected = @{ $EditorPort=$oldApi.Id; $AdminPort=$oldApi.Id; $gatewayPort=$oldGateway.Id }
+if ($oldHasCatalog -or $newHasCatalog) {
+    $expected[$CatalogPort] = if ($oldHasCatalog) { $oldApi.Id }
+}
 $listening = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
 foreach ($port in $expected.Keys) {
     if ($port -in $listening.Port) {
@@ -98,13 +129,31 @@ foreach ($port in $expected.Keys) {
 
 $jobRoot = Join-Path $private ('deployments\'+$Commit.Substring(0,7)+'-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,6))
 $previous = Join-Path $jobRoot 'previous-app'
-[IO.Directory]::CreateDirectory($previous) | Out-Null
-if ($run) { Copy-Item -LiteralPath $recordPath -Destination (Join-Path $jobRoot 'previous-run.json') }
-foreach ($file in $files) {
-    $path = Join-Path $previous $file
-    [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $app $file) -Destination $path
+# Use the exact file set for preflight and cutover. The embedded runtime also
+# searches the live app directory, which must be excluded from this import.
+$prepared = Join-Path $jobRoot 'candidate-app'
+Copy-ReleaseFiles $source $prepared $candidateFiles
+$preflight = @'
+from pathlib import Path
+import sys
+live = Path(sys.argv[1]).resolve()
+tree = Path.cwd()
+sys.path[:] = [str(tree)] + [path for path in sys.path if Path(path).resolve() != live]
+from serve_shared import make_app
+make_app(None, tree / 'dist')
+make_app(None, tree / 'dist', admin=True)
+'@
+Push-Location -LiteralPath $prepared
+try {
+    & $python -B -X utf8 -c $preflight $app
+    if ($LASTEXITCODE) { throw 'The packaged API failed preflight.' }
+} finally {
+    Pop-Location
 }
+"发布文件已核验 $prepared"
+
+if ($run) { Copy-Item -LiteralPath $recordPath -Destination (Join-Path $jobRoot 'previous-run.json') }
+Copy-ReleaseFiles $app $previous $previousFiles
 $backup = Join-Path $jobRoot 'workspace.sqlite'
 & $python -X utf8 $serve --db $db backup $backup
 if ($LASTEXITCODE) { throw 'Workspace backup failed.' }
@@ -112,7 +161,7 @@ $before = (& $python -X utf8 $serve --db $backup status) | ConvertFrom-Json
 if ($LASTEXITCODE -or $before.integrity -ne 'ok' -or $before.orphans -ne 0) { throw 'Workspace backup integrity failed.' }
 "备份已核验 $backup"
 $originalWorkspace = if ($oldApi) {
-    Invoke-RestMethod -Uri "$admin/api/workspace" -NoProxy -TimeoutSec 8
+    Invoke-RestMethod -Uri "http://127.0.0.1:$oldAdminPort/api/workspace" -NoProxy -TimeoutSec 8
 }
 
 function Stop-Managed($process) {
@@ -122,15 +171,23 @@ function Stop-Managed($process) {
     }
 }
 
-function Start-Release {
-    $launcher = Join-Path $app 'deploy\start_shared.ps1'
-    $output = & $launcher -PythonExe $python -CaddyExe $caddy -Database $db -GatewayHashFile $hashPath -Site $Site -EditorPort $EditorPort -AdminPort $AdminPort
+function Start-Release([bool] $hasCatalog) {
+    $launcher = Join-Path $app $launcherFile
+    $ports = @{EditorPort=$EditorPort; AdminPort=$AdminPort}
+    if ($hasCatalog) { $ports.CatalogPort = $CatalogPort }
+    $output = & $launcher -PythonExe $python -CaddyExe $caddy -Database $db -GatewayHashFile $hashPath -Site $Site @ports
     $live = $output | Where-Object {$_.PSObject.Properties['ApiPid'] -and $_.PSObject.Properties['GatewayPid']} | Select-Object -Last 1
     if (-not $live) { throw 'The shared launcher did not return process IDs.' }
     $live
 }
 
-function Test-Release([string] $Address) {
+function Test-Release([string] $Address, $live, [bool] $hasCatalog) {
+    $actualAdmin = [uri] $live.Administrator
+    $expectedAdminPort = if ($hasCatalog) { $CatalogPort } else { $AdminPort }
+    if ($actualAdmin.Host -ne '127.0.0.1' -or $actualAdmin.Port -ne $expectedAdminPort) {
+        throw 'The launcher returned an unexpected admin endpoint.'
+    }
+    $admin = $actualAdmin.GetLeftPart([UriPartial]::Authority)
     $expectedPage = ([regex]'<body>').Replace([IO.File]::ReadAllText((Join-Path $app 'dist\index.html')), '<body data-shared-lab="public">', 1)
     $guest = Invoke-WebRequest -Uri "$Address/" -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
     if ($guest.StatusCode -ne 401 -or ($guest.Headers['X-Performance-LAB'] -join '') -ne 'shared-single-operator') {
@@ -138,7 +195,7 @@ function Test-Release([string] $Address) {
     }
     $editor = Invoke-WebRequest -Uri "$Address/" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
     $denied = Invoke-WebRequest -Uri "$Address/admin.html" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
-    $local = Invoke-WebRequest -Uri "$admin/admin.html" -SkipHttpErrorCheck -NoProxy -TimeoutSec 8
+    $local = Invoke-WebRequest -Uri $actualAdmin -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
     if ($editor.StatusCode -ne 200 -or $editor.Content -cne $expectedPage -or $denied.StatusCode -ne 404 -or $local.StatusCode -ne 200) {
         throw 'Workbench build or admin routing verification failed.'
     }
@@ -186,11 +243,9 @@ try {
     Stop-Managed $oldGateway
     Stop-Managed $oldApi
     "切换应用 $Commit"
-    foreach ($file in $files) {
-        Copy-Item -LiteralPath (Join-Path $source $file) -Destination (Join-Path $app $file) -Force
-    }
-    $newRun = Start-Release
-    Test-Release $PublicUrl
+    Install-ReleaseFiles $prepared $candidateFiles
+    $newRun = Start-Release $newHasCatalog
+    Test-Release $PublicUrl $newRun $newHasCatalog
     Save-Release $newRun $Commit
     "已部署 $Commit"
     "部署记录 $jobRoot"
@@ -202,11 +257,9 @@ try {
         Stop-Managed (Find-ManagedProcess $newRun.ApiPid $python $serve)
         Stop-Managed $oldGateway
         Stop-Managed $oldApi
-        foreach ($file in $files) {
-            Copy-Item -LiteralPath (Join-Path $previous $file) -Destination (Join-Path $app $file) -Force
-        }
-        $restored = Start-Release
-        Test-Release $loopback
+        Install-ReleaseFiles $previous $previousFiles
+        $restored = Start-Release $oldHasCatalog
+        Test-Release $loopback $restored $oldHasCatalog
         Save-Release $restored $run.Commit
         "应用回退成功，SQLite 保持原工作区"
     }

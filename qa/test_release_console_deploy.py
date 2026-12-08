@@ -23,9 +23,9 @@ APP_FILES = ("serve_shared.py", "shared_store.py", "requirements-shared.txt", "d
              "dist/admin.html", "deploy/start_shared.ps1", "deploy/Caddyfile")
 
 
-def ports():
+def ports(count=4):
     with ExitStack() as stack:
-        probes = [stack.enter_context(socket.socket()) for _ in range(4)]
+        probes = [stack.enter_context(socket.socket()) for _ in range(count)]
         for item in probes:
             item.bind(("127.0.0.1", 0))
         return [item.getsockname()[1] for item in probes]
@@ -49,11 +49,15 @@ def commit(repo, title):
     return git(repo, "rev-parse", "HEAD")
 
 
-def init_repo(source, location, work):
-    archive = work / "snapshot.zip"
+def export_revision(source, revision, location, work):
+    archive = work / (location.name + ".zip")
     command(["git", "-c", f"safe.directory={source.as_posix()}", "-C", source,
-             "archive", "--format=zip", f"--output={archive}", "HEAD"], work / "archive.log")
+             "archive", "--format=zip", f"--output={archive}", revision], work / "archive.log")
     extract_commit(archive, location)
+
+
+def init_repo(source, location, work, revision="HEAD"):
+    export_revision(source, revision, location, work)
     git(location, "init", "--initial-branch=main")
     git(location, "config", "user.name", "QA Deploy")
     git(location, "config", "user.email", "qa-deploy@example.invalid")
@@ -203,6 +207,57 @@ def browser_checks(page, install, repo, admin, gateway, baseline, jobs, work, pr
     return target, actual_page, original
 
 
+def check_catalog_upgrade(args):
+    gateway, editor, admin, catalog, unused = ports(count=5)
+    site = f"http://127.0.0.1:{gateway}"
+    with TemporaryDirectory(prefix="lab-console-upgrade-") as directory:
+        work = Path(directory).resolve()
+        repo, candidate, install = (work / name for name in ("source", "candidate", "install"))
+        baseline = init_repo(args.source, repo, work, args.upgrade_from)
+        export_revision(args.source, "HEAD", candidate, work)
+        revision = command(["git", "-c", f"safe.directory={args.source.as_posix()}",
+                            "-C", args.source, "rev-parse", "HEAD"], work / "revision.log").strip()
+        make_install(install, args.runtime_source, repo, args.data, work)
+        python = install / "runtime/python/python.exe"
+        command([python, "-X", "utf8", candidate / "build.py", "--data-dir", work / "inputs"], work / "build-new.log")
+        initial = switch_arguments(install, repo, baseline, gateway, editor, admin, site)
+        deploy = switch_arguments(install, candidate, revision, gateway, editor, admin, site)
+        deploy += ["-CatalogPort", catalog]
+        try:
+            command(initial, work / "start.log")
+            previous = live(install)
+            workspace = rest_workspace(admin)
+            seed = candidate / "src/config_catalog_seed.json"
+            withheld = seed.with_suffix(".qa")
+            seed.rename(withheld)
+            refused = command(deploy, work / "missing.log", success=False)
+            assert "config_catalog_seed.json" in refused
+            assert live(install)["ApiPid"] == previous["ApiPid"]
+            withheld.rename(seed)
+
+            failed = deploy.copy()
+            failed[failed.index("-PublicUrl") + 1] = f"http://127.0.0.1:{unused}"
+            rolled_back = command(failed, work / "rollback.log", success=False, timeout=100)
+            assert "应用回退成功" in rolled_back, rolled_back
+            assert live(install)["Commit"] == baseline
+            assert rest_workspace(admin) == workspace
+            assert not (install / "app/config_catalog.py").exists()
+            assert not (install / "app/src/config_catalog_seed.json").exists()
+
+            command(deploy, work / "deploy.log")
+            assert live(install)["Commit"] == revision
+            assert live(install)["Administrator"] == f"http://127.0.0.1:{catalog}/admin.html"
+            assert rest_workspace(catalog) == workspace
+            assert "configCatalog" in rest_workspace(admin)["workspace"]
+            assert (install / "app/src/config_catalog_seed.json").read_bytes() == seed.read_bytes()
+            command(deploy, work / "redeploy.log")
+            assert live(install)["Commit"] == revision
+            assert rest_workspace(catalog) == workspace
+            print("PASS 旧版升级、缺文件拒绝切换、回退清理和新版重复发布", flush=True)
+        finally:
+            stop_fixture(install, work)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
@@ -212,7 +267,12 @@ def main():
     parser.add_argument("--browser", type=Path, required=True)
     parser.add_argument("--screenshot", type=Path)
     parser.add_argument("--profile", choices=("core", "e2e"), default="core")
+    parser.add_argument("--upgrade-from", metavar="COMMIT", help="Test upgrade and rollback from a legacy commit")
     args = parser.parse_args()
+    if args.upgrade_from:
+        args.source = args.source.resolve()
+        check_catalog_upgrade(args)
+        return
     gateway, editor, admin, unused = ports()
     site = f"http://127.0.0.1:{gateway}"
     with TemporaryDirectory(prefix="lab-console-qa-") as directory:
