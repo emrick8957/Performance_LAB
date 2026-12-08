@@ -78,3 +78,16 @@ python -X utf8 qa/test_workload_catalog.py --workspace "<本地历史工作区�
 ## 单人共享版
 
 同一 SQLite 工作区由公网普通工作台及本机管理员入口共用。[需求、设计与测试方案](docs/单人共享版_需求设计与测试方案.md) · [运行与恢复](docs/单人共享版_运行与恢复.md)。
+
+
+## 本机发布台
+
+使用 Python 3.10 或更新版本启动。执行端到端验收时，QA Python 需要装有 `requirements-qa.txt`，部署使用现有 Windows 共享版以及 PowerShell 7。
+
+```powershell
+python deploy/release_console.py --repo "<源码仓库>" --install-root "<共享版安装根目录>" --data "<本地 data 目录或原交付 ZIP>" --qa-python "<QA Python 路径>" --browser "<Edge 或 Chromium 路径>" --public-url "http://<现有公网入口>"
+```
+
+在本机打开 `http://127.0.0.1:8788/`。Node.js 可使用 PATH 中的 Node、QA Python 自带的 Playwright Node，或显式配置 `--node`。提交使用 Git 配置中的 `user.name` 和 `user.email`，推送使用本机 Git 凭据。构建与验收读取当前提交的快照，任务日志和回滚文件保存到共享版安装目录的 `private/`。
+
+[本机发布台设计与验收范围](docs/本机发布台设计.md)

@@ -1,0 +1,156 @@
+"""Build and test an exact Git revision, then call the Windows release switch."""
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+from zipfile import ZipFile
+
+
+TOOLS = Path(__file__).resolve().parent
+DATA_FILES = ("dataset.json", "legacy_cases.json")
+PROFILES = ("core", "e2e")
+BOOTSTRAP = (
+    "import runpy,sys; from pathlib import Path; root,script=sys.argv[1:3]; "
+    "sys.path[:0]=[root,str(Path(script).parent)]; sys.argv=sys.argv[2:]; "
+    "runpy.run_path(script,run_name='__main__')"
+)
+
+
+class ReleaseError(RuntimeError):
+    """A release operation has been refused or failed."""
+
+
+def log_line(log, text):
+    log.write((str(text) + "\n").encode("utf-8", errors="replace"))
+
+
+def run_command(args, log, *, cwd, env=None, timeout=90):
+    command = [str(arg) for arg in args]
+    log_line(log, "> " + subprocess.list2cmdline(command))
+    try:
+        result = subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=subprocess.STDOUT, timeout=timeout,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired as error:
+        raise ReleaseError(f"命令超过 {timeout} 秒") from error
+    if result.returncode:
+        raise ReleaseError(f"{Path(command[0]).name} 执行失败（退出码 {result.returncode}）")
+
+
+@dataclass(frozen=True)
+class PipelineConfig:
+    install: Path
+    data: Path | None
+    qa_python: Path
+    node: Path | None
+    browser: Path | None
+    public_url: str | None
+    site: str
+    editor_port: int
+    admin_port: int
+
+
+def extract_inputs(source, target):
+    target.mkdir()
+    if source is None:
+        raise ReleaseError("启动发布台时需指定 --data，指向构建数据目录或原交付 ZIP")
+    if source.is_dir():
+        for filename in DATA_FILES:
+            shutil.copyfile(source / filename, target / filename)
+        return
+    with ZipFile(source) as archive:
+        for filename in DATA_FILES:
+            expected = "data/" + filename
+            matches = [entry for entry in archive.infolist()
+                       if entry.filename == expected or entry.filename.endswith("/" + expected)]
+            if len(matches) != 1:
+                raise ReleaseError(f"交付 ZIP 必须含有唯一的 {expected}")
+            with archive.open(matches[0]) as incoming, (target / filename).open("wb") as outgoing:
+                shutil.copyfileobj(incoming, outgoing)
+
+
+def extract_commit(archive_path, tree):
+    tree.mkdir()
+    tree = tree.resolve()
+    with ZipFile(archive_path) as archive:
+        for entry in archive.infolist():
+            if not (tree / entry.filename).resolve().is_relative_to(tree):
+                raise ReleaseError("提交快照包含无效路径")
+        archive.extractall(tree)
+
+
+def browser_python(executable, tree, work):
+    # An embeddable Windows interpreter ignores PYTHONPATH. Use a private copy
+    # so child runners also import the exact staged source.
+    pth = next(executable.parent.glob("python*._pth"), None)
+    if pth is None:
+        return executable
+    runtime = work / "qa-runtime"
+    shutil.copytree(executable.parent, runtime)
+    (runtime / pth.name).write_text(str(tree) + "\n" + pth.read_text(encoding="utf-8"),
+                                    encoding="utf-8")
+    return runtime / executable.name
+
+
+def validate_public_url(value):
+    if value is None:
+        return
+    parsed = urlsplit(value)
+    if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username
+            or parsed.password or parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
+        raise ValueError("--public-url 需要一个不含凭据的站点地址")
+
+
+def run_pipeline(config, git, revision, profile, deploy, log, stage):
+    if profile not in PROFILES:
+        raise ReleaseError("未知验收范围")
+    if not config.node or not config.node.is_file():
+        raise ReleaseError("找不到 Node.js，JS 语法检查需要 --node")
+    if not config.qa_python.is_file():
+        raise ReleaseError("找不到 QA Python，请检查 --qa-python")
+    with TemporaryDirectory(prefix="performance-lab-ci-") as directory:
+        work = Path(directory).resolve()
+        tree = work / "tree"
+        archive = work / "commit.zip"
+        data = work / "inputs"
+        stage("构建", revision)
+        git.execute("archive", "--format=zip", f"--output={archive}", revision, log=log)
+        extract_commit(archive, tree)
+        extract_inputs(config.data, data)
+        build = tree / "build.py"
+        run_command([sys.executable, "-X", "utf8", build, "--data-dir", data], log, cwd=tree)
+        run_command([sys.executable, "-X", "utf8", build, "--check", "--data-dir", data], log, cwd=tree)
+        for source in sorted((tree / "src").glob("*.js")):
+            run_command([config.node, "--check", source], log, cwd=tree, timeout=25)
+
+        stage("测试", revision)
+        unit = tree / "qa" / "test_shared_store.py"
+        run_command([config.qa_python, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, unit],
+                    log, cwd=tree)
+        if profile == "e2e":
+            if not config.browser or not config.browser.is_file():
+                raise ReleaseError("端到端测试需要可用的 Edge 或 Chromium 路径")
+            interpreter = browser_python(config.qa_python, tree, work)
+            env = {**os.environ, "PLAYWRIGHT_CHROMIUM_EXECUTABLE": str(config.browser),
+                   "LAB_QA_CADDY": str(config.install / "runtime" / "caddy.exe"),
+                   "PYTHONPATH": str(tree)}
+            for script in ("test_shared_web.py", "test_workload_catalog.py", "test_prefix_ratio.py"):
+                path = tree / "qa" / script
+                if path.is_file() or script == "test_shared_web.py":
+                    run_command([interpreter, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, path],
+                                log, cwd=tree, env=env, timeout=160)
+        if deploy:
+            shell = shutil.which("pwsh")
+            if not shell:
+                raise ReleaseError("部署需要 PowerShell 7（pwsh）")
+            stage("部署与验收", revision)
+            command = [shell, "-NoProfile", "-NonInteractive", "-File", TOOLS / "switch_shared.ps1",
+                       "-InstallRoot", config.install, "-Candidate", tree, "-Commit", revision,
+                       "-Site", config.site, "-EditorPort", config.editor_port, "-AdminPort", config.admin_port]
+            if config.public_url:
+                command += ["-PublicUrl", config.public_url]
+            run_command(command, log, cwd=tree, timeout=None)
