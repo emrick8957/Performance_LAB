@@ -9,6 +9,9 @@ import re
 import sqlite3
 from uuid import uuid4
 
+from config_catalog import (edit_catalog, merge_bindings, project_catalog,
+                            validate_catalog, validate_saved_bindings)
+
 TABLES = (("suites", "test_suites"), ("results", "runs"), ("imports", "import_batches"))
 ROUTES = {"ASCEND_NATIVE", "MA_SERVICE"}
 
@@ -122,6 +125,10 @@ def validate_workspace(workspace):
         records(workspace, key)
     if "workloadCatalog" in workspace:
         validate_workload_catalog(workspace["workloadCatalog"])
+    if "configCatalog" in workspace:
+        validate_catalog(workspace["configCatalog"])
+    if "configCatalogBindings" in workspace:
+        validate_saved_bindings(workspace)
     json_text(workspace)
 
 
@@ -153,14 +160,22 @@ def locked_suite_ids(workspace):
                   if suite["id"] in locked or suite.get("reconstructed"))
 
 
-def snapshot(revision, workspace, admin):
+def snapshot(revision, workspace, admin, publisher=False):
     if admin:
         return {"revision": revision, "workspace": workspace}
-    state = {key: workspace[key] for key in ("version", "seq", "suites", "results")}
-    state.update(imports=workspace.get("imports", []), baselineReleases=workspace.get("baselineReleases", []),
-                 draft=None, audit=[], trash=[])
-    if "workloadCatalog" in workspace:
-        state["workloadCatalog"] = workspace["workloadCatalog"]
+    if publisher:
+        state = dict(workspace)
+    else:
+        state = {key: workspace[key] for key in ("version", "seq", "suites", "results")}
+        state.update(imports=workspace.get("imports", []), baselineReleases=workspace.get("baselineReleases", []),
+                     draft=None, audit=[], trash=[])
+        if "workloadCatalog" in workspace:
+            state["workloadCatalog"] = workspace["workloadCatalog"]
+        if "configCatalogBindings" in workspace:
+            active = {suite["id"] for suite in state["suites"]}
+            state["configCatalogBindings"] = {key: value for key, value in workspace["configCatalogBindings"].items()
+                                              if key in active}
+    state["configCatalog"] = project_catalog(workspace)
     return {"revision": revision, "workspace": state, "lockedSuites": locked_suite_ids(workspace)}
 
 
@@ -387,10 +402,10 @@ class WorkspaceStore:
                 f"SELECT payload FROM {table} ORDER BY position")]
         return revision, state
 
-    def get(self, admin=False):
+    def get(self, admin=False, *, publisher=False):
         with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN")
-            return snapshot(*self.read(connection), admin)
+            return snapshot(*self.read(connection), admin, publisher)
 
     @staticmethod
     def write(connection, revision, state, previous):
@@ -418,19 +433,41 @@ class WorkspaceStore:
         connection.execute("UPDATE workspace_meta SET revision=?,payload=? WHERE singleton=1",
                            (revision, json_text(metadata)))
 
-    def save(self, expected, submitted, admin=False, seed=False):
+    def save(self, expected, submitted, admin=False, seed=False, *, publisher=False, restore=False, bindings=None):
         if type(expected) is not int or expected < 0:
             raise InvalidWorkspace("工作区修订号无效")
-        validate_workspace(submitted)
+        if restore and not admin:
+            raise ForbiddenChange("工作区恢复仅限管理员入口")
+        if not isinstance(submitted, dict):
+            raise InvalidWorkspace("工作区格式无效")
+        proposed = {} if bindings is None else bindings
         with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             revision, previous = self.read(connection)
-            current = snapshot(revision, previous, admin)["workspace"]
-            if submitted == current:
-                return snapshot(revision, previous, admin)
+            current = snapshot(revision, previous, admin, publisher)["workspace"]
+            protected = {"configCatalog", "configCatalogBindings"}
+            if seed or restore:
+                identical = submitted == current and not proposed
+            else:
+                same_payload = all(submitted.get(k) == current.get(k) for k in (submitted.keys() | current.keys()) - protected)
+                same_protected = all(k in current and submitted[k] == current[k] for k in protected & submitted.keys())
+                versions = {suite["id"]: str(suite.get("version")) for suite in previous["suites"]}
+                same_bindings = isinstance(proposed, dict) and all(
+                    key in versions and previous.get("configCatalogBindings", {}).get(key, {}).get(versions[key]) == value
+                    for key, value in proposed.items())
+                identical = same_payload and same_protected and same_bindings
+            if identical:
+                return snapshot(revision, previous, admin, publisher)
             if expected != revision or (seed and revision != 0):
                 raise WorkspaceConflict("工作区已更新，请刷新后重试")
-            if admin:
+            if not (seed or restore):
+                for key in protected:
+                    if key in submitted and (key not in current or submitted[key] != current[key]):
+                        raise ForbiddenChange("配置目录和历史配置来源仅可通过授权操作更新")
+                submitted = {key: value for key, value in submitted.items()
+                             if key not in protected}
+            validate_workspace(submitted)
+            if admin or publisher:
                 state = dict(submitted)
             else:
                 if submitted.get("prefixConfEvidence") != current.get("prefixConfEvidence"):
@@ -450,9 +487,34 @@ class WorkspaceStore:
                     event = {"id": f"SHARED-{uuid4().hex}", "at": datetime.now(timezone.utc).isoformat(),
                              "actor": "单人共享入口", "action": "共享工作区保存", "ids": updated, "reason": ""}
                     state["audit"] = [*previous.get("audit", []), event]
+            if not (seed or restore):
+                bindings = merge_bindings(previous, state, proposed)
+                if bindings or "configCatalogBindings" in previous:
+                    state["configCatalogBindings"] = bindings
+                if "configCatalog" in previous:
+                    state["configCatalog"] = previous["configCatalog"]
+                if "configCatalogBindings" in state:
+                    validate_saved_bindings(state)
             state["imports"] = state.get("imports", [])
             self.write(connection, revision + 1, state, previous)
-            return snapshot(revision + 1, state, admin)
+            return snapshot(revision + 1, state, admin, publisher)
+
+    def change_catalog(self, expected, change):
+        if type(expected) is not int or expected < 0:
+            raise InvalidWorkspace("工作区修订号无效")
+        with closing(self.connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            revision, previous = self.read(connection)
+            if expected != revision:
+                raise WorkspaceConflict("工作区已更新，请刷新目录后重试")
+            catalog, event = edit_catalog(previous, change)
+            if event is None:
+                return snapshot(revision, previous, True)
+            state = {**previous, "configCatalog": catalog, "audit": [*previous.get("audit", []), event]}
+            metadata = {key: value for key, value in state.items() if key not in {"suites", "results", "imports"}}
+            connection.execute("UPDATE workspace_meta SET revision=?,payload=? WHERE singleton=1",
+                               (revision + 1, json_text(metadata)))
+            return snapshot(revision + 1, state, True)
 
     def backup(self, target):
         destination = Path(target)

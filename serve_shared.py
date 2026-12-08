@@ -1,6 +1,6 @@
 """Run the public workbench and the separate loopback administration entry."""
 import argparse
-from contextlib import closing
+from contextlib import ExitStack, closing
 import json
 from pathlib import Path
 import sqlite3
@@ -45,42 +45,61 @@ def body_json(env):
         raise InvalidWorkspace("请求 JSON 无效") from error
 
 
-def make_app(store, dist, admin=False):
+def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admin_url=None):
     dist = Path(dist)
-    index = (dist / "index.html").read_bytes()
-    marker = b'data-shared-lab="local"' if admin else b'data-shared-lab="public"'
-    index = index.replace(b"<body>", b"<body " + marker + b">", 1)
-    pages = {"/index.html": index}
+    mode = "admin" if admin else "local" if publisher else "public"
+    marker = f'data-shared-lab="{mode}"'.encode()
     if admin:
-        admin_page = (dist / "admin.html").read_bytes()
-        admin_page = admin_page.replace(b'<body data-admin-entry="true">',
-                                        b'<body data-admin-entry="true" data-shared-lab="local">', 1)
-        pages["/"] = pages["/admin.html"] = admin_page
+        page = (dist / "admin.html").read_bytes().replace(
+            b'<body data-admin-entry="true">', b'<body data-admin-entry="true" ' + marker + b'>', 1)
+        if normal_url:
+            page = page.replace(b'<body ', f'<body data-normal-url="{normal_url}" '.encode(), 1)
+        pages = {"/": page, "/admin.html": page}
     else:
-        pages["/"] = index
+        page = (dist / "index.html").read_bytes().replace(b"<body>", b"<body " + marker + b">", 1)
+        pages = {"/": page, "/index.html": page}
+
+    def redirect(start, target, query):
+        suffix = "?" + query if query and all(32 < ord(char) < 127 for char in query) else ""
+        start("302 Found", [("Location", target + suffix), ("Cache-Control", "no-store"), ("Content-Length", "0")])
+        return []
 
     def app(env, start):
         method, path = env["REQUEST_METHOD"], env.get("PATH_INFO", "/")
         host = env.get("HTTP_HOST", "")
-        if admin and not local_host(host):
+        if (admin or publisher) and not local_host(host):
             return reply(start, "403 Forbidden", {"error": "管理入口仅限本机"}, method)
         if method in {"GET", "HEAD"} and path in pages:
             return reply(start, "200 OK", pages[path], method, "text/html; charset=utf-8")
+        if method in {"GET", "HEAD"}:
+            if admin and path == "/index.html" and normal_url:
+                return redirect(start, normal_url, env.get("QUERY_STRING", ""))
+            if publisher and path == "/admin.html" and admin_url:
+                return redirect(start, admin_url, env.get("QUERY_STRING", ""))
         if method in {"GET", "HEAD"} and path == "/healthz":
             return reply(start, "200 OK", {"status": "ok", "service": "Performance LAB shared"}, method)
-        if path != "/api/workspace":
+        if path == "/api/config-catalog" and not admin:
+            return reply(start, "403 Forbidden", {"error": "配置管理仅限管理员入口"}, method)
+        if path not in {"/api/workspace", "/api/config-catalog"}:
             return reply(start, "404 Not Found", {"error": "地址不存在"}, method)
         try:
-            if method in {"GET", "HEAD"}:
-                return reply(start, "200 OK", store.get(admin), method)
-            if method != "PUT":
-                return reply(start, "405 Method Not Allowed", {"error": "仅支持 GET 与 PUT"}, method)
+            if path == "/api/workspace" and method in {"GET", "HEAD"}:
+                return reply(start, "200 OK", store.get(admin, publisher=publisher), method)
+            if method != ("POST" if path == "/api/config-catalog" else "PUT"):
+                return reply(start, "405 Method Not Allowed", {"error": "该接口不支持此请求方法"}, method)
             origin = env.get("HTTP_ORIGIN")
             if ((origin and urlsplit(origin).netloc.lower() != host.lower())
                     or env.get("HTTP_SEC_FETCH_SITE") == "cross-site"):
                 raise ForbiddenChange("拒绝跨站写入")
             request = body_json(env)
-            saved = store.save(request.get("revision"), request.get("workspace"), admin)
+            if path == "/api/config-catalog":
+                saved = store.change_catalog(request.get("revision"), request)
+            else:
+                restore = request.get("restore", False)
+                if type(restore) is not bool:
+                    raise InvalidWorkspace("恢复标志无效")
+                saved = store.save(request.get("revision"), request.get("workspace"), admin,
+                                   publisher=publisher, restore=restore, bindings=request.get("bindings"))
             return reply(start, "200 OK", saved, method)
         except WorkspaceConflict as error:
             return reply(start, "409 Conflict", {"error": str(error)}, method)
@@ -94,27 +113,27 @@ def make_app(store, dist, admin=False):
     return app
 
 
-def serve(store, dist, editor_port, admin_port):
+def serve(store, dist, editor_port, admin_port, catalog_port):
     from waitress import create_server
 
-    editor = create_server(make_app(store, dist), host="127.0.0.1", port=editor_port,
-                           max_request_body_size=MAX_BODY, threads=4)
-    try:
-        admin = create_server(make_app(store, dist, admin=True), host="127.0.0.1", port=admin_port,
-                              max_request_body_size=MAX_BODY, threads=2)
-    except BaseException:
-        editor.close()
-        raise
-    background = Thread(target=admin.run, name="lab-local-admin", daemon=True)
-    background.start()
-    print(f"Workbench upstream http://127.0.0.1:{editor_port}/", flush=True)
-    print(f"Local administration http://127.0.0.1:{admin_port}/admin.html", flush=True)
-    try:
-        editor.run()
-    finally:
-        editor.close()
-        admin.close()
+    normal_url = f"http://127.0.0.1:{admin_port}/index.html"
+    admin_url = f"http://127.0.0.1:{catalog_port}/admin.html"
+    with ExitStack() as listeners:
+        def listener(app, port, threads):
+            server = create_server(app, host="127.0.0.1", port=port,
+                                   max_request_body_size=MAX_BODY, threads=threads)
+            listeners.callback(server.close)
+            return server
 
+        editor = listener(make_app(store, dist), editor_port, 4)
+        publisher = listener(make_app(store, dist, publisher=True, admin_url=admin_url), admin_port, 2)
+        admin = listener(make_app(store, dist, admin=True, normal_url=normal_url), catalog_port, 2)
+        for name, server in (("publisher", publisher), ("admin", admin)):
+            Thread(target=server.run, name=f"lab-local-{name}", daemon=True).start()
+        print(f"Workbench upstream http://127.0.0.1:{editor_port}/", flush=True)
+        print(f"Local workbench {normal_url}", flush=True)
+        print(f"Local administration {admin_url}", flush=True)
+        editor.run()
 
 def print_summary(store):
     current = store.get(admin=True)
@@ -139,7 +158,8 @@ def main():
     run = commands.add_parser("serve", help="Start the loopback workbench and admin listeners")
     run.add_argument("--dist", type=Path, default=ROOT / "dist")
     run.add_argument("--editor-port", type=int, default=8766)
-    run.add_argument("--admin-port", type=int, default=8767)
+    run.add_argument("--admin-port", type=int, default=8767, help="Existing local workbench port")
+    run.add_argument("--catalog-port", type=int, default=8768, help="Dedicated loopback administration port")
     args = parser.parse_args()
     try:
         store = WorkspaceStore(args.db)
@@ -153,9 +173,10 @@ def main():
         elif args.command == "status":
             print_summary(store)
         else:
-            if args.editor_port == args.admin_port:
-                parser.error("The workbench and admin require separate ports.")
-            serve(store, args.dist, args.editor_port, args.admin_port)
+            ports = (args.editor_port, args.admin_port, args.catalog_port)
+            if len(set(ports)) != 3 or any(not 1 <= port <= 65535 for port in ports):
+                parser.error("The shared editor, local workbench and administrator require separate valid ports.")
+            serve(store, args.dist, *ports)
     except (OSError, ValueError, WorkspaceConflict, sqlite3.Error) as error:
         parser.exit(1, f"{error}\n")
 

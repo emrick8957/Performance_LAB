@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)] [string] $GatewayHashFile,
     [string] $Site = 'http://:8080',
     [int] $EditorPort = 8766,
-    [int] $AdminPort = 8767
+    [int] $AdminPort = 8767,
+    [int] $CatalogPort = 8768
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,7 +20,9 @@ $hash = (Get-Content -LiteralPath $GatewayHashFile -Raw).Trim()
 if ($hash -notmatch '^\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}$') {
     throw 'GatewayHashFile must contain a Caddy bcrypt hash.'
 }
-if ($EditorPort -eq $AdminPort) { throw 'The editor and the admin require separate ports.' }
+if ((@($EditorPort, $AdminPort, $CatalogPort) | Sort-Object -Unique).Count -ne 3) {
+    throw 'The shared, local workbench and administrator listeners require separate ports.'
+}
 
 $logs = Join-Path (Split-Path -Parent $dbPath) ('logs-' + [guid]::NewGuid().ToString('N').Substring(0,8))
 [IO.Directory]::CreateDirectory($logs) | Out-Null
@@ -35,13 +38,13 @@ if ($LASTEXITCODE) { throw 'Caddy configuration validation failed.' }
 $api = $null
 $gateway = $null
 try {
-    $apiArgs = '"{0}" --db "{1}" serve --editor-port {2} --admin-port {3}' -f (Join-Path $appRoot 'serve_shared.py'), $dbPath, $EditorPort, $AdminPort
+    $apiArgs = '"{0}" --db "{1}" serve --editor-port {2} --admin-port {3} --catalog-port {4}' -f (Join-Path $appRoot 'serve_shared.py'), $dbPath, $EditorPort, $AdminPort, $CatalogPort
     $api = Start-Process -FilePath $pythonPath -ArgumentList $apiArgs -WorkingDirectory $appRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'api.log') -RedirectStandardError (Join-Path $logs 'api-error.log')
     $ready = $false
     foreach ($attempt in 1..40) {
         if ($api.HasExited) { break }
         try {
-            $ready = (Invoke-RestMethod -Uri "http://127.0.0.1:$AdminPort/healthz" -TimeoutSec 1).status -eq 'ok'
+            $ready = (Invoke-RestMethod -Uri "http://127.0.0.1:$CatalogPort/healthz" -TimeoutSec 1).status -eq 'ok'
             if ($ready) { break }
         } catch {}
         Start-Sleep -Milliseconds 150
@@ -52,7 +55,8 @@ try {
     if ($gateway.WaitForExit(700)) { throw "Caddy did not start. See $logs." }
     [pscustomobject] @{
         Site = $Site
-        Administrator = "http://127.0.0.1:$AdminPort/admin.html"
+        Administrator = "http://127.0.0.1:$CatalogPort/admin.html"
+        LocalWorkbench = "http://127.0.0.1:$AdminPort/index.html"
         ApiPid = $api.Id
         GatewayPid = $gateway.Id
         Logs = $logs

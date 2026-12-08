@@ -6,9 +6,9 @@ const LAB_SHARED = (() => {
  let server=null, prepared=null;
  const copy=value=>JSON.parse(JSON.stringify(value));
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
- function request(method,payload){
+ function request(method,payload,path='/api/workspace'){
   const xhr=new XMLHttpRequest();
-  xhr.open(method,'/api/workspace',false);
+  xhr.open(method,path,false);
   if(payload)xhr.setRequestHeader('Content-Type','application/json');
   xhr.send(payload?JSON.stringify(payload):null);
   let response;
@@ -62,18 +62,44 @@ const LAB_SHARED = (() => {
    });
   }
   outgoing.draft=server.workspace.draft??null;
+  delete outgoing.configCatalog;
+  delete outgoing.configCatalogBindings;
+  const bindings={};
+  for(const suite of state.suites){
+   const saved=state.configCatalogBindings?.[suite.id]?.[suite.version];
+   if(saved&&!server.workspace.configCatalogBindings?.[suite.id]?.[suite.version])bindings[suite.id]=saved;
+  }
+  const stored={...server.workspace};
+  delete stored.configCatalog;
+  delete stored.configCatalogBindings;
   if(publicEntry){
    if(!same(state.baselineReleases||[],prepared?.baselineReleases||[]))throw Error('发布须在本机工作台完成');
   }
-  if(!same(outgoing,server.workspace)){
-   server=request('PUT',{revision:server.revision,workspace:outgoing});
+  if(!same(outgoing,stored)||Object.keys(bindings).length){
+   server=request('PUT',{revision:server.revision,workspace:outgoing,bindings});
   }
   observe(state);
   saveDraft(state.draft);
+ }
+ function changeCatalog(change){
+  const latest=request('GET');
+  if(!same(latest.workspace.configCatalog,server.workspace.configCatalog)){
+   throw Error('配置目录已在另一管理页面更新。请关闭编辑并从菜单重新打开配置管理后重试。');
+  }
+  server=latest;
+  server=request('POST',{...change,revision:server.revision},'/api/config-catalog');
+  return localCopy();
+ }
+ function backup(){
+  return copy(request('GET').workspace);
+ }
+ function restore(workspace){
+  server=request('PUT',{revision:server.revision,workspace,restore:true});
+  return localCopy();
  }
  function isLocked(id){return publicEntry&&(server?.lockedSuites||[]).includes(id);}
  if(publicEntry){
   for(const element of document.querySelectorAll('a[href="admin.html"],button[data-view="review"]'))element.remove();
  }
- return {mode,publicEntry,load,refresh,observe,save,saveDraft,isLocked};
+ return {mode,publicEntry,load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore};
 })();

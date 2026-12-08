@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def free_ports():
     with ExitStack() as stack:
-        listeners = [stack.enter_context(socket.socket()) for _ in range(3)]
+        listeners = [stack.enter_context(socket.socket()) for _ in range(4)]
         for listener in listeners:
             listener.bind(("127.0.0.1", 0))
         return [item.getsockname()[1] for item in listeners]
@@ -162,7 +162,7 @@ def test_browser(site, local, credentials, engine):
 def main():
     caddy = Path(os.environ["LAB_QA_CADDY"])
     engine = os.environ["PLAYWRIGHT_CHROMIUM_EXECUTABLE"]
-    gateway_port, editor_port, admin_port = free_ports()
+    gateway_port, editor_port, admin_port, catalog_port = free_ports()
     site, local = f"http://127.0.0.1:{gateway_port}", f"http://127.0.0.1:{admin_port}"
     username, password = "lab", "QA-only-shared-gateway-password"
     hashed = subprocess.check_output([str(caddy), "hash-password", "--plaintext", password], text=True).strip()
@@ -174,7 +174,7 @@ def main():
         gateway_log = stack.enter_context(open(Path(directory) / "gateway.log", "w+b"))
         backend = subprocess.Popen([sys.executable, "-X", "utf8", str(ROOT / "serve_shared.py"),
                                     "--db", str(Path(directory) / "test.sqlite"), "serve",
-                                    "--editor-port", str(editor_port), "--admin-port", str(admin_port)],
+                                    "--editor-port", str(editor_port), "--admin-port", str(admin_port), "--catalog-port", str(catalog_port)],
                                    stdout=api_log, stderr=subprocess.STDOUT)
         stack.callback(stop, backend)
         config = Path(directory) / "Caddyfile"
@@ -194,7 +194,14 @@ def main():
                     assert error.code == 404, (path, error.code)
                 else:
                     raise AssertionError(f"Unexpected public access: {path}")
-            print("PASS Caddy denies unauthenticated clients and serves no private routes", flush=True)
+            try:
+                urlopen(Request(site + "/api/config-catalog", headers={**headers,"Content-Type":"application/json"},
+                                data=b'{}', method="POST"), timeout=3).close()
+            except HTTPError as error:
+                assert error.code == 403
+            else:
+                raise AssertionError("Public gateway must deny configuration changes")
+            print("PASS Caddy denies unauthenticated clients, private routes and public configuration writes", flush=True)
             test_browser(site, local, {"username": username, "password": password}, engine)
         except Exception:
             for log in (api_log, gateway_log):
