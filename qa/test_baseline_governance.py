@@ -186,6 +186,8 @@ class GovernanceTests(unittest.TestCase):
         self.seed([suite],[fixture_run("A",suite),fixture_run("B",suite)])
         self.publish("A")
         backup = self.store.get(admin=True)
+        incoming = deepcopy(backup["workspace"])
+        incoming["draft"] = {"notes":"QA 恢复内容不同的备份"}
         replacement = self.preview(["B"])
         withdrawal = self.preview(["A"],"withdraw",admin=True)
         first = self.command(replacement,["B"],[self.select(replacement,"B",reason="复测替换")])
@@ -201,7 +203,7 @@ class GovernanceTests(unittest.TestCase):
                 return "conflict"
 
         operations = [lambda:self.store.baseline(first,publisher=True), lambda:self.store.baseline(second,admin=True),
-                      lambda:self.store.save(backup["revision"],backup["workspace"],admin=True,restore=True)]
+                      lambda:self.store.save(backup["revision"],incoming,admin=True,restore=True)]
         with ThreadPoolExecutor(max_workers=3) as pool:
             self.assertEqual(sorted(pool.map(submit,operations)),["conflict","conflict","ok"])
         latest = self.store.get(admin=True)
