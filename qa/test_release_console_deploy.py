@@ -301,7 +301,7 @@ def main():
         args.source = args.source.resolve()
         check_catalog_upgrade(args)
         return
-    gateway, editor, admin, catalog = ports()
+    gateway, editor, admin, catalog, unused = ports(count=5)
     site = f"http://127.0.0.1:{gateway}"
     with TemporaryDirectory(prefix="lab-console-qa-") as directory:
         work = Path(directory).resolve()
@@ -324,6 +324,7 @@ def main():
                 browser.close()
             target, html, database = checked
             failed = switch_arguments(install, repo, baseline, gateway, editor, admin, f"http://127.0.0.1:{unused}")
+            failed += ["-CatalogPort", catalog]
             output = command(failed, work / "rollback.log", success=False, timeout=100)
             assert "应用回退成功" in output, output
             assert live(install)["Commit"] == target
