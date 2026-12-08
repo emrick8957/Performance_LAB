@@ -136,7 +136,14 @@ def download_conf(page, suite, out):
 
 
 def run_fixed(page, base, history, receipt):
-    original=install(page,base,history)
+    # Copying must work with all original assets in an already governed offline workspace.
+    original=install(page,base,{**history,"baselineGovernance":None})
+    page.evaluate("""()=>{
+      const state=baselineEmpty();
+      state.pending=DB.results.filter(run=>run.published).map(run=>({runId:run.id,fields:['QA fixture legacy run']}));
+      localStorage.setItem(BASELINE_STORAGE,JSON.stringify(state));
+      baselineUseOfflineStore();
+    }""")
     go(page,"results")
     wizard(page,"open-suite",SOURCE)
     report = measurement(original["rows"][0],"QA_SYNTHETIC_1094_ORIGINAL_RUN")
@@ -145,8 +152,9 @@ def run_fixed(page, base, history, receipt):
     wizard(page,"commit-import")
     wizard(page,"publish")
     page.locator('#drawerfoot [data-v6="publish-now"]').click()
+    page.wait_for_function("id=>isBaselinePublished103(resultsFor(suiteOf(id))[0])",arg=SOURCE)
     source_run = page.evaluate("(id)=>resultsFor(suiteOf(id))[0]",SOURCE)
-    assert source_run["published"] and source_run["releaseId"]
+    assert page.evaluate("id=>baselineEntry103(DB.results.find(run=>run.id===id))?.releaseId",source_run["id"])
     go(page,"suites")
     before=page.evaluate("JSON.parse(JSON.stringify(DB))")
     fingerprints=page.evaluate("Object.fromEntries(DB.suites.map(s=>[s.id,configFingerprint105(s)]))")

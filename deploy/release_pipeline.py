@@ -52,6 +52,7 @@ class PipelineConfig:
     site: str
     editor_port: int
     admin_port: int
+    catalog_port: int | None = None
 
 
 def extract_inputs(source, target):
@@ -128,17 +129,20 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
             run_command([config.node, "--check", source], log, cwd=tree, timeout=25)
 
         stage("测试", revision)
-        unit = tree / "qa" / "test_shared_store.py"
-        run_command([config.qa_python, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, unit],
-                    log, cwd=tree)
+        env = {**os.environ, "LAB_QA_NODE": str(config.node)}
+        for script in ("test_shared_store.py", "test_baseline_governance.py"):
+            unit = tree / "qa" / script
+            if unit.is_file() or script == "test_shared_store.py":
+                run_command([config.qa_python, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, unit],
+                            log, cwd=tree, env=env)
         if profile == "e2e":
             if not config.browser or not config.browser.is_file():
                 raise ReleaseError("端到端测试需要可用的 Edge 或 Chromium 路径")
             interpreter = browser_python(config.qa_python, tree, work)
-            env = {**os.environ, "PLAYWRIGHT_CHROMIUM_EXECUTABLE": str(config.browser),
+            env = {**env, "PLAYWRIGHT_CHROMIUM_EXECUTABLE": str(config.browser),
                    "LAB_QA_CADDY": str(config.install / "runtime" / "caddy.exe"),
                    "PYTHONPATH": str(tree)}
-            for script in ("test_shared_web.py", "test_workload_catalog.py", "test_prefix_ratio.py"):
+            for script in ("test_shared_web.py", "test_workload_catalog.py", "test_prefix_ratio.py", "test_baseline_browser.py"):
                 path = tree / "qa" / script
                 if path.is_file() or script == "test_shared_web.py":
                     run_command([interpreter, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, path],
@@ -153,4 +157,6 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                        "-Site", config.site, "-EditorPort", config.editor_port, "-AdminPort", config.admin_port]
             if config.public_url:
                 command += ["-PublicUrl", config.public_url]
+            if config.catalog_port is not None:
+                command += ["-CatalogPort", config.catalog_port]
             run_command(command, log, cwd=tree, timeout=None)

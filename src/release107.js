@@ -20,7 +20,7 @@ const shell107Before=lcAdminShell;
 lcAdminShell=function(){
  shell107Before();const side=document.querySelector('.side'),foot=side.querySelector('.sidefoot');
  foot.insertAdjacentHTML('beforebegin',`<div class="navgroup">测试规划与规范</div>${['workloads','config','matrix','rules'].map(k=>`<button class="nav ${lcAdminTab===k?'active':''}" data-lc="admin-tab" data-key="${k}"><span class="navico">${k==='matrix'?'▦':'◉'}</span>${MANAGED107[k]}</button>`).join('')}<div class="navgroup">评审与证据</div><button class="nav ${lcAdminTab==='review'?'active':''}" data-lc="admin-tab" data-key="review"><span class="navico">◎</span>原型评审说明</button>`);
- foot.innerHTML='V1.0.9.4 · 管理员控制台<br>'+(LAB_SHARED.mode?'仅本机回环入口':'仅本地前端隔离，未实现身份认证')+'<br><a class="entry107" href="'+esc(normalEntry107())+'">返回正常工作台 ↗</a>';
+ foot.innerHTML='V1.0.10 · 管理员控制台<br>'+(LAB_SHARED.mode?'仅本机回环入口':'仅本地前端隔离，未实现身份认证')+'<br><a class="entry107" href="'+esc(normalEntry107())+'">返回正常工作台 ↗</a>';
  document.querySelector('.topright').innerHTML='<span>'+(LAB_SHARED.mode?'本机管理员控制台':'本地管理员入口（未鉴权）')+'</span><a class="entry107" href="'+esc(normalEntry107())+'">正常工作台 ↗</a>';
 };
 const adminRender107Before=lcAdminRender;
@@ -54,14 +54,14 @@ document.addEventListener('click',e=>{
 function exportWorkspaceBackup(){
  try{
   const workspace=LAB_SHARED.mode==='admin' ? LAB_SHARED.backup() : DB;
-  download('Performance_LAB_V1.0.9.4_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
+  download('Performance_LAB_V1.0.10_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
  }catch(error){toast('备份失败：'+error.message);}
 }
 
 restoreWorkspace=function(file){
  if(!file)return;
  if(!LC_ADMIN){toast('请在管理员控制台恢复工作区');return;}
- file.text().then(text=>{
+ file.text().then(async text=>{
   const data=JSON.parse(text);
   if(data?.version!==6||!Array.isArray(data.suites)||!Array.isArray(data.results)||!Number.isSafeInteger(data.seq)||data.seq<0
      ||!data.suites.every(s=>s&&s.id&&validPath(s.route)&&s.profile&&Array.isArray(s.rows))
@@ -74,7 +74,7 @@ restoreWorkspace=function(file){
    lcSync(JSON.stringify(LAB_SHARED.restore(data)));
    LAB_SHARED.observe(DB);
   }else{
-   lcTransaction(()=>{DB=migrate8(data);DB.imports??=[];W=DB.draft||defaultDraft();});
+   await baselineRestoreOffline(data);
   }
   selectedSuite='';resultSelected.clear();importStage=null;closeDrawer();render();
   toast('工作区已恢复');

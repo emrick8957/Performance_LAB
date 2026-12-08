@@ -7,6 +7,7 @@ import sqlite3
 from threading import Thread
 from urllib.parse import urlsplit
 
+from baseline_governance import BaselineForbidden
 from shared_store import (ForbiddenChange, InvalidWorkspace, WorkspaceConflict,
                           WorkspaceStore, json_text)
 
@@ -84,12 +85,14 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             return reply(start, "200 OK", {"status": "ok", "service": "Performance LAB shared"}, method)
         if path == "/api/config-catalog" and not admin:
             return reply(start, "403 Forbidden", {"error": "配置管理仅限管理员入口"}, method)
-        if path not in {"/api/workspace", "/api/config-catalog"}:
+        if path == "/api/baselines" and not (admin or publisher):
+            return reply(start, "403 Forbidden", {"error": "基线操作仅限本机授权入口"}, method)
+        if path not in {"/api/workspace", "/api/config-catalog", "/api/baselines"}:
             return reply(start, "404 Not Found", {"error": "地址不存在"}, method)
         try:
             if path == "/api/workspace" and method in {"GET", "HEAD"}:
                 return reply(start, "200 OK", store.get(admin, publisher=publisher), method)
-            if method != ("POST" if path == "/api/config-catalog" else "PUT"):
+            if method != ("PUT" if path == "/api/workspace" else "POST"):
                 return reply(start, "405 Method Not Allowed", {"error": "该接口不支持此请求方法"}, method)
             origin = env.get("HTTP_ORIGIN")
             if ((origin and urlsplit(origin).netloc.lower() != host.lower())
@@ -98,6 +101,8 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             request = body_json(env)
             if path == "/api/config-catalog":
                 saved = store.change_catalog(request.get("revision"), request)
+            elif path == "/api/baselines":
+                saved = store.baseline(request, admin=admin, publisher=publisher)
             else:
                 restore = request.get("restore", False)
                 if type(restore) is not bool:
@@ -107,7 +112,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             return reply(start, "200 OK", saved, method)
         except WorkspaceConflict as error:
             return reply(start, "409 Conflict", {"error": str(error)}, method)
-        except ForbiddenChange as error:
+        except (ForbiddenChange, BaselineForbidden) as error:
             return reply(start, "403 Forbidden", {"error": str(error)}, method)
         except (InvalidWorkspace, ValueError, RecursionError) as error:
             return reply(start, "400 Bad Request", {"error": str(error)}, method)

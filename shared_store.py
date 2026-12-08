@@ -1,5 +1,6 @@
 """SQLite storage for the single-operator shared Performance LAB workspace."""
 from contextlib import closing
+from copy import deepcopy
 from datetime import datetime, timezone
 from decimal import Decimal
 import json
@@ -9,6 +10,7 @@ import re
 import sqlite3
 from uuid import uuid4
 
+import baseline_governance as governance
 from config_catalog import (edit_catalog, merge_bindings, project_catalog,
                             validate_catalog, validate_saved_bindings)
 
@@ -176,6 +178,8 @@ def snapshot(revision, workspace, admin, publisher=False):
             state["configCatalogBindings"] = {key: value for key, value in workspace["configCatalogBindings"].items()
                                               if key in active}
     state["configCatalog"] = project_catalog(workspace)
+    if governance.FIELD in workspace and not publisher:
+        state[governance.FIELD] = governance.public_projection(workspace[governance.FIELD])
     return {"revision": revision, "workspace": state, "lockedSuites": locked_suite_ids(workspace)}
 
 
@@ -382,6 +386,12 @@ class WorkspaceStore:
                 CREATE TABLE IF NOT EXISTS import_batches (
                     id TEXT PRIMARY KEY, position INTEGER NOT NULL, payload TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS baseline_active (
+                    business_key TEXT PRIMARY KEY NOT NULL,
+                    run_id TEXT NOT NULL UNIQUE,
+                    position INTEGER NOT NULL,
+                    payload TEXT NOT NULL
+                );
             """)
             meta = {key: value for key, value in empty_workspace().items()
                     if key not in {"suites", "results", "imports"}}
@@ -400,6 +410,9 @@ class WorkspaceStore:
         for key, table in TABLES:
             state[key] = [json.loads(row[0]) for row in connection.execute(
                 f"SELECT payload FROM {table} ORDER BY position")]
+        if governance.FIELD in state:
+            state[governance.FIELD]["active"] = [json.loads(row[0]) for row in connection.execute(
+                "SELECT payload FROM baseline_active ORDER BY position")]
         return revision, state
 
     def get(self, admin=False, *, publisher=False):
@@ -430,6 +443,16 @@ class WorkspaceStore:
                     ON CONFLICT(id) DO UPDATE SET position=excluded.position,payload=excluded.payload
                 """, ((row["id"], pos, json_text(row)) for pos, row in enumerate(state.get(key, []))))
         metadata = {key: value for key, value in state.items() if key not in {"suites", "results", "imports"}}
+        if governance.FIELD in state:
+            baseline = state[governance.FIELD]
+            metadata[governance.FIELD] = {key: value for key, value in baseline.items() if key != "active"}
+            connection.execute("DELETE FROM baseline_active")
+            try:
+                connection.executemany("INSERT INTO baseline_active VALUES (?, ?, ?, ?)",
+                                       ((entry["key"], entry["runId"], pos, json_text(entry))
+                                        for pos, entry in enumerate(baseline["active"])))
+            except sqlite3.IntegrityError as error:
+                raise WorkspaceConflict("同一核心配置或 Run 已有活动代表") from error
         connection.execute("UPDATE workspace_meta SET revision=?,payload=? WHERE singleton=1",
                            (revision, json_text(metadata)))
 
@@ -445,7 +468,7 @@ class WorkspaceStore:
             connection.execute("BEGIN IMMEDIATE")
             revision, previous = self.read(connection)
             current = snapshot(revision, previous, admin, publisher)["workspace"]
-            protected = {"configCatalog", "configCatalogBindings"}
+            protected = {"configCatalog", "configCatalogBindings", governance.FIELD}
             if seed or restore:
                 identical = submitted == current and not proposed
             else:
@@ -496,8 +519,45 @@ class WorkspaceStore:
                 if "configCatalogBindings" in state:
                     validate_saved_bindings(state)
             state["imports"] = state.get("imports", [])
+            if restore or (seed and governance.FIELD in state):
+                governance.prepare_restore(previous, state)
+            elif not seed:
+                try:
+                    governance.guard_save(previous, state, admin=admin)
+                except governance.BaselineForbidden as error:
+                    raise ForbiddenChange(str(error)) from error
+                if governance.FIELD in previous:
+                    state[governance.FIELD] = deepcopy(previous[governance.FIELD])
+                    governance.reconcile(state)
             self.write(connection, revision + 1, state, previous)
             return snapshot(revision + 1, state, admin, publisher)
+
+    def baseline(self, request, *, admin=False, publisher=False):
+        if not (admin or publisher):
+            raise ForbiddenChange("基线操作仅限本机授权入口")
+        action = request.get("action")
+        if action not in ("preview", "commit"):
+            raise InvalidWorkspace("基线操作类型无效")
+        actor = "本机管理员" if admin else "本机发布端"
+        try:
+            with closing(self.connect()) as connection, connection:
+                connection.execute("BEGIN IMMEDIATE" if action == "commit" else "BEGIN")
+                revision, previous = self.read(connection)
+                if action == "preview":
+                    return {"revision": revision, **governance.plan(previous, request, admin=admin)}
+                receipt = governance.prior_receipt(previous, request, actor)
+                if receipt:
+                    return {**snapshot(revision, previous, admin, publisher), "receipt": receipt}
+                if type(request.get("revision")) is not int or request["revision"] != revision:
+                    raise WorkspaceConflict("工作区已更新，请重新预览基线")
+                state = deepcopy(previous)
+                receipt = governance.execute(state, request, admin=admin)
+                self.write(connection, revision + 1, state, previous)
+                return {**snapshot(revision + 1, state, admin, publisher), "receipt": receipt}
+        except governance.BaselineConflict as error:
+            raise WorkspaceConflict(str(error)) from error
+        except governance.BaselineForbidden as error:
+            raise ForbiddenChange(str(error)) from error
 
     def change_catalog(self, expected, change):
         if type(expected) is not int or expected < 0:

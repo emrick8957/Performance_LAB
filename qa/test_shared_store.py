@@ -84,9 +84,10 @@ class SharedTest(unittest.TestCase):
             self.store.save(2, state)
         local = self.store.get(admin=True)["workspace"]
         local["results"][0]["published"] = True
-        self.store.save(2, local, admin=True)
+        with self.assertRaises(ForbiddenChange):
+            self.store.save(2, local, admin=True)
         visible = self.store.get()
-        self.assertTrue(visible["workspace"]["results"][0]["published"])
+        self.assertFalse(visible["workspace"]["results"][0]["published"])
         self.assertEqual(visible["workspace"]["audit"], [])
 
     def test_frozen_suite_and_stale_fingerprint(self):

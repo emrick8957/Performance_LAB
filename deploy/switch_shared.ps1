@@ -56,10 +56,15 @@ if ($run.LocalWorkbench -and ([uri]$run.LocalWorkbench).Port -ne $AdminPort) {
 $files = @('serve_shared.py','shared_store.py','requirements-shared.txt','dist\index.html','dist\admin.html',
            $launcherFile,'deploy\Caddyfile')
 $catalogFiles = @('config_catalog.py', 'src\config_catalog_seed.json')
+$baselineFiles = @('baseline_governance.py', 'baseline_key.py')
 $previousFiles = $files
 $candidateFiles = $files
 if ($oldHasCatalog) { $previousFiles += $catalogFiles }
 if ($newHasCatalog) { $candidateFiles += $catalogFiles }
+foreach ($file in $baselineFiles) {
+    if (Test-Path -LiteralPath (Join-Path $app $file) -PathType Leaf) { $previousFiles += $file }
+    if (Test-Path -LiteralPath (Join-Path $source $file) -PathType Leaf) { $candidateFiles += $file }
+}
 
 function Copy-ReleaseFiles($folder, $destination, $paths) {
     foreach ($file in $paths) {
@@ -75,7 +80,7 @@ function Copy-ReleaseFiles($folder, $destination, $paths) {
 
 function Install-ReleaseFiles($folder, $paths) {
     Copy-ReleaseFiles $folder $app $paths
-    foreach ($file in $catalogFiles) {
+    foreach ($file in ($catalogFiles + $baselineFiles)) {
         $target = Join-Path $app $file
         if ($file -notin $paths -and (Test-Path -LiteralPath $target -PathType Leaf)) {
             Remove-Item -LiteralPath $target -Force

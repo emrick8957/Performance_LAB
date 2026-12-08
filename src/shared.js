@@ -101,9 +101,14 @@ const LAB_SHARED = (() => {
   server=request('PUT',{revision:server.revision,workspace,restore:true});
   return localCopy();
  }
+ function baseline(command){
+  const reply=request('POST',command,'/api/baselines');
+  if(command.action==='commit'){server=reply;return {...reply,workspace:localCopy()};}
+  return reply;
+ }
  function isLocked(id){return publicEntry&&(server?.lockedSuites||[]).includes(id);}
  if(publicEntry){
   for(const element of document.querySelectorAll('a[href="admin.html"],button[data-view="review"]'))element.remove();
  }
- return {mode,publicEntry,guest,load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore};
+ return {mode,publicEntry,guest,load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline};
 })();

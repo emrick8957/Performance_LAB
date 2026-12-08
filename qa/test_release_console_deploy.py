@@ -84,7 +84,8 @@ def make_install(install, runtime_source, repo, data, work):
     input_dir = work / "inputs"
     extract_inputs(data, input_dir)
     command([python, "-X", "utf8", repo / "build.py", "--data-dir", input_dir], work / "build-initial.log")
-    for rel in APP_FILES:
+    supplemental = ("config_catalog.py", "src/config_catalog_seed.json", "baseline_governance.py", "baseline_key.py")
+    for rel in APP_FILES + tuple(item for item in supplemental if (repo / item).is_file()):
         destination = install / "app" / rel
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(repo / rel, destination)
@@ -273,7 +274,7 @@ def main():
         args.source = args.source.resolve()
         check_catalog_upgrade(args)
         return
-    gateway, editor, admin, unused = ports()
+    gateway, editor, admin, catalog = ports()
     site = f"http://127.0.0.1:{gateway}"
     with TemporaryDirectory(prefix="lab-console-qa-") as directory:
         work = Path(directory).resolve()
@@ -281,9 +282,10 @@ def main():
         baseline = init_repo(args.source.resolve(), repo, work)
         make_install(install, args.runtime_source, repo, args.data, work)
         try:
-            command(switch_arguments(install, repo, baseline, gateway, editor, admin, site), work / "start.log")
+            command(switch_arguments(install, repo, baseline, gateway, editor, admin, site) +
+                    ["-CatalogPort", catalog], work / "start.log")
             config = PipelineConfig(install, args.data, Path(sys.executable), args.node, args.browser,
-                                    site, site, editor, admin)
+                                    site, site, editor, admin, catalog)
             jobs = ReleaseJobs(GitWorkspace(repo), config)
             with console(jobs) as (_, address), sync_playwright() as pw:
                 browser = pw.chromium.launch(executable_path=args.browser, headless=True, args=["--no-sandbox"])

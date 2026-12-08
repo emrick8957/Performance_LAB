@@ -209,6 +209,13 @@ def run_config(args, result, browser, stack, errors):
     store = WorkspaceStore(db)
     seeded = store.save(0,original,admin=True,seed=True)
     assert seeded["workspace"].get("configCatalog") is None
+    if not seeded["workspace"].get("baselineGovernance"):
+        from uuid import uuid4
+        plan = store.baseline({"action":"preview","operation":"migrate"},admin=True)
+        store.baseline({"action":"commit","operation":"migrate","revision":plan["revision"],
+            "requestId":uuid4().hex,"acknowledgedPending":sorted(item["runId"] for item in plan["blocked"]),
+            "choices":[{"runId":group["candidates"][0]["runId"],"expectedReleaseId":None}
+                       for group in plan["groups"]]},admin=True)
     first = new_context(stack,browser,errors)
     second = new_context(stack,browser,errors)
     operator, controller, publisher = first.new_page(), second.new_page(), second.new_page()

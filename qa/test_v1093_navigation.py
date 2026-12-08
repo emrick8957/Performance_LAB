@@ -56,6 +56,9 @@ def csv_bytes(page):
 
 def add_pagination(workspace):
     state = deepcopy(workspace)
+    # This test compares layout using the same legacy view on both builds.
+    # Governed membership and duplicate publication have their own V1.0.10 checks.
+    state.pop("baselineGovernance",None)
     origin = next(row for row in state["results"] if (row.get("externalRun") or "").startswith("QA_SYNTHETIC_1093"))
     for number in range(54):
         run = deepcopy(origin)
