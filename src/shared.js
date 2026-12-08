@@ -1,12 +1,14 @@
 // The shared entry reuses the synchronous commit boundary of the existing workbench.
 const LAB_SHARED = (() => {
  const mode=document.body.dataset.sharedLab||'', publicEntry=mode==='public';
+ const guest=publicEntry&&document.body.dataset.guest==='true';
  const draftKey='performance-lab-batch12-draft';
  const keys=['suites','results','imports'];
  let server=null, prepared=null;
  const copy=value=>JSON.parse(JSON.stringify(value));
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  function request(method,payload,path='/api/workspace'){
+  if(guest&&method!=='GET')throw Error('游客账号仅可浏览');
   const xhr=new XMLHttpRequest();
   xhr.open(method,path,false);
   if(payload)xhr.setRequestHeader('Content-Type','application/json');
@@ -20,11 +22,12 @@ const LAB_SHARED = (() => {
   try{return JSON.parse(localStorage.getItem(draftKey)||'null');}catch{return null;}
  }
  function saveDraft(draft){
+  if(guest)return;
   try{localStorage.setItem(draftKey,JSON.stringify(draft??null));}catch{}
  }
  function localCopy(){
   const data=copy(server.workspace);
-  data.draft=readDraft();
+  data.draft=guest?null:readDraft();
   return data;
  }
  function load(){
@@ -43,6 +46,7 @@ const LAB_SHARED = (() => {
  }
  function observe(state){prepared=copy(state);}
  function save(state){
+  if(guest)throw Error('游客账号仅可浏览');
   const outgoing=copy(publicEntry?server.workspace:state);
   outgoing.seq=state.seq;
   for(const key of keys){
@@ -101,5 +105,5 @@ const LAB_SHARED = (() => {
  if(publicEntry){
   for(const element of document.querySelectorAll('a[href="admin.html"],button[data-view="review"]'))element.remove();
  }
- return {mode,publicEntry,load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore};
+ return {mode,publicEntry,guest,load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore};
 })();

@@ -58,6 +58,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
     else:
         page = (dist / "index.html").read_bytes().replace(b"<body>", b"<body " + marker + b">", 1)
         pages = {"/": page, "/index.html": page}
+    guest_page = page.replace(b'<body data-shared-lab="public">', b'<body data-shared-lab="public" data-guest="true">', 1)
 
     def redirect(start, target, query):
         suffix = "?" + query if query and all(32 < ord(char) < 127 for char in query) else ""
@@ -69,8 +70,11 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         host = env.get("HTTP_HOST", "")
         if (admin or publisher) and not local_host(host):
             return reply(start, "403 Forbidden", {"error": "管理入口仅限本机"}, method)
+        guest = mode == "public" and env.get("HTTP_X_PERFORMANCE_LAB_ACCESS") == "guest"
+        if guest and (method not in {"GET", "HEAD"} or path not in {"/", "/index.html", "/api/workspace"}):
+            return reply(start, "403 Forbidden", {"error": "游客账号仅可浏览"}, method)
         if method in {"GET", "HEAD"} and path in pages:
-            return reply(start, "200 OK", pages[path], method, "text/html; charset=utf-8")
+            return reply(start, "200 OK", guest_page if guest else pages[path], method, "text/html; charset=utf-8")
         if method in {"GET", "HEAD"}:
             if admin and path == "/index.html" and normal_url:
                 return redirect(start, normal_url, env.get("QUERY_STRING", ""))

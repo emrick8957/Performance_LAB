@@ -5,11 +5,30 @@
 
 {$LAB_SITE:http://:8080} {
 	header X-Performance-LAB shared-single-operator
-	basic_auth {
-		lab {$LAB_GATEWAY_HASH}
-	}
+	route {
+		basic_auth {
+			lab {$LAB_GATEWAY_HASH}
+			import "{$LAB_GUEST_AUTH_IMPORT:guest-account-disabled-*.caddy}"
+		}
 
-	reverse_proxy 127.0.0.1:{$LAB_EDITOR_PORT:8766} {
-		header_up -Authorization
+		@guest expression `{http.auth.user.id} == 'guest'`
+		handle @guest {
+			route {
+				@read {
+					method GET HEAD
+					path / /index.html /api/workspace
+				}
+				reverse_proxy @read 127.0.0.1:{$LAB_EDITOR_PORT:8766} {
+					header_up -Authorization
+					header_up X-Performance-LAB-Access guest
+				}
+				respond 403
+			}
+		}
+
+		reverse_proxy 127.0.0.1:{$LAB_EDITOR_PORT:8766} {
+			header_up -Authorization
+			header_up -X-Performance-LAB-Access
+		}
 	}
 }

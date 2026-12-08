@@ -1,0 +1,41 @@
+if (LAB_SHARED.guest) {
+  const views = new Set(['overview', 'cases', 'suites', 'results', 'resultDetail', 'history', 'compare',
+    'versions', 'hardware', 'features', 'caseCompare']);
+  const readingActions = {
+    action: ['case-detail', 'close-drawer', 'compare-row', 'history-detail',
+      'reset-cases', 'summary-query', 'workload-filter'],
+    v6: ['all-perf', 'back-results', 'close6', 'goto-results', 'goto-suite', 'h-next',
+      'h-prev', 'history-reset', 'import-log', 'open-suite', 'run6', 'scan-open',
+      'suite-reset', 'suite-snapshot', 'summary6', 'toggle-cols'],
+    b7: ['compare-reset', 'config', 'detail', 'feature', 'jump', 'reset', 'sort', 'unpick'],
+  };
+  const readingFields = '[data-search],[data-filter],[data-suitefilter],[data-suitesearch],'+
+    '[data-suitefrom],[data-suiteto],[data-b7sel],[data-b7input],[data-b7check],[data-b7zoom],'+
+    '[data-b7accordion],[data-b7menu],[data-release-all],[data-t108-clear],[data-t108-widthreset]';
+  const controls = 'button,input,select,textarea,a[href]';
+
+  function keepReadingControl(element) {
+    const {view} = element.dataset;
+    if (view) return views.has(view);
+    if (element.matches(readingFields)) return true;
+    return Object.entries(readingActions).some(([attribute, values]) =>
+      values.includes(element.dataset[attribute]));
+  }
+
+  function removeEditingControls() {
+    for (const element of document.querySelectorAll(controls)) {
+      if (!keepReadingControl(element)) element.remove();
+    }
+  }
+
+  const browse = go;
+  go = view => browse(views.has(view) ? view : 'overview');
+  const badge = document.createElement('span');
+  badge.textContent = '游客 · 只读';
+  document.querySelector('.topright').append(badge);
+  if (!views.has(S.view)) go('overview');
+  removeEditingControls();
+  const observer = new MutationObserver(removeEditingControls);
+  observer.observe(document.getElementById('content'), {childList: true, subtree: true});
+  observer.observe(document.getElementById('overlay'), {childList: true, subtree: true});
+}

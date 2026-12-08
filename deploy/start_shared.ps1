@@ -28,6 +28,8 @@ $logs = Join-Path (Split-Path -Parent $dbPath) ('logs-' + [guid]::NewGuid().ToSt
 [IO.Directory]::CreateDirectory($logs) | Out-Null
 $env:LAB_SITE = $Site
 $env:LAB_GATEWAY_HASH = $hash
+$guestAuth = Join-Path (Split-Path -Parent $dbPath) 'guest-account.caddy'
+$env:LAB_GUEST_AUTH_IMPORT = if (Test-Path -LiteralPath $guestAuth -PathType Leaf) { $guestAuth } else { 'guest-account-disabled-*.caddy' }
 $env:LAB_EDITOR_PORT = [string] $EditorPort
 $env:XDG_CONFIG_HOME = Join-Path $logs 'caddy-config'
 $env:XDG_DATA_HOME = Join-Path $logs 'caddy-data'
@@ -67,4 +69,5 @@ try {
     throw
 } finally {
     Remove-Item Env:\LAB_GATEWAY_HASH -ErrorAction SilentlyContinue
+    Remove-Item Env:\LAB_GUEST_AUTH_IMPORT -ErrorAction SilentlyContinue
 }

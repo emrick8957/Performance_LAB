@@ -69,7 +69,7 @@ def open_suite(page, suite_id):
     hit(page, "open-suite", suite_id)
 
 
-def test_browser(site, local, credentials, engine):
+def test_browser(site, local, credentials, guest_credentials, engine):
     issues = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=engine, headless=True,
@@ -154,7 +154,26 @@ def test_browser(site, local, credentials, engine):
         admin.locator('button[data-lc="confirm-lc"]').click()
         viewer.reload()
         assert viewer.evaluate("DB.results.length===1 && baselineTable103().length===0")
+        guest = browser.new_context(http_credentials=guest_credentials).new_page()
+        guest.on("pageerror", lambda error: issues.append(str(error)))
+        assert guest.goto(site + "/?view=design").ok
+        assert guest.evaluate("LAB_SHARED.guest && S.view==='overview' && DB.results.length===1")
+        assert guest.get_by_text("游客 · 只读", exact=True).is_visible()
+        assert guest.locator('.nav[data-view="design"], a[href="admin.html"]').count() == 0
+        nav(guest, "cases")
+        nav(guest, "history")
+        nav(guest, "compare")
+        nav(guest, "suites")
+        guest.locator("[data-suitesearch]").fill("QA")
+        guest.locator("[data-suitesearch]").press("Enter")
+        open_suite(guest, suite_id)
+        assert guest.evaluate("(id) => selectedSuite===id && resultsFor(suiteOf(id)).length===1", suite_id)
+        assert guest.get_by_text("测试套详情", exact=True).first.is_visible()
+        hit(guest, "suite-snapshot")
+        assert guest.locator("#overlay").is_visible()
+        assert guest.locator('input[type="file"], [data-v6="publish"], [data-v6="clone-suite"], [data-t108-save-remark]').count() == 0
         assert not issues, issues
+        print("PASS guest browses shared data with editing controls hidden", flush=True)
         print("PASS only local publish and withdrawal update the public baseline; original Run retained", flush=True)
         browser.close()
 
@@ -165,11 +184,18 @@ def main():
     gateway_port, editor_port, admin_port, catalog_port = free_ports()
     site, local = f"http://127.0.0.1:{gateway_port}", f"http://127.0.0.1:{admin_port}"
     username, password = "lab", "QA-only-shared-gateway-password"
+    guest_password = "QA-only-shared-guest-password"
     hashed = subprocess.check_output([str(caddy), "hash-password", "--plaintext", password], text=True).strip()
     env = {**os.environ, "LAB_SITE": site, "LAB_GATEWAY_HASH": hashed, "LAB_EDITOR_PORT": str(editor_port)}
     headers = {"Authorization": "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()}
     with TemporaryDirectory() as directory, ExitStack() as stack:
         env.update(XDG_CONFIG_HOME=directory, XDG_DATA_HOME=directory)
+        guest_hash = subprocess.check_output([str(caddy), "hash-password", "--plaintext", guest_password],
+                                             text=True).strip()
+        guest_auth = Path(directory) / "guest-account.caddy"
+        guest_auth.write_text("guest " + guest_hash + "\n", encoding="utf-8")
+        env["LAB_GUEST_AUTH_IMPORT"] = str(guest_auth)
+        guest_headers = {"Authorization": "Basic " + base64.b64encode(f"guest:{guest_password}".encode()).decode()}
         api_log = stack.enter_context(open(Path(directory) / "api.log", "w+b"))
         gateway_log = stack.enter_context(open(Path(directory) / "gateway.log", "w+b"))
         backend = subprocess.Popen([sys.executable, "-X", "utf8", str(ROOT / "serve_shared.py"),
@@ -202,7 +228,20 @@ def main():
             else:
                 raise AssertionError("Public gateway must deny configuration changes")
             print("PASS Caddy denies unauthenticated clients, private routes and public configuration writes", flush=True)
-            test_browser(site, local, {"username": username, "password": password}, engine)
+            with urlopen(Request(site, headers=guest_headers), timeout=8) as page:
+                assert b'data-guest="true"' in page.read()
+            for target, method in (("/api/workspace", "PUT"), ("/api/workspace", "DELETE"),
+                                   ("/api/config-catalog", "POST"), ("/admin.html", "GET")):
+                try:
+                    urlopen(Request(site + target, method=method, headers=guest_headers), timeout=8).close()
+                except HTTPError as error:
+                    assert error.code == 403, (target, method, error.code)
+                else:
+                    raise AssertionError(f"Guest access was allowed: {method} {target}")
+            with urlopen(Request(site, headers={**headers, "X-Performance-LAB-Access": "guest"}), timeout=8) as page:
+                assert b'<body data-shared-lab="public">' in page.read()
+            test_browser(site, local, {"username": username, "password": password},
+                         {"username": "guest", "password": guest_password}, engine)
         except Exception:
             for log in (api_log, gateway_log):
                 log.flush()

@@ -97,6 +97,7 @@ function receiveMatrixDraft107(params){
 }
 // Route only to approved pages, using safe URL-encoded parameters. Actual page role is immutable.
 function applyRoute107(search){const params107=new URLSearchParams(search),view107=params107.get('view');
+if(LAB_SHARED.guest&&view107==='design'){S.view='overview';return;}
 if(LC_ADMIN){if(isManaged107(view107)||['published','suites','trash','audit'].includes(view107))lcAdminTab=view107;if(lcAdminTab==='matrix'&&params107.has('case'))S.q=params107.get('case');}
 else if(['overview','cases','design','suites','results','history','compare','versions','hardware','features','caseCompare'].includes(view107)){S.view=view107;if(view107==='design'){receiveMatrixDraft107(params107);if(!DB.draft)saveDraft();}if(view107==='caseCompare'){if(params107.has('model'))S.compareModel=params107.get('model');if(catalogCase(params107.get('case')))S.compareCase=params107.get('case');}}
 }
