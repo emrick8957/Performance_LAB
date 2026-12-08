@@ -455,7 +455,7 @@ const baselineLabelBefore = lcPubLabel;
 lcPubLabel = run => {
   const active=baselineEntry103(run);
   if (active) return '当前基线 · '+({fixed:'固定负载',existing:'已有摸高',final:'自主最终'}[active.kind]);
-  if (DB.baselineGovernance && (run.published || DB.baselineGovernance.events?.some(event=>event.runId===run.id))) {
+  if (DB.baselineGovernance && baselinePublicationState103(run)==='HISTORICAL') {
     return '历史发布 · 保留原 Run';
   }
   return baselineLabelBefore(run);

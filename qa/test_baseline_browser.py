@@ -13,12 +13,12 @@ from shared_store import empty_workspace
 
 
 def state():
-    a, b = fixture_suite(), fixture_suite("S2", route="ASCEND_NATIVE")
-    for suite in (a, b):
+    a, b, c = fixture_suite(), fixture_suite("S2", cann="8.5"), fixture_suite("S3",route="ASCEND_NATIVE")
+    for suite in (a, b, c):
         suite.update(standard="Unified", created="2026-12-08T00:00:00Z")
     workspace = empty_workspace()
-    workspace.update(suites=[a,b],results=[fixture_run("A",a,file="A.xlsx"),fixture_run("B",a,file="B.xlsx"),
-                                         fixture_run("C",b,file="C.xlsx")])
+    workspace.update(suites=[a,b,c],results=[fixture_run("A",a,file="A.xlsx"),fixture_run("B",b,file="B.xlsx"),
+                                           fixture_run("C",c,file="C.xlsx")])
     return workspace
 
 
@@ -44,6 +44,7 @@ def main():
                 page.wait_for_function("()=>typeof baselineOfflineCommit==='function'")
                 page.evaluate("()=>baselineOpen({operation:'publish',runIds:['A','B']})")
                 assert page.locator('input[name="bg-0"]:checked').count()==0
+                assert "CANN：未登记 / 8.5" in page.locator("#drawerbody").inner_text()
             a.locator("#bg-confirm").click()
             assert a.evaluate("()=>!baselineReadOffline()")
             for page, identity in ((a,"A"),(b,"B")):
@@ -89,6 +90,8 @@ def main():
             admin.locator("#lc-reason").fill("QA 恢复历史")
             admin.locator('button[data-lc="confirm-lc"]').click()
             admin.wait_for_function("()=>DB.baselineGovernance.trash[0].restoredAt")
+            assert admin.evaluate("""()=>DB.results.some(run=>baselinePublicationState103(run)==='HISTORICAL')
+                 && !DB.results.some(run=>baselinePublicationState103(run)==='PUBLISHED')""")
             assert admin.evaluate("""async old=>{
               old.results[1].published=true;
               await baselineRestoreOffline(old);

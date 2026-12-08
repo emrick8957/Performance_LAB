@@ -135,9 +135,23 @@ def rest_workspace(admin):
 
 
 def action(page, action_name, *, confirm=False):
-    page.locator(f'button[data-action="{action_name}"]').click()
-    if confirm:
-        page.locator('dialog button[value="confirm"]').click()
+    with page.expect_response(lambda response:response.url.endswith("/api/actions")
+                              and response.request.method == "POST",timeout=30000) as operation:
+        page.locator(f'button[data-action="{action_name}"]').click()
+        if confirm:
+            page.locator('dialog button[value="confirm"]').click()
+    assert operation.value.status == 202, operation.value.text()
+    return operation.value.json()["id"]
+
+
+def expect_action(jobs, page, identity, outcome="passed"):
+    for _ in range(80):
+        result = jobs.get(identity)
+        if result["state"] != "running":
+            assert result["state"] == outcome, result["output"]
+            return
+        page.wait_for_timeout(250)
+    raise AssertionError(f"Still running: {jobs.get(identity)}")
 
 
 def finish(page, outcome):
@@ -158,17 +172,16 @@ def browser_checks(page, install, repo, admin, gateway, baseline, jobs, work, pr
     action_path = '#list-worktree input[value="本机发布台 QA.txt"]'
     page.locator("#refresh").click()
     page.locator(action_path).check()
-    action(page, "stage")
-    expect(page.locator("#count-staged")).to_have_text("1")
+    expect_action(jobs,page,action(page,"stage"))
+    expect(page.locator("#count-staged")).to_have_text("1",timeout=20000)
     expect(page.locator("#list-worktree")).to_contain_text("旁边的工作.txt")
     page.locator("#commit-message").fill("QA 选择性提交")
-    action(page, "commit")
-    finish(page,"通过")
+    expect_action(jobs,page,action(page,"commit"))
     expect(page.locator("#count-staged")).to_have_text("0",timeout=20000)
     expect(page.locator("#commit-message")).to_have_value("")
     browser_commit = git(repo, "rev-parse", "HEAD")
-    action(page, "push", confirm=True)
-    expect(page.locator("#remote")).to_have_text(browser_commit[:10])
+    expect_action(jobs,page,action(page,"push",confirm=True))
+    expect(page.locator("#remote")).to_have_text(browser_commit[:10],timeout=20000)
     assert git(work / "origin.git", "rev-parse", "main") == browser_commit
 
     template = repo / "src/index.template.html"
