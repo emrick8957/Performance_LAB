@@ -520,11 +520,20 @@ def run_config(args, result, browser, stack, errors):
             elif name=="empty":
                 assert not request_ok(first,public)["workspace"]["configCatalog"]["items"]
             else:
-                assert receipt["workspace"] == original_restore
+                previous_authority = original_restore["baselineGovernance"]
+                restored_authority = receipt["workspace"]["baselineGovernance"]
+                assert {k:v for k,v in receipt["workspace"].items() if k!="baselineGovernance"} == {
+                    k:v for k,v in original_restore.items() if k!="baselineGovernance"}
+                assert {k:v for k,v in restored_authority.items() if k!="events"} == {
+                    k:v for k,v in previous_authority.items() if k!="events"}
+                assert {event["id"] for event in previous_authority["events"]} <= {
+                    event["id"] for event in restored_authority["events"]}
                 if name=="new":
                     restored_revision = receipt["revision"]
+                    restored_workspace = receipt["workspace"]
                 else:
                     assert receipt["revision"] == restored_revision
+                    assert receipt["workspace"] == restored_workspace
         assert sql_assets(db) == good and args.workspace.read_bytes() == originals
         with closing(sqlite3.connect(sqlite_copy)) as connection:
             integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
@@ -533,7 +542,7 @@ def run_config(args, result, browser, stack, errors):
                               "sqliteBackupIntegrity":integrity,"idempotentRevision":restored_revision})
     with actual_service(result.directory,db,"restart") as (public,_local,admin,restarted):
         new = new_context(stack,browser,errors)
-        assert request_ok(new,admin)["workspace"] == original_restore
+        assert request_ok(new,admin)["workspace"] == restored_workspace
         fresh = new.new_page()
         fresh.goto(public+"/?view=design")
         wizard(fresh,"next")

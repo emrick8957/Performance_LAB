@@ -521,6 +521,8 @@ class WorkspaceStore:
             state["imports"] = state.get("imports", [])
             if restore or (seed and governance.FIELD in state):
                 governance.prepare_restore(previous, state)
+                if restore and state == previous:
+                    return snapshot(revision, previous, admin, publisher)
             elif not seed:
                 try:
                     governance.guard_save(previous, state, admin=admin)

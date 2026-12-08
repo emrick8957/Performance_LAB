@@ -32,9 +32,12 @@ def ports(count=4):
 
 
 def command(args, log, *, success=True, timeout=70):
-    with log.open("wb") as output:
-        result = subprocess.run(list(map(str, args)), stdout=output, stderr=subprocess.STDOUT,
-                                timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        with log.open("wb") as output:
+            result = subprocess.run(list(map(str, args)), stdout=output, stderr=subprocess.STDOUT,
+                                    timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW)
+    except subprocess.TimeoutExpired as error:
+        raise AssertionError(f"Timed out after {timeout}s\n" + log.read_text(encoding="utf-8",errors="replace")) from error
     detail = log.read_text(encoding="utf-8", errors="replace")
     if success and result.returncode:
         raise AssertionError(detail)
@@ -81,6 +84,9 @@ def make_install(install, runtime_source, repo, data, work):
                                      text=True, encoding="utf-8").strip()
     (private / "caddy-bcrypt.txt").write_text(digest, encoding="utf-8")
     (private / "公网入口口令.txt").write_text("用户名：lab\n口令：" + password, encoding="utf-8")
+    gateway_config = (repo / "deploy/Caddyfile").read_text(encoding="utf-8")
+    if "LAB_GUEST_AUTH_IMPORT" in gateway_config:
+        (private / "guest-account.caddy").write_text(f"guest {digest}\n",encoding="utf-8")
     input_dir = work / "inputs"
     extract_inputs(data, input_dir)
     command([python, "-X", "utf8", repo / "build.py", "--data-dir", input_dir], work / "build-initial.log")
@@ -144,6 +150,8 @@ def browser_checks(page, install, repo, admin, gateway, baseline, jobs, work, pr
     problems = []
     page.on("pageerror", lambda problem: problems.append(str(problem)))
     original = rest_workspace(admin)
+    guest_file = install / "private/guest-account.caddy"
+    guest_original = guest_file.read_bytes() if guest_file.is_file() else None
     assert original["workspace"]["suites"][0]["id"] == "TS-QA"
     (repo / "本机发布台 QA.txt").write_text("QA-only", encoding="utf-8")
     (repo / "旁边的工作.txt").write_text("留在工作树", encoding="utf-8")
@@ -155,7 +163,8 @@ def browser_checks(page, install, repo, admin, gateway, baseline, jobs, work, pr
     expect(page.locator("#list-worktree")).to_contain_text("旁边的工作.txt")
     page.locator("#commit-message").fill("QA 选择性提交")
     action(page, "commit")
-    expect(page.locator("#count-staged")).to_have_text("0")
+    finish(page,"通过")
+    expect(page.locator("#count-staged")).to_have_text("0",timeout=20000)
     expect(page.locator("#commit-message")).to_have_value("")
     browser_commit = git(repo, "rev-parse", "HEAD")
     action(page, "push", confirm=True)
@@ -190,6 +199,11 @@ def browser_checks(page, install, repo, admin, gateway, baseline, jobs, work, pr
     protected = request(f"http://127.0.0.1:{gateway}", "/api/actions",
                         {"action": "push"}, {"Authorization": "Basic " + base64.b64encode(b"lab:QA-only-local-release").decode()})
     assert protected[0] == 404
+    if guest_original is not None:
+        assert guest_file.read_bytes() == guest_original
+        guest_auth = {"Authorization":"Basic " + base64.b64encode(b"guest:QA-only-local-release").decode()}
+        assert request(f"http://127.0.0.1:{gateway}","/api/workspace",headers=guest_auth)[0]==200
+        assert request(f"http://127.0.0.1:{gateway}","/api/baselines",{"action":"preview"},guest_auth)[0]==403
     print("PASS 浏览器 Git 操作、绑定提交的 CI、刷新日志、真实发布及数据保全", flush=True)
 
     build = repo / "build.py"

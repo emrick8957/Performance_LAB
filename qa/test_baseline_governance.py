@@ -276,6 +276,7 @@ class GovernanceTests(unittest.TestCase):
         self.assertEqual(gov["pending"][0]["runId"],"B")
         valid=self.store.save(restored["revision"],backup,admin=True,restore=True)
         self.assertEqual(valid["workspace"]["baselineGovernance"]["active"][0]["runId"],"A")
+        self.assertEqual(valid,self.store.save(valid["revision"],backup,admin=True,restore=True))
 
     def test_migration_waits_for_representative_and_preserves_legacy(self):
         s=fixture_suite()
@@ -335,6 +336,17 @@ class GovernanceTests(unittest.TestCase):
         broken["suites"][0]["rows"][0]["concurrency"] = 32
         with self.assertRaises(ForbiddenChange):
             self.store.save(saved["revision"],broken,admin=True)
+
+    def test_w07_keeps_length_and_probe_eligibility(self):
+        a, b = fixture_suite(), fixture_suite("S2")
+        for suite, purpose in ((a,"benchmark"),(b,"probe")):
+            suite["rows"][0]["maxSequence"] = {"purpose":purpose,"effectiveContext":131072}
+        v = {"actual_input":16384,"actual_output":1024,"success_rate":1,"qps":3}
+        self.seed([a,b],[fixture_run("valid",a,values=v),fixture_run("truncated",a,values={**v,"actual_output":1000}),
+                         fixture_run("probe",b,values=v)])
+        plan = self.preview(["valid","truncated","probe"])
+        self.assertEqual([candidate["runId"] for group in plan["groups"] for candidate in group["candidates"]],["valid"])
+        self.assertEqual({item["runId"] for item in plan["blocked"]},{"truncated","probe"})
 
 if __name__ == "__main__":
     unittest.main()

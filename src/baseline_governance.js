@@ -22,7 +22,9 @@ function baselineWithLock(callback) {
 }
 
 function baselineRunConfig(run, db = DB) {
-  const suite = baselineFrozenSuite103(db.suites.find(item => item.id === run.suiteId), run);
+  const latest = db.suites.find(item => item.id === run.suiteId);
+  if (run.configVersion == null && latest?.revisions?.length) throw Error('Run 所用的冻结配置版本缺失');
+  const suite = baselineFrozenSuite103(latest, run);
   const bound = baselineBinding103(run, db);
   const rows = suite?.rows.filter(item => item.name === run.name);
   const row = bound || (rows?.length === 1 ? rows[0] : null);
@@ -118,6 +120,7 @@ function baselineOfflineEvent(governance, action, newEntry, prior, why) {
     reason: why, runId: newEntry?.runId || prior?.runId, releaseId: newEntry?.releaseId,
     previousRunId: prior?.runId, previousReleaseId: prior?.releaseId, key: newEntry?.key || prior?.key};
   if (newEntry?.certificate) event.certificate = clone(newEntry.certificate);
+  if (prior?.certificate) event.previousCertificate = clone(prior.certificate);
   if (newEntry?.reviewEvidence) event.reviewEvidence = newEntry.reviewEvidence;
   governance.events.push(event);
 }
@@ -142,8 +145,8 @@ function baselineOfflineReconcile(governance) {
       return profit.key === entry.key;
     } catch { return false; }
   });
-  const remaining = new Set(checked.map(entry => entry.releaseId));
-  for (const expired of governance.active.filter(entry => !remaining.has(entry.releaseId))) {
+  const remaining = new Set(checked.map(entry => entry.runId));
+  for (const expired of governance.active.filter(entry => !remaining.has(entry.runId))) {
     baselineOfflineEvent(governance, '基线资格失效', null, expired, '冻结配置或依赖记录已失效');
   }
   const changed = checked.length !== governance.active.length;
@@ -205,6 +208,7 @@ async function baselineOfflineCommit(request, preview) {
         reviewEvidence: choice.reviewEvidence, baselineSource: request.source};
       if (item.binding) (state.bindings ??= {})[item.runId] = {binding:item.binding, source:request.source};
       state.active.push(entry);
+      if (request.operation !== 'migrate') state.pending = state.pending.filter(pending=>pending.runId !== item.runId);
       publishes.push(entry.releaseId);
       baselineOfflineEvent(state, legacy?'迁移纳入':prior?'替换基线':'发布基线', entry, prior, choice.reason || '确认代表 Run');
     }
@@ -252,7 +256,7 @@ async function baselineRestoreOffline(data) {
         new Set(authority.active.map(entry => entry.runId)).size !== authority.active.length) throw Error('备份存在重复活动基线');
     authority.events = [...new Map([...former.events, ...authority.events].map(item => [item.id,item])).values()];
     authority.receipts = {...authority.receipts, ...former.receipts};
-    for (const old of former.active) if (!authority.active.some(entry => entry.releaseId === old.releaseId)) {
+    for (const old of former.active) if (!authority.active.some(entry => entry.releaseId === old.releaseId && entry.runId === old.runId)) {
       baselineOfflineEvent(authority, '恢复备份时退出占位', null, old, '恢复工作区');
     }
     const originalDB = DB, authorityRaw = localStorage.getItem(BASELINE_STORAGE);
@@ -307,11 +311,14 @@ function baselineExtras(group) {
   const fields = {weights:'权重版本',tokenizer:'Tokenizer',build:'镜像',cann:'CANN',driver:'驱动',firmware:'固件',
     product_combination:'产品组合',parallel:'并行策略',features:'特性与调度',cacheMethod:'缓存构造',dMechanism:'纯D机制',
     dataset_type:'数据集',prefix_num:'前缀数量',prefix_test:'前缀测试',dp:'前缀预热倍数',enable_think:'思考开关',
-    ref_ttft:'参考 TTFT',ref_tpot:'参考 TPOT'};
+    ref_ttft:'参考 TTFT',ref_tpot:'参考 TPOT',scanMinN:'摸高最少请求',scanFactor:'每并发请求数',
+    scanRepeat:'摸高重复次数',scanConfirmRepeat:'复测次数',scanRateSeconds:'速率采样时长',
+    scanRateCap:'速率采样并发上限',sequenceContext:'W07 有效上下文',sequenceReserve:'W07 Token 预留'};
   const sources = compared.map(item => {
     try {
       const {suite,row} = baselineRunConfig(DB.results.find(run => run.id === item.runId));
-      return {...suite.profile,...row};
+      return {...suite.profile,...row,sequenceContext:row.maxSequence?.effectiveContext,
+        sequenceReserve:row.maxSequence?.reserve};
     } catch { return {}; }
   });
   return Object.entries(fields).flatMap(([name,label]) => {
@@ -343,12 +350,14 @@ function baselineOpen(request, alreadyConfirmed = false) {
       const spec = [env[0],env[1],env[2],env[3]+'卡',env[4],env[5],routeText(path),w[1],
         w[2]+'/'+w[3]+' Token','前缀 '+w[4],w[0]==='fixed'?'N/C/R '+w.slice(5,8).join('/'):'TTFT/TPOT '+w.slice(8,10).join('/')+' · '+w.slice(10,13).join(' / ')].join(' · ');
       const prior = group.current && DB.results.find(run=>run.id===group.current.runId);
-      const old = prior ? '<p><b>当前 ' + esc(prior.id) + '</b> · ' + esc(baselineMetrics(prior)) + '</p>' : '';
+      const old = prior ? '<p><b>当前 ' + esc(prior.id) + '</b> · ' +
+        esc([group.current.releaseId,prior.baselineSource||prior.file,baselineMetrics(prior)].filter(Boolean).join(' · ')) + '</p>' : '';
       const candidates = group.candidates.map(item => {
         const run = DB.results.find(record=>record.id===item.runId);
         const selected = (!prior && group.candidates.length === 1) || withdrawal;
         return '<label class="checkline"><input type="radio" name="bg-'+index+'" value="'+esc(item.runId)+'"'+
-          (selected?' checked':'')+'> '+esc(item.runId+' · '+(run?.file||'')+' · '+baselineMetrics(run))+'</label>';
+          (selected?' checked':'')+'> '+esc([item.runId,run?.baselineSource||run?.file,baselineMetrics(run),
+            item.certificate?'Goodput '+fmt(item.certificate.representative_goodput,4):run?.slo].filter(Boolean).join(' · '))+'</label>';
       }).join('');
       const preserve = prior && !withdrawal ? '<label class="checkline"><input type="radio" name="bg-'+index+'" value="" checked> 保留当前</label>' : '';
       const notes = prior || withdrawal ? '<input class="finput" type="text" data-bg-reason="'+index+'" placeholder="替换或撤销原因">' : '';

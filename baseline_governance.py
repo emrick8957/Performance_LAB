@@ -59,6 +59,8 @@ def run_config(state, run):
     if not suite:
         raise KeyErrorDetail(["测试套"])
     version = run.get("configVersion")
+    if version is None and suite.get("revisions"):
+        raise KeyErrorDetail(["Run 所用的冻结配置版本"])
     if version is not None and str(suite.get("version")) != str(version):
         suite = next((item["snapshot"] for item in suite.get("revisions", [])
                       if isinstance(item.get("snapshot"), dict) and
@@ -432,6 +434,8 @@ def add_event(state, governance, action, actor, why, *, entry=None, previous=Non
              "key": (entry or previous or {}).get("key")}
     if entry and entry.get("certificate"):
         event["certificate"] = deepcopy(entry["certificate"])
+    if previous and previous.get("certificate"):
+        event["previousCertificate"] = deepcopy(previous["certificate"])
     if entry and entry.get("reviewEvidence"):
         event["reviewEvidence"] = entry["reviewEvidence"]
     governance["events"].append(event)
@@ -538,6 +542,8 @@ def execute(state, request, *, admin=False):
             run["finalBaseline"] = {**deepcopy(entry["certificate"]), "id": entry["releaseId"], "active": True,
                                     "group": request.get("displayGroup"), "confirmedAt": entry["at"]}
         governance["active"].append(entry)
+        if operation != "migrate":
+            governance["pending"] = [pending for pending in governance["pending"] if pending["runId"] != item["runId"]]
         publications.append(entry["releaseId"])
         action_label = "迁移纳入" if operation == "migrate" else "替换基线" if occupied else "发布基线"
         add_event(state, governance, action_label, actor, why or "确认代表 Run", entry=entry, previous=occupied)
@@ -695,9 +701,9 @@ def prepare_restore(previous, restored):
                 raise ValueError("备份基线历史事件无效")
             events.setdefault(event["id"], deepcopy(event))
     governance["events"] = list(events.values())
-    active = {entry["releaseId"] for entry in governance["active"]}
+    active = {(entry["releaseId"], entry["runId"]) for entry in governance["active"]}
     for entry in (original or empty())["active"]:
-        if entry["releaseId"] not in active:
+        if (entry["releaseId"], entry["runId"]) not in active:
             add_event(restored, governance, "恢复备份时退出占位", "本机管理员", "恢复工作区副本", previous=entry)
     restored[FIELD] = governance
     reconcile(restored)

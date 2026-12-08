@@ -154,7 +154,8 @@ def run_fixed(page, base, history, receipt):
     page.locator('#drawerfoot [data-v6="publish-now"]').click()
     page.wait_for_function("id=>isBaselinePublished103(resultsFor(suiteOf(id))[0])",arg=SOURCE)
     source_run = page.evaluate("(id)=>resultsFor(suiteOf(id))[0]",SOURCE)
-    assert page.evaluate("id=>baselineEntry103(DB.results.find(run=>run.id===id))?.releaseId",source_run["id"])
+    source_release = page.evaluate("id=>baselineEntry103(DB.results.find(run=>run.id===id))?.releaseId",source_run["id"])
+    assert source_release
     go(page,"suites")
     before=page.evaluate("JSON.parse(JSON.stringify(DB))")
     fingerprints=page.evaluate("Object.fromEntries(DB.suites.map(s=>[s.id,configFingerprint105(s)]))")
@@ -245,7 +246,7 @@ def run_fixed(page, base, history, receipt):
     assert len(after["results"])==len(before["results"])
     assert len(after["imports"])==len(before["imports"])
     receipt.pass_("AT15",{"assets":old,"sameConfigurationFingerprints":len(fingerprints),
-                           "sourceRun":source_run["id"],"sourceRelease":source_run["releaseId"],"newHistoricalRuns":0})
+                          "sourceRun":source_run["id"],"sourceRelease":source_release,"newHistoricalRuns":0})
     return expected
 
 
