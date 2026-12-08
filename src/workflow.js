@@ -71,19 +71,19 @@ function selectedBase(){return designSourceRows().filter(c=>W.selected.includes(
 function fixedBases104(rows){let groups=new Map();for(let c of rows){let key=JSON.stringify([c.phase,c.wl,c.il,c.ol,c.prefix_ratio]);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(c);}return [...groups.values()].map(a=>({...a[0],evaluationTargets:a.map(c=>({case_id:c.id,ttft:c.ttft??null,tpot:c.tpot??null}))}));}
 function expandedUnified(){let selRows=selectedBase();if(W.suite!=='Unified')return selRows;if(W.mode==='fixed')return fixedBases104(selRows);let fam=new Set(selRows.map(x=>x.phase+'|'+x.wl));return designSourceRows().filter(c=>fam.has(c.phase+'|'+c.wl)&&(c.phase==='纯P'||W.level==='both'||c.tpot===(W.level==='high'?50:20)))}
 function mkrow(c){let id=++W.counter,ref=historicalReplayProfile(W)?exactRef(W.model,c.id):null;let d=c.phase==='纯D';let ratio=c.prefix_ratio;let n=ref?.['V｜总请求数']??128,cc=ref?.['W｜最大并发数']??32;return {uid:id,case_id:c.id,source_id:c.id,workloadId:c.wl,...(c.workloadRevision?{workloadRevision:c.workloadRevision}:{}),phase:c.phase,name:`PL_${c.id}_${String(id).padStart(3,'0')}`,input_len:c.il,output_len:c.ol,data_num:n,concurrency:cc,request_rate:0,dataset_type:d?null:ratio>0?'prefix_cache':'normal',prefix_ratio:ratio,prefix_num:d?null:ratio>0?1:0,seed:1000+id,dp:4,repeat:3,prefix_test:d?null:ratio>0,enable_think:false,ref_ttft:finite(c.ttft)?c.ttft:null,ref_tpot:finite(c.tpot)?c.tpot:null,ttft:finite(c.ttft)?c.ttft:null,tpot:finite(c.tpot)?c.tpot:null,origin:ref?'历史N/C回放；其他参数为设计候选':'新设计候选；需确认负载与数据构造',derived:false}}
-function makeRows(){W.counter=0;let base=expandedUnified();if(W.suite==='Unified')W.rows=base.map(c=>{let r=mkrow(c);return W.mode==='fixed'?{...r,evaluationTargets:clone(c.evaluationTargets||[]),workloadId:c.wl}:r});else{W.rows=[];for(let a of selectedBase()){let r=LEG.find(c=>c.case_id===a.id);for(let level of W.mode==='slo'&&W.level==='both'?['low','high']:[W.level]){let u=++W.counter;W.rows.push({...clone(r),uid:u,phase:'完整PD',name:r.name+(W.mode==='slo'?'_'+level.toUpperCase():''),ref_ttft:null,ref_tpot:null,ttft:W.mode==='slo'?nval(W.legacyTTFT):null,tpot:W.mode==='slo'?(level==='high'?50:20):null,origin:'V1.6.1 原始配置；公共前缀比例',derived:false})}}}W.sel=[];W.confirmed=false;W.generated=[];saveDraft();}
+function makeRows(){W.counter=0;let base=expandedUnified();if(W.suite==='Unified')W.rows=base.map(c=>{let r=mkrow(c);return W.mode==='fixed'?{...r,evaluationTargets:clone(c.evaluationTargets||[]),workloadId:c.wl}:r});else{W.rows=[];for(let a of selectedBase()){let r=LEG.find(c=>c.case_id===a.id);for(let level of W.mode==='slo'&&W.level==='both'?['low','high']:[W.level]){let u=++W.counter;W.rows.push({...clone(r),uid:u,phase:'完整PD',name:r.name+(W.mode==='slo'?'_'+level.toUpperCase():''),ref_ttft:null,ref_tpot:null,ttft:W.mode==='slo'?nval(W.legacyTTFT):null,tpot:W.mode==='slo'?(level==='high'?50:20):null,origin:'V1.6.1 原始配置；公共前缀比例',derived:false})}}}W.sel=[];invalidateDraftConfirmation();}
 function validateRows(rows,profile=W){let errors=[],pending=[],warnings=[];const push=(a,r,t)=>a.push(`${r.case_id} / ${r.name}: ${t}`);const names=new Set();for(let r of rows){if(!r.name||!(/^[A-Za-z0-9_.-]+$/).test(r.name))push(errors,r,'运行名称仅支持字母、数字、下划线、点、短横线');else if(names.has(r.name))push(errors,r,'运行名称重复');names.add(r.name);for(let k of CONF_FIELDS.slice(1)){if(k==='prefix_ratio'&&r.phase==='纯D')continue;if(r[k]===null||r[k]===undefined||r[k]==='')push(pending,r,`${k} 未绑定`)}for(let k of ['input_len','output_len','data_num','concurrency','repeat','dp'])if(r[k]!==null&&r[k]!==undefined&&(!Number.isInteger(r[k])||r[k]<1))push(errors,r,`${k} 应为正整数`);for(let k of ['seed','prefix_num'])if(r[k]!==null&&r[k]!==undefined&&(!Number.isInteger(r[k])||r[k]<0))push(errors,r,`${k} 应为非负整数`);if(r.request_rate!==null&&(!finite(r.request_rate)||r.request_rate<0))push(errors,r,'request_rate 应为非负数');if(r.prefix_ratio!=null&&prefixRatio(r.prefix_ratio)===null)push(errors,r,'prefix_ratio 范围0~1');if(r.dataset_type!==null&&!['normal','prefix_cache'].includes(r.dataset_type))push(errors,r,'未支持的数据集类型');for(let k of ['prefix_test','enable_think'])if(r[k]!==null&&typeof r[k]!=='boolean')push(errors,r,`${k} 应为布尔值`);if(finite(r.data_num)&&finite(r.concurrency)&&r.concurrency>r.data_num)push(errors,r,'并发大于请求数');if(finite(r.prefix_num)&&finite(r.data_num)&&r.prefix_num>r.data_num)push(errors,r,'前缀组数大于请求数');if(r.prefix_ratio>0&&r.prefix_num===0)push(errors,r,'正前缀比例需要非零前缀组');if(r.prefix_ratio>0&&r.dataset_type==='normal')push(errors,r,'正前缀比例与 normal 数据集冲突');if(finite(profile.context)&&r.input_len+r.output_len>profile.context)push(errors,r,'输入+输出超过配置上下文上限');if(r.phase==='纯P'&&r.output_len!==1)push(errors,r,'纯P目标输出须为1');if(r.phase==='纯D'&&!profile.dMechanism)push(warnings,r,'纯D KV隔离机制未绑定，不可宣称可执行');if(r.phase==='纯P')push(warnings,r,'需确认独立P入口和执行路径');if(r.ttft!==null&&(!finite(r.ttft)||r.ttft<=0))push(errors,r,'卡TTFT须为正值或空');if(r.tpot!==null&&(!finite(r.tpot)||r.tpot<=0))push(errors,r,'卡TPOT须为正值或空');if(r.phase==='纯P'&&r.tpot!==null)push(errors,r,'纯P不适用TPOT');if(r.phase==='纯D'&&r.ttft!==null)push(errors,r,'纯D不适用TTFT');if(profile.mode==='fixed'&&((finite(r.ref_ttft)&&r.ttft==null)||(finite(r.ref_tpot)&&r.tpot==null)))push(errors,r,'固定负载保留已定义的SLO目标，不可清空');if(!profile.product_combination)push(warnings,r,'产品组合未配置，现场执行前需绑定；不根据卡数推断');if(profile.mode==='slo'&&r.ttft===null&&r.tpot===null)push(errors,r,'固定SLO至少设置一项适用约束');if(profile.mode==='slo'&&r.workloadRevision&&r.phase==='完整PD'&&r.ttft==null)push(errors,r,'该负载的TTFT待标定，固定SLO运行用例须填写TTFT');if(r.derived)push(warnings,r,'已修改标准负载字段；仅保留来源关联，不自动认定标准Case相同');}
  if(!rows.length)errors.push('至少保留1条运行用例');if(!profile.paths?.length&&!profile.route)errors.push('至少选择一条路径');if(!profile.model||!profile.device||!profile.version)errors.push('模型、设备、引擎版本必须绑定');if(!Number.isInteger(profile.cards)||profile.cards<1)errors.push('卡数必须为正整数');if(profile.deploy==='PD分离'&&(profile.pcards+profile.dcards!==profile.cards||!Number.isInteger(profile.p)||profile.p<1||!Number.isInteger(profile.d)||profile.d<1))errors.push('PD分离：P/D卡数之和应等于总卡数，实例数为正整数');if(profile.mode==='slo'){if(profile.searchAxis==='concurrency'&&(!Number.isInteger(profile.searchMin)||!Number.isInteger(profile.searchMax)||profile.searchMin<1||profile.searchMax<profile.searchMin))errors.push('并发寻优上下界无效');if(profile.searchAxis==='request_rate'&&(!finite(profile.searchRateMin)||!finite(profile.searchRateMax)||profile.searchRateMin<=0||profile.searchRateMax<profile.searchRateMin))errors.push('请求速率寻优上下界无效')}
  return {errors,pending,warnings};}
 function vstatus(v){return v.errors.length?pill('存在参数错误','red'):v.pending.length?pill('设计可保存 / CONF待绑定','amber'):pill('配置字段完整 · 尚未现场验证','green')}
 function issueList(v){return `<div class="state-row">${vstatus(v)} <span class="muted">错误 ${v.errors.length} · 未绑定 ${v.pending.length} · 执行提醒 ${v.warnings.length}</span></div>${[ ['必须修正',v.errors],['CONF字段待绑定',v.pending],['执行提醒',v.warnings]].filter(x=>x[1].length).map(([t,a])=>`<details ${t==='必须修正'?'open':''} style="margin:8px 0"><summary>${t}（${a.length}）</summary><div class="info ${t==='执行提醒'?'':'warning'}" style="margin-top:8px;max-height:160px;overflow:auto">${a.map(esc).join('<br>')}</div></details>`).join('')}`}
-function profileFromDraft(){let p=clone(W);p.product_combination??='';for(let k of ['rows','sel','selected','step','maxStep','confirmed','generated','counter','suiteNames109','catalogSelection','catalogAncestor','catalogKeepHistory','catalogEditing'])delete p[k];return p}
+function profileFromDraft(){let p=clone(W);p.product_combination??='';for(let k of ['rows','sel','selected','step','maxStep','confirmed','generated','counter','suiteNames109','catalogSelection','catalogAncestor','catalogKeepHistory','catalogEditing','caseListState','copiedStandardVersion'])delete p[k];return p}
 const steps6=['标准测试套','被测对象','环境信息','测试策略','生成与编辑用例','确认配置','生成测试套','导出CONF'];
 function renderDesign(){let i=W.step;let body='';if(i===1)body=step1();if(i===2)body=step2();if(i===3)body=step3();if(i===4)body=step4();if(i===5)body=step5();if(i===6)body=step6();if(i===7)body=step7();if(i===8)body=step8();let lock=W.generated.length>0;return head('测试设计工作台','从标准测试套到实际测试套：设计、冻结、导出；不调用真实推理服务。',b6('新建测试套','new-draft')+`<button data-view="suites">历史测试套</button>`,'TEST DESIGN / V1.0.9')+`<div class="design-steps">${steps6.map((s,j)=>b6(`<b>${String(j+1).padStart(2,'0')}</b>${s}`,'jump',`design-step ${i===j+1?'current':j+1<i?'done':''}`,`data-key="${j+1}" ${j+1>W.maxStep||lock&&j+1<7?'disabled':''}`)).join('')}</div>${storeWarning?note(esc(storeWarning),'warning'):''}<section class="panel">${titlePanel(`Step ${String(i).padStart(2,'0')} · ${steps6[i-1]}`,i===7?'测试套作为后续结果归集的唯一任务入口':'当前配置仅作用于实际测试套，不覆盖标准测试资产',pill(W.mode==='fixed'?'模式A · 固定负载':'模式B · 固定SLO','blue'))}<div class="wizardbody">${configDraftNotice()}${body}</div><div class="wizardfoot"><div class="row">${b6('上一步','back','',i===1||lock&&i===7?'disabled':'')}${b6('保存草稿','save-draft')}</div><div class="row"><span class="muted">${i} / 8</span>${i<7?b6(i===6?'确认配置并进入生成':'下一步','next','primary'):i===7?lock?b6('进入导出','next','primary'):b6('生成测试套','create-suite','primary'):b6('进入测试结果工作台','goto-results','primary')}</div></div></section>`}
 function step1(){let src=designSourceRows(),chosen=new Set(W.selected.filter(id=>src.some(row=>row.id===id)));return `<div class="suitecards">${SUITES.map(([id,n,count,d])=>b6(`<b>${esc(n)} <em>${id==='Unified'?catalogCases().length:count}</em></b><small>${esc(d)}</small>`,'pick-suite','suitepick '+(W.suite===id?'on':''),`data-key="${id}"`)).join('')}</div>${note(W.suite==='Unified'?'模式A按基础负载和测试阶段归并，模式B保留独立SLO。已有运行行保留原配置。':'来源：'+LEG_SRC+'。383条配置已按字段提取校验；不修改原始参数。')}<div class="row" style="margin-bottom:10px"><b id="source-count104">选择用例（${chosen.size}/${src.length}）</b><span class="spacer"></span>${b6('全选','pick-all')}${W.suite==='Unified'?b6('首批'+src.filter(r=>r.priority==='P0'&&!r.retired).length+'点','pick-p0')+b6('C03 / C11','pick-replay'):''}${b6('清空','pick-none')}</div><div class="tablewrap short" data-scroll-key="standard-source"><table><thead><tr>${th('选择')}${th('标准用例')}${th('方式 / 基础负载')}${th('输入 / 输出','Token')}${th(PREFIX_LABEL).replace('<th ','<th data-t108-field="designPrefix" ')}${th(W.suite==='Unified'?'TTFT(s) / TPOT(ms)':'N / C / R')}</tr></thead><tbody>${src.map(r=>`<tr><td>${checkBox('','source',r.id,chosen.has(r.id))}</td><td><b>${esc(r.id)}</b>${r.src?`<span class="muted">${esc(r.src)}</span>`:''}</td><td>${esc(r.phase)} ${r.wl?esc(r.wl)+(r.workloadRevision?' · 修订 '+r.workloadRevision:'')+(r.retired?' · 历史':''):''}</td><td>${r.wl==='W07'?'动态最长':fmt(r.il,0)} / ${fmt(r.ol,0)}</td><td>${showPrefixRatio(r.prefix_ratio,r.phase)}</td><td>${W.suite==='Unified'?(r.wl==='W07'&&r.phase!=='纯D'?'待标定':fmt(r.ttft))+' / '+fmt(r.tpot):fmt(r.n)+' / '+fmt(r.c)+' / '+fmt(r.r)}</td></tr>`).join('')}</tbody></table></div>`}
 function step2(){return section('模型信息',`<div class="formgrid">${configDraftField('model')}${configDraftField('quant','目录内选项仅用于登记本次配置')}${field('模型权重 / revision','weights','text','记录权重哈希或版本，不得推测')}${field('Tokenizer / revision','tokenizer','text','用于输入长度、模板一致性验证')}</div>`)+section('设备与资源',`<div class="formgrid">${configDraftField('device')}${field('总卡数','cards','number')}${field('P卡数','pcards','number')}${field('D卡数','dcards','number')}</div>`)+note('请核对所选模型、设备和量化是否符合本次实际环境。','warning')}
 function step3(){return `<div class="formgrid">${configDraftField('version')}${field('镜像 / build标识','build')}${configDraftField('cann')}${configDraftField('driver')}${configDraftField('firmware')}${field('最大上下文Token','context','number')}${configDraftField('product_combination','按实际物理组合填写')}${configDraftField('deploy')}${field('P实例数','p','number')}${field('D实例数','d','number')}${field('并行策略','parallel','text','P/D独立策略原样登记')}${field('特性开关 / 调度配置','features','text','不自动推测')}${field('配置备注','notes')}</div>${note('环境尚未核验时，可以进行离线设计；不授予可执行或严格可比资格。')}`}
-function step4(){return `<div class="choicegrid">${b6('<b>模式A · 固定负载</b><strong class="mode-question9">相同业务压力下，谁的表现更好？</strong><small>按指定请求数、并发数、请求速率直接测试，不自动调整负载。保留适用的时延目标，测试后评价是否达标。</small>','choose-mode','choice '+(W.mode==='fixed'?'on':''),'data-key="fixed"')}${b6('<b>模式B · 固定SLO</b><strong class="mode-question9">相同体验要求下，谁的容量更大？</strong><small>按适用TTFT/TPOT约束寻优；纯P仅TTFT，纯D仅TPOT，完整PD默认双SLO。</small>','choose-mode','choice '+(W.mode==='slo'?'on':''),'data-key="slo"')}</div>${W.mode==='slo'?section('性能目标',`<div class="row" style="margin-bottom:15px">${[['low','低时延 · 20ms'],['high','高吞吐 · 50ms'],['both','两种策略']].map(([k,t])=>b6(t,'choose-level',W.level===k?'primary':'',`data-key="${k}"`)).join('')}</div><div class="formgrid">${field('寻优变量','searchAxis','text','每次只改变一种负载变量',[['concurrency','最大并发C'],['request_rate','请求速率R']])}${W.suite!=='Unified'?field('卡TTFT(s) · 扩展套可选','legacyTTFT','number','留空为历史单TPOT寻优'):''}</div>${typeof scanDesignPanel==='function'?scanDesignPanel():''}`):note('固定负载场景统一显示为“固定负载”。按指定 N/C/R 测试，不自动调整；标准TTFT、TPOT目标继续用于结果评价。原套未定义目标则保持空值。统一基准中，同基础负载与阶段的已选评价点合并为一条初始运行用例，保留目标关联；不同N/C/R可复制后独立配置。')} ${section('测试路径',`<div class="choicegrid"><div class="checkline">${checkBox('昇腾原生 vLLM-Ascend','path','ASCEND_NATIVE',W.paths.includes('ASCEND_NATIVE'))}</div><div class="checkline">${checkBox('HCS ModelArts（MA）','path','MA_SERVICE',W.paths.includes('MA_SERVICE'))}</div></div><div class="formgrid two">${W.paths.includes('ASCEND_NATIVE')?field('昇腾推理入口URL','nativeUrl')+field('昇腾鉴权环境变量引用','nativeCredential','text','仅保存引用，不输入密钥'):''}${W.paths.includes('MA_SERVICE')?field('MA服务入口URL','maUrl')+field('MA鉴权环境变量引用','maCredential','text','仅保存引用，不输入密钥'):''}</div>`)}${section('缓存与阶段隔离',`<div class="formgrid two">${field('缓存构造与路由','cacheMethod','text','记录输入构造、预热及路由')}${field('纯D执行机制','dMechanism','text','待选择实际KV隔离机制',[['','未绑定'],['D-REAL-KV','真实KV预热复用'],['D-SYN-KV','模拟KV隔离'],['D-PD-OBS','完整PD中D侧观测（不等于纯D隔离）']])}</div>`)}${note(`根据当前选择预计生成 <b>${W.mode==='slo'&&typeof scanCount==='function'?scanCount():W.suite==='Unified'?plannedCount106():W.selected.length} 条</b>运行用例；每条路径生成独立测试套；模式B按下界、上界、步长扩展档位。当前只导出预设档位配置，不实际执行。`)} `}
+function step4(){return `<div class="choicegrid">${b6('<b>模式A · 固定负载</b><strong class="mode-question9">相同业务压力下，谁的表现更好？</strong><small>按指定请求数、并发数、请求速率直接测试，不自动调整负载。保留适用的时延目标，测试后评价是否达标。</small>','choose-mode','choice '+(W.mode==='fixed'?'on':''),'data-key="fixed"')}${b6('<b>模式B · 固定SLO</b><strong class="mode-question9">相同体验要求下，谁的容量更大？</strong><small>按适用TTFT/TPOT约束寻优；纯P仅TTFT，纯D仅TPOT，完整PD默认双SLO。</small>','choose-mode','choice '+(W.mode==='slo'?'on':''),'data-key="slo"')}</div>${W.mode==='slo'?section('性能目标',`<div class="row" style="margin-bottom:15px">${[['low','低时延 · 20ms'],['high','高吞吐 · 50ms'],['both','两种策略']].map(([k,t])=>b6(t,'choose-level',W.level===k?'primary':'',`data-key="${k}"`)).join('')}</div><div class="formgrid">${field('寻优变量','searchAxis','text','每次只改变一种负载变量',[['concurrency','最大并发C'],['request_rate','请求速率R']])}${W.suite!=='Unified'?field('卡TTFT(s) · 扩展套可选','legacyTTFT','number','留空为历史单TPOT寻优'):''}</div>${typeof scanDesignPanel==='function'?scanDesignPanel():''}`):note('固定负载场景统一显示为“固定负载”。按指定 N/C/R 测试，不自动调整；标准TTFT、TPOT目标继续用于结果评价。原套未定义目标则保持空值。统一基准中，同基础负载与阶段的已选评价点合并为一条初始运行用例，保留目标关联；不同N/C/R可复制后独立配置。')} ${section('测试路径',`<div class="choicegrid"><div class="checkline">${checkBox('昇腾原生 vLLM-Ascend','path','ASCEND_NATIVE',W.paths.includes('ASCEND_NATIVE'))}</div><div class="checkline">${checkBox('HCS ModelArts（MA）','path','MA_SERVICE',W.paths.includes('MA_SERVICE'))}</div></div><div class="formgrid two">${W.paths.includes('ASCEND_NATIVE')?field('昇腾推理入口URL','nativeUrl')+field('昇腾鉴权环境变量引用','nativeCredential','text','仅保存引用，不输入密钥'):''}${W.paths.includes('MA_SERVICE')?field('MA服务入口URL','maUrl')+field('MA鉴权环境变量引用','maCredential','text','仅保存引用，不输入密钥'):''}</div>`)}${section('缓存与阶段隔离',`<div class="formgrid two">${field('缓存构造与路由','cacheMethod','text','记录输入构造、预热及路由')}${field('纯D执行机制','dMechanism','text','待选择实际KV隔离机制',[['','未绑定'],['D-REAL-KV','真实KV预热复用'],['D-SYN-KV','模拟KV隔离'],['D-PD-OBS','完整PD中D侧观测（不等于纯D隔离）']])}</div>`)}${draftCaseSummary()} `}
 function cellInput(r,k,type='number',wide=false){let v=r[k]??'';let cls=(wide?'wide ':'')+(v===''&&!(['ttft','tpot'].includes(k)&&W.mode==='fixed')?'missing':'');if(k==='dataset_type'||k==='prefix_test'||k==='enable_think'){let opts=k==='dataset_type'?['','normal','prefix_cache']:['','true','false'];return `<select class="${cls}" data-edit="${k}" data-id="${r.uid}" aria-label="${esc(r.case_id+' '+k)}">${opts.map(x=>`<option value="${x}" ${String(v)===x?'selected':''}>${x||'待绑定'}</option>`).join('')}</select>`}return `<input type="${type}" ${type==='number'?'step="any"':''} class="${cls}" data-edit="${k}" data-id="${r.uid}" value="${esc(v)}" aria-label="${esc(r.case_id+' '+k)}">`}
 function step5(){const v=validateRows(W.rows);return `<div class="row" style="margin-bottom:12px"><b>${W.rows.length} 条运行用例</b>${pill('已选 '+W.sel.length)}<span class="spacer"></span>${b6('全选','row-all')}${b6('清空选择','row-none')}${b6('复制选中','row-copy','',W.sel.length?'':'disabled')}${b6('删除选中','row-delete','',W.sel.length?'':'disabled')}${b6('重新生成','regen')}${b6('批量绑定参数','bulk','',W.sel.length?'':'disabled')}${b6('CONF 执行参数（6项）','conf109','primary',W.sel.length?'':'disabled')}</div><div class="conf109-hint"><b>执行参数：</b>dataset_type / seed / dp / repeat / prefix_test / enable_think。选中单条或多条后集中编辑；未勾选的字段保持原值。<span>逐行也可在下方表格直接修改。</span></div>${note('编辑的是运行用例；复制生成独立运行名称。修改输入、输出、缓存构造或SLO时保留来源ID，但标记派生，不自动视为标准负载。黄色为未绑定字段。')}${vstatus(v)}<div class="editwrap" data-scroll-key="run-editor" style="margin-top:10px"><table><thead><tr>${th('选')}${th('来源Case')}${th('运行名称')}${th('方式')}${th('场景')}${th('输入')}${th('输出')}${th('请求数 N')}${th('并发 C')}${th('速率 R')}${th(PREFIX_LABEL)}${th('前缀数 G')}${th('数据集')}${th('卡TTFT(s)')}${th('卡TPOT(ms)')}${th('Seed')}${th('预热倍数 dp')}${th('重复次数')}${th('prefix_test')}${th('enable_think')}${th('参数来源')}</tr></thead><tbody>${W.rows.map(r=>`<tr><td>${checkBox('','exec',String(r.uid),W.sel.includes(r.uid))}</td><td><b>${esc(r.case_id)}</b>${r.evaluationTargets?.length>1?`<span class="muted" title="同一固定负载关联多个参考评价目标">${esc(r.evaluationTargets.map(x=>x.case_id).join(' / '))}</span>`:''}${r.derived?'<span class="muted">派生</span>':''}</td><td>${cellInput(r,'name','text',true)}</td><td>${esc(r.phase)}</td><td>${esc(scene9(W,r))}</td>${['input_len','output_len','data_num','concurrency','request_rate'].map(k=>`<td>${cellInput(r,k)}</td>`).join('')}${['prefix_ratio','prefix_num','dataset_type','ttft','tpot','seed','dp','repeat','prefix_test','enable_think'].map(k=>`<td>${(k==='ttft'||k==='prefix_ratio')&&r.phase==='纯D'||k==='tpot'&&r.phase==='纯P'?'不适用':cellInput(r,k)}</td>`).join('')}<td class="wrap">${esc(r.origin)}</td></tr>`).join('')||'<tr><td colspan="21" class="empty">暂无用例，请重新生成</td></tr>'}</tbody></table></div><div class="footerrow">水平滚动查看14列执行字段及适用SLO目标。dp 为既有脚本的前缀预热倍数，不等同于引擎DP；repeat 为实际导出行的重复次数（摸高初始值来自探索次数）。</div>${issueList(v)}`}
 function step6(){let v=validateRows(W.rows);return `<div class="cards">${metric('运行用例',W.rows.length,'标准关联保留')}${metric('测试路径',W.paths.length,'分别生成实际测试套')}${metric('参数错误',v.errors.length,'必须清零才可生成')}${metric('CONF待绑定',v.pending.length,'待绑定时仅生成设计资产')}</div>${kv([['标准测试套',W.suite],['模型 / 量化',W.model+' / '+W.quant],['设备 / 卡数',W.device+' / '+W.cards],['引擎版本',W.version],['产品组合',W.product_combination||'未配置'],['部署形态',configDeploySummary()],['CANN版本',W.cann],['驱动版本',W.driver],['固件版本',W.firmware],['测试方案',W.mode==='fixed'?'固定负载':'固定SLO · '+W.level],['测试路径',W.paths.map(routeText).join(' / ')],['重复次数', '每用例按实际repeat字段']])}${section('本次执行配置',`<div class="tablewrap short"><table><thead><tr>${th('来源 Case')}${th('运行名称')}${th(PREFIX_LABEL)}</tr></thead><tbody>${W.rows.map(r=>`<tr><td>${esc(r.case_id)}</td><td>${esc(r.name)}</td><td>${showPrefixRatio(prefixRatio(r.prefix_ratio),r.phase)}</td></tr>`).join('')}</tbody></table></div>`)}${issueList(v)}${note('确认仅冻结设计参数；服务入口、真实引擎build、缓存、上下文开销及执行授权仍需现场校验。','warning')}`}
@@ -144,11 +144,145 @@ function joinBytes(a){let out=new Uint8Array(a.reduce((n,x)=>n+x.length,0)),p=0;
 function zipFiles(entries){let chunks=[],central=[],offset=0;for(let [name,content] of Object.entries(entries)){let nm=utf8.encode(name),data=typeof content==='string'?utf8.encode(content):content,crc=crc32(data),a=new Uint8Array(30),v=new DataView(a.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint32(14,crc,true);v.setUint32(18,data.length,true);v.setUint32(22,data.length,true);v.setUint16(26,nm.length,true);let c=new Uint8Array(46),w=new DataView(c.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,0x800,true);w.setUint32(16,crc,true);w.setUint32(20,data.length,true);w.setUint32(24,data.length,true);w.setUint16(28,nm.length,true);w.setUint32(42,offset,true);chunks.push(a,nm,data);central.push(c,nm);offset+=a.length+nm.length+data.length}let cd=joinBytes(central),end=new Uint8Array(22),e=new DataView(end.buffer),n=Object.keys(entries).length;e.setUint32(0,0x06054b50,true);e.setUint16(8,n,true);e.setUint16(10,n,true);e.setUint32(12,cd.length,true);e.setUint32(16,offset,true);return joinBytes([...chunks,cd,end])}
 function exportSuite(s,type){if(!s)return;let v=validateRows(s.rows,suiteProfile(s));if(type!=='snapshot'&&(v.errors.length||v.pending.length)){toast('CONF字段不完整，不能导出');return}let base=fileSafe(s.name)+'_'+s.id+revisionSuffix105(s);if(type==='snapshot'){download(base+'.json',JSON.stringify(s,null,2),'application/json');return}if(type==='conf')download(base+'.conf',confFor(s),'text/plain;charset=utf-8');else{let manifest={suite_id:s.id,version:s.version,config_fingerprint:configFingerprint105(s),config_status:'DESIGN_ONLY_NOT_EXECUTED',conf_fields:CONF_FIELDS,case_count:s.rows.length,files:['tests.conf','run_profile.json','slo_policy.json','case_mapping.csv','suite_snapshot.json','README.txt']};let pkg={'tests.conf':confFor(s),'run_profile.json':JSON.stringify(profileExport(s),null,2),'slo_policy.json':JSON.stringify(policyFor(s),null,2),'case_mapping.csv':csv(mappingFor(s)),'suite_snapshot.json':JSON.stringify(s,null,2),'export_manifest.json':JSON.stringify(manifest,null,2),'README.txt':'V1.0.9 离线原型配置包。保持既有14列CONF格式；环境与SLO使用独立文件。CONF生成不代表现场可执行。固定SLO预生成档位，使用现网工具逐档执行；本平台不自动调用。纯P/纯D机制、URL、鉴权、上下文、缓存及执行授权必须现场确认。\n'};download(base+'.zip',zipFiles(pkg),'application/zip')}s.exported=true;s.exportedAt=isoNow();persist();render()}
 function newDraft(){W=defaultDraft();saveDraft();go('design')}
-function setDraftRows(rows){W.rows=rows;W.confirmed=false;W.generated=[];saveDraft()}
-function stepMove(n){W.step=n;W.maxStep=Math.max(W.maxStep,n);saveDraft();render();window.scrollTo(0,0)}
-function nextStep(){let i=W.step;if((i===2||i===3)&&!configReady(i)||[5,6].includes(i)&&!configReady())return;if(i===1&&!selectedBase().length){toast('请从当前标准用例库选择至少一个用例');return}if(i===2&&(!W.model||!W.device||!W.quant||!Number.isInteger(W.cards)||W.cards<1)){toast('请检查模型、量化和卡数');return}if(i===3&&(!W.version||!W.context||W.context<=0)){toast('请绑定版本和正数上下文容量');return}if(i===4){if(W.mode==='slo'&&typeof checkScanDesign==='function'&&!checkScanDesign(true))return;if(!W.paths.length){toast('至少选择一个测试路径');return}if(!W.rows.length)makeRows();if(!W.rows.length){toast('未生成运行用例，请检查标准套和策略');return}}if(i===5||i===6){let v=validateRows(W.rows);if(v.errors.length){toast('存在 '+v.errors.length+' 项参数错误，请先修正');render();return}if(i===6)W.confirmed=true}if(i===7&&!W.generated.length){toast('请先生成测试套');return}stepMove(Math.min(8,i+1))}
-function createSuites(){if(!configReady())return;let v=validateRows(W.rows);if(v.errors.length||!W.confirmed||W.generated.length){toast('配置未确认、存在错误或已经生成');return}let errors=suiteNameErrors109();if(errors.length){toast(errors.join('；'));return}let made=[];try{lcTransaction(()=>{let group=uniqueId('CG'),p=profileFromDraft();if(!W.rows.some(r=>r.inheritGroup))p.prefixContract=PREFIX_CONTRACT;for(let path of W.paths){let id=uniqueId('TS'),name=String(suiteName109(path)).trim(),s={id,name,version:'1.0',group,route:path,standard:W.suite,standardVersion:W.suite==='Unified'?(W.rows.some(isMaxRow106)?'V0.5':'V0.4'):'V1.6.1',profile:clone(p),created:isoNow(),exported:false,copyOf:W.copyOf,rows:W.rows.map((r,i)=>({...preparePrefixRun(r,p),scene:scene9(p,r),ecid:id+'-EC-'+String(i+1).padStart(3,'0'),searchGroup:r.scanKey?(r.inheritGroup||id+'-SG-'+r.scanKey):undefined})),validation:clone(v)};freezeConfigBinding(s);DB.suites.push(s);made.push(id)}W.generated=made;DB.draft=clone(W);});toast('已生成 '+made.length+' 个实际测试套');render()}catch(e){toast('生成失败：'+e.message);render()}}
-function duplicateSuite(s){let d=draftFromFrozen(s);Object.assign(d,{step:5,maxStep:5,suite:s.standard,selected:[...new Set(s.rows.map(r=>r.case_id))],rows:s.rows.map((r,i)=>({...preparePrefixRun(r,{prefixContract:PREFIX_CONTRACT}),prefix_ratio:r.phase==='纯D'?(r.prefix_ratio??null):frozenPrefixRatio(s,r),uid:i+1,ecid:undefined,inheritGroup:undefined,searchGroup:undefined})),counter:s.rows.length,paths:[s.route],sel:[],generated:[],confirmed:false,copyOf:s.id});if(s.rows.some(r=>r.maxSequence?.paths?.length===2))d.maxSequenceScope='both';W=d;saveDraft();go('design')}
+function invalidateDraftConfirmation(lastStep=6){
+  W.confirmed=false;
+  W.generated=[];
+  W.maxStep=Math.min(W.maxStep,lastStep);
+}
+
+function draftListState(){
+  if(W.rows.length){
+    const legacyCopy=!W.caseListState&&W.copyOf&&!W.rows.some(row=>row.inheritGroup);
+    return W.caseListState==='inherited'||legacyCopy?'inherited':'ready';
+  }
+  return W.caseListState==='cleared'||(!W.caseListState&&W.copyOf)?'cleared':'pending';
+}
+
+function draftCaseSummary(){
+  const state=draftListState();
+  let count=W.rows.length;
+  if(state==='pending')count=W.mode==='slo'?scanCount():W.suite==='Unified'?plannedCount106():W.selected.length;
+  const paths=W.paths.length;
+  const status={inherited:'已继承用例',ready:'已有运行用例',cleared:'当前用例已清空',pending:'待生成用例'}[state];
+  const total=typeof count==='number'?count*paths:'待校验';
+  return note('<b>'+status+'</b> · 每路径 <b>'+count+'</b> 条 · 已选 <b>'+paths+'</b> 条路径 · 预计共 <b>'+total+'</b> 条'
+    +(state==='cleared'?'。如需重建，选择「重新生成」。':'。'))
+    +(state!=='pending'?'<div class="row">'+b6('重新生成','regen')+'</div>':'');
+}
+
+function allowDraftRegeneration(){
+  if(W.generated.length)return false;
+  if(edit105?.followup||W.rows.some(row=>row.inheritGroup)){
+    toast('同组补测或复测保留原测试策略。请复制为独立测试套后再修改。');
+    return false;
+  }
+  return !W.rows.length||confirm('此操作会替换现有运行用例及编辑值。确认按新配置重新生成？');
+}
+
+function invalidateDraftRows(){
+  W.rows=[];
+  W.sel=[];
+  W.caseListState='pending';
+  invalidateDraftConfirmation(4);
+}
+
+function selectDraftCases(ids){
+  if(ids.length===W.selected.length&&ids.every(id=>W.selected.includes(id)))return true;
+  if(!allowDraftRegeneration())return false;
+  W.selected=ids;
+  invalidateDraftRows();
+  saveDraft();
+  return true;
+}
+
+function setDraftRows(rows){
+  W.rows=rows;
+  W.caseListState=rows.length?(W.caseListState==='inherited'?'inherited':'ready'):'cleared';
+  invalidateDraftConfirmation();
+  saveDraft();
+}
+
+function generateDraftRows(){
+  if(!W.paths.length){toast('至少选择一条测试路径');return false;}
+  if(!selectedBase().length){toast('请先选定标准用例');return false;}
+  const previous=clone(W);
+  makeRows();
+  if(!W.rows.length){
+    W=previous;
+    return false;
+  }
+  W.caseListState='ready';
+  delete W.copiedStandardVersion;
+  saveDraft();
+  return true;
+}
+
+function stepMove(n){
+  if(W.generated.length&&n<7)return;
+  W.step=n;
+  W.maxStep=Math.max(W.maxStep,n);
+  saveDraft();
+  render();
+  window.scrollTo(0,0);
+}
+
+function nextStep(){
+  const step=W.step;
+  if((step===2||step===3)&&!configReady(step)||[5,6].includes(step)&&!configReady())return;
+  if(step===1&&!selectedBase().length){toast('请从当前标准用例库选择至少一个用例');return;}
+  if(step===2&&(!W.model||!W.device||!W.quant||!Number.isInteger(W.cards)||W.cards<1)){
+    toast('请检查模型、量化和卡数');return;
+  }
+  if(step===3&&(!W.version||!W.context||W.context<=0)){toast('请绑定版本和正数上下文容量');return;}
+  if(step===4){
+    if(!W.paths.length){toast('至少选择一条测试路径');return;}
+    if(W.rows.length){
+      const issue=firstDraftMaxPlanIssue106();
+      if(issue){toast(issue);return;}
+    }else{
+      if(draftListState()==='cleared'){toast('当前用例已清空，请确认重新生成或从原测试套重新复制');return;}
+      if(!generateDraftRows())return;
+    }
+  }
+  if(step===5||step===6){
+    if(!W.paths.length){toast('至少选择一条测试路径');return;}
+    if(!W.rows.length){toast('至少保留一条运行用例，或确认重新生成');return;}
+    const validation=validateRows(W.rows);
+    if(validation.errors.length){toast(validation.errors[0]);render();return;}
+    if(step===6)W.confirmed=true;
+  }
+  if(step===7&&!W.generated.length){toast('请先生成测试套');return;}
+  stepMove(Math.min(8,step+1));
+}
+function createSuites(){if(!configReady())return;let v=validateRows(W.rows);if(v.errors.length||!W.rows.length||!W.paths.length||!W.confirmed||W.generated.length){toast('配置未确认、无可用用例或路径、存在错误或已生成');return}let errors=suiteNameErrors109();if(errors.length){toast(errors.join('；'));return}let made=[];try{lcTransaction(()=>{let group=uniqueId('CG'),p=profileFromDraft();if(!W.rows.some(r=>r.inheritGroup))p.prefixContract=PREFIX_CONTRACT;for(let path of W.paths){let id=uniqueId('TS'),name=String(suiteName109(path)).trim(),s={id,name,version:'1.0',group,route:path,standard:W.suite,standardVersion:(W.caseListState==='inherited'&&W.copiedStandardVersion)||(W.suite==='Unified'?(W.rows.some(isMaxRow106)?'V0.5':'V0.4'):'V1.6.1'),profile:clone(p),created:isoNow(),exported:false,copyOf:W.copyOf,rows:W.rows.map((r,i)=>({...preparePrefixRun(r,p),scene:scene9(p,r),ecid:id+'-EC-'+String(i+1).padStart(3,'0'),searchGroup:r.scanKey?(r.inheritGroup||id+'-SG-'+r.scanKey):undefined})),validation:clone(v)};freezeConfigBinding(s);DB.suites.push(s);made.push(id)}W.generated=made;DB.draft=clone(W);});toast('已生成 '+made.length+' 个实际测试套');render()}catch(e){toast('生成失败：'+e.message);render()}}
+function detachDraftRun(row,uid){
+  const copy=clone(row);
+  for(const key of ['ecid','inheritGroup','inheritSignature','searchGroup'])delete copy[key];
+  if(copy.scanKey||copy.scanAxis||copy.scanKind||copy.scanRound){
+    copy.scanRound=1;
+    copy.scanKind='explore';
+  }
+  copy.uid=uid;
+  return copy;
+}
+
+function duplicateSuite(s){
+  const draft=draftFromFrozen(s);
+  const rows=s.rows.map((row,i)=>{
+    const copy=detachDraftRun(preparePrefixRun(row,{prefixContract:PREFIX_CONTRACT}),i+1);
+    copy.prefix_ratio=row.phase==='纯D'?(row.prefix_ratio??null):frozenPrefixRatio(s,row);
+    return copy;
+  });
+  Object.assign(draft,{
+    step:5,maxStep:5,suite:s.standard,selected:editSourceIds105(s),rows,counter:rows.length,
+    paths:[s.route],sel:[],generated:[],confirmed:false,copyOf:s.id,
+    caseListState:rows.length?'inherited':'cleared',copiedStandardVersion:s.standardVersion,
+  });
+  if(rows.some(r=>r.maxSequence?.paths?.length===2))draft.maxSequenceScope='both';
+  W=draft;
+  saveDraft();
+  go('design');
+}
 const CONF109_FIELDS=[['dataset_type','数据集类型','normal / prefix_cache；历史缺失不猜测'],['seed','随机种子','非负整数；同组默认共享种子'],['dp','前缀预热倍数','正整数；不是引擎数据并行DP'],['repeat','重复次数','正整数；逐行CONF值为准'],['prefix_test','前缀测试开关','true / false；不等于实际命中率'],['enable_think','思考模式开关','true / false；现场兼容性待核']];
 function openConf109(){let rows=W.rows.filter(r=>W.sel.includes(r.uid));if(!rows.length){toast('请先选择运行用例');return}let common=k=>rows.every(r=>r[k]===rows[0][k])?rows[0][k]??'':'';openDrawer('CONF 执行参数 · 集中编辑',`已选择 ${rows.length} 条运行用例；勾选需要修改的字段，其他保持原值。`,note('单条或批量编辑均直接写入当前草稿运行行。混合值显示空白；不会自动联动其他参数。纯D缺失和现场能力须显式确认。')+`<div class="formgrid two conf109-fields">${CONF109_FIELDS.map(([k,label,help])=>{let v=common(k);return `<div class="field"><label><input type="checkbox" id="conf109-on-${k}"> ${k} · ${label}</label>${['dataset_type','prefix_test','enable_think'].includes(k)?`<select id="conf109-${k}" aria-label="${k}">${(k==='dataset_type'?['','normal','prefix_cache']:['','true','false']).map(x=>`<option value="${x}" ${String(v)===x?'selected':''}>${x||'待绑定 / 混合'}</option>`).join('')}</select>`:`<input id="conf109-${k}" aria-label="${k}" type="number" step="1" min="${k==='seed'?0:1}" value="${esc(v)}" placeholder="待绑定 / 混合">`}<small>${help}</small></div>`}).join('')}</div>`,b6('取消','close6')+b6('应用到选中行','conf109-apply','primary'))}
 function applyConf109(){let edits={};for(let [k] of CONF109_FIELDS){if(!$('conf109-on-'+k).checked)continue;let raw=$('conf109-'+k).value;if(raw===''){toast(k+'：请绑定明确值');return}let v=k==='dataset_type'?raw:['prefix_test','enable_think'].includes(k)?raw==='true':Number(raw);if(['seed','dp','repeat'].includes(k)&&(!Number.isSafeInteger(v)||v<(k==='seed'?0:1))){toast(k+'：整数范围不合法');return}edits[k]=v}if(!Object.keys(edits).length){toast('请选择要修改的参数');return}let selected=new Set(W.sel);if(!W.rows.some(r=>selected.has(r.uid))){toast('未选择有效用例');return}W.rows=W.rows.map(r=>selected.has(r.uid)?{...r,...edits,derived:r.derived||['dataset_type','prefix_test'].some(k=>k in edits&&r[k]!==edits[k])}:r);W.confirmed=false;W.generated=[];saveDraft();closeDrawer();render();toast('执行参数已应用；请检查参数校验结果')}
@@ -334,7 +468,25 @@ function render6(){document.querySelectorAll('.nav').forEach(b=>b.classList.togg
 render=render6;
 function resetHistory(){Object.assign(S.history,{route:'',version:'',device:'',model:'',mode:'',nature:'',case:'',q:'',page:1})}
 function editValue(el){let r=W.rows.find(x=>x.uid===Number(el.dataset.id)),k=el.dataset.edit;if(!r)return;let v=el.value===''?null:el.type==='number'?Number(el.value):['prefix_test','enable_think'].includes(k)?el.value==='true':el.value;if(['input_len','output_len','prefix_ratio','prefix_num','dataset_type','prefix_test','ttft','tpot'].includes(k)&&r[k]!==v)r.derived=true;r[k]=v;W.confirmed=false;W.generated=[]}
-function updateField(el){let k=el.dataset.w;if(!k)return;let v=el.type==='number'?nval(el.value):el.value;if(W[k]===v)return;W[k]=v;W.confirmed=false;W.generated=[];if(W.step<=4){W.rows=[];W.sel=[];W.maxStep=Math.min(W.maxStep,4)}}
+function structuralDraftField(key){
+  return /^(search|scan)/.test(key)||key==='legacyTTFT'||
+    ['maxSequencePurpose','maxSequenceTTFT','maxSequenceMinN','maxSequenceFactor','maxSequenceRateCap','maxSequenceRateSeconds'].includes(key);
+}
+
+function updateField(el){
+  const key=el.dataset.w;
+  if(!key||W.generated.length)return;
+  const value=el.type==='number'?nval(el.value):el.value;
+  if(W[key]===value)return;
+  if(structuralDraftField(key)){
+    if(!allowDraftRegeneration()){el.value=W[key]??'';return;}
+    W[key]=value;
+    invalidateDraftRows();
+  }else{
+    W[key]=value;
+    invalidateDraftConfirmation();
+  }
+}
 // Offline XLSX export. No external JS library or network dependency.
 const templateInfo8=[['runtime_name','运行名称','唯一运行名称，关联执行用例'],['case_id','Case ID','标准评价点/来源用例编号'],['run_id','Run ID','每次独立运行的唯一标识；重复测试请复制一行并填写不同ID'],['test_suite_id','测试套ID','关联生成时冻结的测试套'],['route','测试路径','ASCEND_NATIVE 或 MA_SERVICE'],['model','模型','测试套模型'],['device','设备','测试套设备'],['engine_version','引擎版本','测试套引擎版本'],['quantization','数据格式','测试套量化配置'],['phase','测试方式','纯P/纯D/完整PD'],['scene','场景','由冻结执行方案与SLO确定；历史原始场景另行保留'],['product_combination','产品组合','冻结物理组网配置；未配置留空'],['mode','测试方案','固定负载或固定SLO'],['planned_input','目标输入(Token)','设计配置，不是实测'],['planned_output','目标输出(Token)','设计配置，不是实测'],['ttft_limit','卡TTFT(s)','目标时延；空表示未定义/不适用，详见测试方式'],['tpot_limit','卡TPOT(ms)','目标时延；空表示未定义/不适用，详见测试方式'],['planned_requests','计划总请求数(个)','设计配置，不是实测'],['planned_concurrency','计划最大并发数(个)','设计配置，不是实测'],['planned_rate','计划请求速率(req/s)','设计配置，不是实测'],['prefix_ratio',PREFIX_LABEL,'冻结的数据集输入构造参数，空值继承冻结配置；纯D不适用'],['cards','总卡数(张)','配置值'],['pcards','P卡数(张)','配置值'],['dcards','D卡数(张)','配置值']];
 for(let [k,h] of templateInfo8){if(alias[k])alias[k]=[...new Set([...alias[k],h])];}alias.name.push('运行名称');alias.suite_id.push('测试套ID');alias.profile_route.push('测试路径');alias.version.push('引擎版本');alias.quant.push('数据格式');
@@ -351,9 +503,68 @@ function suiteResultExport(s){let rows=(typeof t108FilteredResultRows==='functio
 function restoreWorkspace(file){if(!file)return;file.text().then(t=>{let data=JSON.parse(t);if(!data||data.version!==6||!Array.isArray(data.suites)||!Array.isArray(data.results)||!Number.isInteger(data.seq)||!data.suites.every(s=>s&&s.id&&validPath(s.route)&&s.profile&&Array.isArray(s.rows))||!data.results.every(r=>r&&r.id&&data.suites.some(s=>s.id===r.suiteId)&&r.values))throw Error('备份结构无效');DB=migrate8(data);DB.imports??=[];W=DB.draft||defaultDraft();selectedSuite='';resultSelected.clear();importStage=null;persist();updateHistory();closeDrawer();toast('已恢复本地工作区');go('suites')}).catch(e=>toast('恢复失败：'+e.message))}
 document.addEventListener('input',e=>{let el=e.target;if(el.dataset.w&&el.tagName==='INPUT'){updateField(el)}if(el.dataset.edit&&el.tagName==='INPUT')editValue(el)});
 document.addEventListener('input',e=>{let el=e.target;if(el.dataset.suite109Name&&W.step===7&&!W.generated.length&&W.paths.includes(el.dataset.suite109Name)){W.suiteNames109??={};W.suiteNames109[el.dataset.suite109Name]=el.value;saveDraft();}});
-document.addEventListener('change',e=>{let el=e.target;if(el.dataset.configField){captureConfigField(el);saveDraft();render();return}if(el.dataset.w){updateField(el);saveDraft();if(el.tagName==='SELECT')render();return}if(el.dataset.edit){editValue(el);saveDraft();if(el.tagName==='SELECT')render();return}if(el.id==='result-file'){onResultFile(el.files[0]);return}if(el.hasAttribute('data-sheet-select')&&importStage){let s=suiteOf(selectedSuite),i=Number(el.value);try{prepImport(s,importStage.file,objectsFromMatrix(importStage.sheets[i].matrix),importStage.sheets,i)}catch(err){toast(err.message)}return}if(el.hasAttribute('data-suitefilter')){suiteFilter=el.value;render();return}if(el.hasAttribute('data-suitefrom')){suiteDateFrom=el.value;render();return}if(el.hasAttribute('data-suiteto')){suiteDateTo=el.value;render();return}if(el.id==='restore-file'){restoreWorkspace(el.files[0]);return}let act=el.dataset.v6c,k=el.dataset.key;if(!act)return;switch(act){case'source':W.selected=el.checked?[...new Set([...W.selected,k])]:W.selected.filter(x=>x!==k);W.rows=[];W.maxStep=Math.min(W.maxStep,4);saveDraft();if(typeof syncSourceSelection104==='function')syncSourceSelection104();else render();return;case'path':W.paths=el.checked?[...new Set([...W.paths,k])]:W.paths.filter(x=>x!==k);W.rows=[];break;case'exec':{let id=Number(k);W.sel=el.checked?[...new Set([...W.sel,id])]:W.sel.filter(x=>x!==id);break}case'result':el.checked?resultSelected.add(k):resultSelected.delete(k);break;case'result-all':{let s=suiteOf(selectedSuite);resultSelected=new Set(el.checked?resultsFor(s).filter(r=>canPublishRun103(r)).map(r=>r.id):[]);break}}saveDraft();render()});
+document.addEventListener('change',e=>{let el=e.target;if(el.dataset.configField){captureConfigField(el);saveDraft();render();return}if(el.dataset.w){updateField(el);saveDraft();if(el.tagName==='SELECT')render();return}if(el.dataset.edit){editValue(el);saveDraft();if(el.tagName==='SELECT')render();return}if(el.id==='result-file'){onResultFile(el.files[0]);return}if(el.hasAttribute('data-sheet-select')&&importStage){let s=suiteOf(selectedSuite),i=Number(el.value);try{prepImport(s,importStage.file,objectsFromMatrix(importStage.sheets[i].matrix),importStage.sheets,i)}catch(err){toast(err.message)}return}if(el.hasAttribute('data-suitefilter')){suiteFilter=el.value;render();return}if(el.hasAttribute('data-suitefrom')){suiteDateFrom=el.value;render();return}if(el.hasAttribute('data-suiteto')){suiteDateTo=el.value;render();return}if(el.id==='restore-file'){restoreWorkspace(el.files[0]);return}let act=el.dataset.v6c,k=el.dataset.key;if(!act)return;switch(act){
+ case 'source': {
+  const selected=el.checked?[...new Set([...W.selected,k])]:W.selected.filter(id=>id!==k);
+  if(!selectDraftCases(selected)){el.checked=W.selected.includes(k);return;}
+  if(typeof syncSourceSelection104==='function')syncSourceSelection104();else render();
+  return;
+ }
+ case 'path':
+  if(W.generated.length||W.rows.some(row=>row.inheritGroup)){
+   el.checked=W.paths.includes(k);
+   toast('同组补测或复测请沿用原测试路径。跨路径使用复制为新套。');
+   return;
+  }
+  W.paths=el.checked?[...new Set([...W.paths,k])]:W.paths.filter(path=>path!==k);
+  invalidateDraftConfirmation();
+  break;
+ case 'exec': {
+  const uid=Number(k);
+  W.sel=el.checked?[...new Set([...W.sel,uid])]:W.sel.filter(id=>id!==uid);
+  break;
+ }
+ case'result':el.checked?resultSelected.add(k):resultSelected.delete(k);break;case'result-all':{let s=suiteOf(selectedSuite);resultSelected=new Set(el.checked?resultsFor(s).filter(r=>canPublishRun103(r)).map(r=>r.id):[]);break}}saveDraft();render()});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.hasAttribute('data-suitesearch')){suiteSearch=e.target.value;render()}});
-document.addEventListener('click',e=>{let el=e.target.closest('button[data-v6]');if(!el||el.disabled)return;let a=el.dataset.v6,k=el.dataset.key,s=k?suiteOf(k):null;switch(a){case'new-draft':newDraft();break;case'save-draft':saveDraft();toast(storeWarning||'草稿已保存到本地');break;case'jump':stepMove(Number(k));break;case'back':stepMove(Math.max(1,W.step-1));break;case'next':nextStep();break;case'pick-suite':W.suite=k;W.selected=k==='Unified'?['C03','C11']:designSourceRows().map(r=>r.id);W.rows=[];W.maxStep=1;saveDraft();render();break;case'start-standard':W=defaultDraft();W.suite=k;W.selected=designSourceRows().map(r=>r.id);saveDraft();go('design');break;case'pick-all':W.selected=designSourceRows().map(r=>r.id);W.rows=[];W.maxStep=Math.min(W.maxStep,4);saveDraft();if(typeof syncSourceSelection104==='function')syncSourceSelection104();else render();break;case'pick-none':W.selected=[];W.rows=[];W.maxStep=Math.min(W.maxStep,4);saveDraft();if(typeof syncSourceSelection104==='function')syncSourceSelection104();else render();break;case'pick-p0':W.selected=designSourceRows().filter(r=>r.priority==='P0'&&!r.retired).map(r=>r.id);W.rows=[];W.maxStep=Math.min(W.maxStep,4);saveDraft();if(typeof syncSourceSelection104==='function')syncSourceSelection104();else render();break;case'pick-replay':W.selected=catalogDefaultSelection(['C03','C11']);W.rows=[];W.maxStep=Math.min(W.maxStep,4);saveDraft();if(typeof syncSourceSelection104==='function')syncSourceSelection104();else render();break;case'choose-mode':W.mode=k;W.rows=[];W.confirmed=false;saveDraft();render();break;case'choose-level':W.level=k;W.rows=[];W.confirmed=false;saveDraft();render();break;case'row-all':W.sel=W.rows.map(r=>r.uid);saveDraft();render();break;case'row-none':W.sel=[];saveDraft();render();break;case'row-copy':{let copies=W.rows.filter(r=>W.sel.includes(r.uid)).map(r=>{let uid=++W.counter;return {...clone(r),uid,name:r.name+'_COPY_'+String(uid).padStart(3,'0')}});W.rows.push(...copies);W.sel=[];W.confirmed=false;saveDraft();render();break}case'row-delete':W.rows=W.rows.filter(r=>!W.sel.includes(r.uid));W.sel=[];W.confirmed=false;saveDraft();render();break;case'regen':openDrawer('重新生成用例','覆盖当前运行用例编辑，不影响标准库。',note('此操作会丢弃本次用例编辑与复制。'),b6('取消','close6')+b6('确认重新生成','regen-now','primary'));break;case'regen-now':makeRows();closeDrawer();render();break;case'bulk':openBulk();break;case'conf109':openConf109();break;case'conf109-apply':applyConf109();break;case'suite109-auto':if(W.suiteNames109)delete W.suiteNames109[k];saveDraft();render();break;case'apply-bulk':applyBulk();break;case'create-suite':createSuites();break;case'export-conf':exportSuite(s,'conf');break;case'export-package':exportSuite(s,'zip');break;case'export-suite':exportSuite(s,'snapshot');break;case'goto-results':go('results');break;case'open-suite':if(S.view==='suites')drawSuite(s);else{selectedSuite=k;resultSelected.clear();importStage=null;go('resultDetail')}break;case'goto-suite':selectedSuite=k;resultSelected.clear();importStage=null;closeDrawer();go('resultDetail');break;case'clone-suite':closeDrawer();duplicateSuite(s);break;case'back-results':importStage=null;resultSelected.clear();go('results');break;case'suite-reset':suiteFilter='';suiteSearch='';suiteDateFrom='';suiteDateTo='';render();break;case'legacy-suite':reconstructHistorical();break;case'result-template':templateFor(suiteOf(selectedSuite),'csv');break;case'result-template-xlsx':templateFor(suiteOf(selectedSuite),'xlsx');break;case'sample-download':download('V1.2_C03-C11_三条已确认昇腾历史实测.csv',csv(sampleHistoryRows()),'text/csv;charset=utf-8');break;case'sample-import':prepImport(suiteOf(selectedSuite),'V1.2_C03-C11_三条已确认昇腾历史实测.csv',sampleHistoryRows());break;case'commit-import':commitImport();break;case'cancel-import':importStage=null;render();break;case'publish':publishSelected();break;case'publish-now':doPublish(k.split(','));break;case'suite-snapshot':drawSuite(s);break;case'export-suite-results':suiteResultExport(suiteOf(selectedSuite));break;case'run6':showRun(k);break;case'hist6':showHist6(k);break;case'close6':closeDrawer();break;case'toggle-cols':if(k==='detail')detailCols=detailCols==='compact'?'full':'compact';else baselineCols=baselineCols==='compact'?'full':'compact';render();break;case'import-log':{let i=DB.imports.find(x=>x.id===k);if(!i)return;openDrawer('导入批次 '+i.id,i.file,kv([['总行数',i.count],['有效',i.accepted],['异常',i.rejected],['重复',i.duplicates]])+`<div class="tablewrap"><table><thead><tr><th>行</th><th>Case</th><th>原因</th></tr></thead><tbody>${i.issues.map(x=>`<tr><td>${x.rowIndex}</td><td>${esc(x.caseId)}</td><td class="wrap">${esc(x.errors.join('；')||(x.prefixVerified?'配置已核实':'重复'))}${x.prefixConflict?`<div class="muted">${esc(JSON.stringify(x.prefixConflict.reported.map(({column,value})=>[column,value])))}</div>`:''}</td></tr>`).join('')}</tbody></table></div>`,b6('关闭','close6'));break}case'matrix-design':designFromMatrix(S.selected.size?catalogMatrix().filter(r=>S.selected.has(rowKey(r))):matrixRows());break;case'compare-design':designFromMatrix([selectedMatrix()]);break;case'history-export':exportRows(filteredHistory6().map(r=>({...r,'测试路径':routeLabel(r)})),'模型性能基线_当前筛选.csv');break;case'history-reset':resetHistory();render();break;case'h-prev':S.history.page=Math.max(1,S.history.page-1);render();break;case'h-next':S.history.page++;render();break;case'all-perf':resetHistory();go('history');break;case'summary6':resetHistory();S.history[el.dataset.dimension]=k;S.history.route=S.summaryRoute;S.history.model=S.summaryModel;go('history');break;case'backup':saveDraft();download('Performance_LAB_V1.0.9_工作区备份.json',JSON.stringify(DB,null,2),'application/json');break;case'restore':openDrawer('恢复本地工作区','将替换当前浏览器的本地测试套及结果。',note('请先导出当前工作区备份。支持V0.6～V1.0.9工作区备份；恢复时迁移固定负载SLO与新增指标字段。','warning')+'<input id="restore-file" type="file" accept=".json">',b6('取消','close6'));break}});
+document.addEventListener('click',e=>{let el=e.target.closest('button[data-v6]');if(!el||el.disabled)return;let a=el.dataset.v6,k=el.dataset.key,s=k?suiteOf(k):null;switch(a){case'new-draft':newDraft();break;case'save-draft':saveDraft();toast(storeWarning||'草稿已保存到本地');break;case'jump':stepMove(Number(k));break;case'back':stepMove(Math.max(1,W.step-1));break;case'next':nextStep();break;
+ case 'pick-suite':
+  if(W.suite===k||!allowDraftRegeneration())break;
+  W.suite=k;
+  W.selected=k==='Unified'?['C03','C11']:designSourceRows().map(row=>row.id);
+  invalidateDraftRows();
+  W.maxStep=1;
+  saveDraft();
+  render();
+  break;
+ case 'start-standard':
+  W=defaultDraft();
+  W.suite=k;
+  W.selected=designSourceRows().map(row=>row.id);
+  saveDraft();
+  go('design');
+  break;
+ case 'pick-all':
+ case 'pick-none':
+ case 'pick-p0':
+ case 'pick-replay': {
+  let ids=[];
+  if(a==='pick-replay')ids=catalogDefaultSelection(['C03','C11']);
+  else if(a!=='pick-none')ids=designSourceRows().filter(row=>a==='pick-all'||row.priority==='P0'&&!row.retired).map(row=>row.id);
+  if(!selectDraftCases(ids))break;
+  if(typeof syncSourceSelection104==='function')syncSourceSelection104();else render();
+  break;
+ }
+ case 'choose-mode':
+ case 'choose-level': {
+  const field=a==='choose-mode'?'mode':'level';
+  if(W[field]===k||!allowDraftRegeneration())break;
+  W[field]=k;
+  invalidateDraftRows();
+  saveDraft();
+  render();
+  break;
+ }
+ case'row-all':W.sel=W.rows.map(r=>r.uid);saveDraft();render();break;case'row-none':W.sel=[];saveDraft();render();break;case'row-copy':{let copies=W.rows.filter(r=>W.sel.includes(r.uid)).map(r=>{let uid=++W.counter;return {...clone(r),uid,name:r.name+'_COPY_'+String(uid).padStart(3,'0')}});W.rows.push(...copies);W.sel=[];invalidateDraftConfirmation();saveDraft();render();break}case'row-delete':{const rows=W.rows.filter(r=>!W.sel.includes(r.uid));W.sel=[];setDraftRows(rows);render();break;}case'regen':if(W.generated.length||edit105?.followup||W.rows.some(row=>row.inheritGroup)){allowDraftRegeneration();break;}openDrawer('重新生成用例','覆盖当前运行用例编辑，不影响标准库。',note('此操作会丢弃本次用例编辑与复制。'),b6('取消','close6')+b6('确认重新生成','regen-now','primary'));break;case'regen-now':if(W.generated.length||edit105?.followup||W.rows.some(row=>row.inheritGroup))break;if(generateDraftRows())closeDrawer();render();break;case'bulk':openBulk();break;case'conf109':openConf109();break;case'conf109-apply':applyConf109();break;case'suite109-auto':if(W.suiteNames109)delete W.suiteNames109[k];saveDraft();render();break;case'apply-bulk':applyBulk();break;case'create-suite':createSuites();break;case'export-conf':exportSuite(s,'conf');break;case'export-package':exportSuite(s,'zip');break;case'export-suite':exportSuite(s,'snapshot');break;case'goto-results':go('results');break;case'open-suite':if(S.view==='suites')drawSuite(s);else{selectedSuite=k;resultSelected.clear();importStage=null;go('resultDetail')}break;case'goto-suite':selectedSuite=k;resultSelected.clear();importStage=null;closeDrawer();go('resultDetail');break;case'clone-suite':closeDrawer();duplicateSuite(s);break;case'back-results':importStage=null;resultSelected.clear();go('results');break;case'suite-reset':suiteFilter='';suiteSearch='';suiteDateFrom='';suiteDateTo='';render();break;case'legacy-suite':reconstructHistorical();break;case'result-template':templateFor(suiteOf(selectedSuite),'csv');break;case'result-template-xlsx':templateFor(suiteOf(selectedSuite),'xlsx');break;case'sample-download':download('V1.2_C03-C11_三条已确认昇腾历史实测.csv',csv(sampleHistoryRows()),'text/csv;charset=utf-8');break;case'sample-import':prepImport(suiteOf(selectedSuite),'V1.2_C03-C11_三条已确认昇腾历史实测.csv',sampleHistoryRows());break;case'commit-import':commitImport();break;case'cancel-import':importStage=null;render();break;case'publish':publishSelected();break;case'publish-now':doPublish(k.split(','));break;case'suite-snapshot':drawSuite(s);break;case'export-suite-results':suiteResultExport(suiteOf(selectedSuite));break;case'run6':showRun(k);break;case'hist6':showHist6(k);break;case'close6':closeDrawer();break;case'toggle-cols':if(k==='detail')detailCols=detailCols==='compact'?'full':'compact';else baselineCols=baselineCols==='compact'?'full':'compact';render();break;case'import-log':{let i=DB.imports.find(x=>x.id===k);if(!i)return;openDrawer('导入批次 '+i.id,i.file,kv([['总行数',i.count],['有效',i.accepted],['异常',i.rejected],['重复',i.duplicates]])+`<div class="tablewrap"><table><thead><tr><th>行</th><th>Case</th><th>原因</th></tr></thead><tbody>${i.issues.map(x=>`<tr><td>${x.rowIndex}</td><td>${esc(x.caseId)}</td><td class="wrap">${esc(x.errors.join('；')||(x.prefixVerified?'配置已核实':'重复'))}${x.prefixConflict?`<div class="muted">${esc(JSON.stringify(x.prefixConflict.reported.map(({column,value})=>[column,value])))}</div>`:''}</td></tr>`).join('')}</tbody></table></div>`,b6('关闭','close6'));break}case'matrix-design':designFromMatrix(S.selected.size?catalogMatrix().filter(r=>S.selected.has(rowKey(r))):matrixRows());break;case'compare-design':designFromMatrix([selectedMatrix()]);break;case'history-export':exportRows(filteredHistory6().map(r=>({...r,'测试路径':routeLabel(r)})),'模型性能基线_当前筛选.csv');break;case'history-reset':resetHistory();render();break;case'h-prev':S.history.page=Math.max(1,S.history.page-1);render();break;case'h-next':S.history.page++;render();break;case'all-perf':resetHistory();go('history');break;case'summary6':resetHistory();S.history[el.dataset.dimension]=k;S.history.route=S.summaryRoute;S.history.model=S.summaryModel;go('history');break;case'backup':saveDraft();download('Performance_LAB_V1.0.9_工作区备份.json',JSON.stringify(DB,null,2),'application/json');break;case'restore':openDrawer('恢复本地工作区','将替换当前浏览器的本地测试套及结果。',note('请先导出当前工作区备份。支持V0.6～V1.0.9工作区备份；恢复时迁移固定负载SLO与新增指标字段。','warning')+'<input id="restore-file" type="file" accept=".json">',b6('取消','close6'));break}});
 // Expose read-only diagnostic access through JS evaluation for offline acceptance; no hidden test data.
 window.PL06={get suites(){return clone(DB.suites)},get results(){return clone(DB.results)},get legacyCount(){return LEG.length},get historyCount(){return D.history.length},get draft(){return clone(W)},get sourceCount(){return BASE_HISTORY.length},confFields:CONF_FIELDS.slice()};
 DB=migrate8(DB);W=DB.draft&&DB.draft.suite?DB.draft:W;updateHistory();

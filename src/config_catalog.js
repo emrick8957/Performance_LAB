@@ -228,7 +228,9 @@ function configPrompt(field,binding,message,hint) {
 }
 
 function captureConfigField(el) {
+  if (W.generated.length) return;
   const field = el.dataset.configField;
+  const previous = W.catalogSelection?.[field];
   const spec = CONFIG_FIELDS[field];
   const value = el.value.trim();
   const item = configItems(field,true).find(item => item.value === value);
@@ -237,7 +239,7 @@ function captureConfigField(el) {
   else if (spec.manual && value) W.catalogSelection[field] = {kind:'manual',value,label:value};
   else delete W.catalogSelection[field];
   const actual = item ? configActual(field,item) : value;
-  // Keep the existing field-change behavior for execution rows and revision drafts.
+  if (JSON.stringify(previous) !== JSON.stringify(W.catalogSelection[field])) invalidateDraftConfirmation();
   updateField({dataset:{w:field},type:'text',value:actual});
 }
 
@@ -465,7 +467,7 @@ document.addEventListener('click',event => {
   const {configAction:action,key} = button.dataset;
   if (action === 'keep-history' && !LC_ADMIN && configIssues().some(issue => issue.mayRetain)) {
     W.catalogKeepHistory = true;
-    W.confirmed = false;
+    invalidateDraftConfirmation();
     saveDraft();
     render();
     return;

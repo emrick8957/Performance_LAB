@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import sync_playwright
 
+from start_local import APP_VERSION
 from test_prefix_ratio import download_bytes
 from test_v1093_config import (Evidence, MODEL, ROOT, QuietFiles, WorkspaceStore, actual_service,
                                digest, go, new_context, request_ok, running)
@@ -342,7 +343,7 @@ def run_navigation(args,result,browser,stack,errors):
                     page.goto(base_url+"/?view="+view)
                     assert header(page)==title and baseline_geometry(page)["horizontal"]==0
                 assert not page.locator(".side [data-key='config']").count()
-                assert page.locator(".sidefoot").inner_text()=="V1.0.9.3"
+                assert page.locator(".sidefoot").inner_text()==APP_VERSION
             assert context.request.get(public+"/admin.html").status==404
             assert page.goto(local+"/admin.html?view=config").ok
             assert page.url.startswith(admin) and page.locator(".side [data-key='config']").count()==1

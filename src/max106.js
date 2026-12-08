@@ -7,7 +7,7 @@ function maxEnvironment106(){let plan;try{plan=maxPlan106(W);}catch(e){plan=null
  return section('W07 · 最长序列有效容量',`<div class="formgrid">${maxField106('昇腾有效上下文容量(Token)','maxSequenceNativeContext',null,'number','按模型、引擎及实际服务限制核定；不是默认1M')}${maxField106('MA有效上下文容量(Token)','maxSequenceMAContext',null,'number','双路径都选时两项必填；仅单路径时仅绑定适用路径')}${maxField106('模板/特殊Token预留','maxSequenceReserve',1024,'number','若输入已包含全部模板开销可设0')}${field('最长序列比较口径','maxSequenceScope','text','单路径独立容量请分别创建；同序列比较可指定双路径共同长度',[['selected','所选路径共同上限'],['both','双路径共同上限（含单路径测试）']])}${maxField106('容量核验说明','maxSequenceCapacityEvidence','','text','可填写实际配置来源/测试报告，不自动证明容量')}</div>${note(plan?`计算边界：${fmt(plan.effectiveContext,0)} − 1024 − ${fmt(plan.reserve,0)} = <b>${fmt(plan.boundaryInput,0)}</b> 输入Token；纯P使用相同输入、输出1。`:'有效容量待绑定；不会直接按默认配置1M生成最长序列。','warning')}`);
 }
 const maxStep3Before106=step3;step3=function(){return maxStep3Before106()+(hasMaxSelection106()?maxEnvironment106():'');};
-function maxStrategy106(){let mode=W.mode==='slo',purpose=maxPurpose106(W),plan,issue='';try{plan=maxPlan106(W);}catch(e){issue=e.message;}
+function maxStrategy106(){let mode=W.mode==='slo',purpose=maxPurpose106(W),plan,issue=firstDraftMaxPlanIssue106();try{plan=maxPlan106(W);}catch(e){issue=e.message;}
  const sample=mode?`<div class="formgrid">${maxField106('W07最少请求数','maxSequenceMinN',8)}${W.searchAxis==='concurrency'?maxField106('W07请求数/并发倍数','maxSequenceFactor',3):maxField106('W07速率扫描并发保护上限','maxSequenceRateCap',8)+maxField106('W07目标采样时长(s)','maxSequenceRateSeconds',120)}</div>`:'';
  let n=plan&&purpose==='probe'?maxProbeLevels106(plan.boundaryInput):[];
  return section('W07 · 最长序列专用策略',`<div class="formgrid">${field('测试目的','maxSequencePurpose','text','长度边界探索只允许固定负载及完整PD/纯P',[['max','最长序列性能测试'],['probe','序列边界探索（仅保存过程）']])}${maxField106('W07 TTFT目标(s)','maxSequenceTTFT',null,'number','先标定；固定SLO完整PD/纯P必须填写，纯D不适用')}${W.selected.some(k=>['D09','D10'].includes(k))?field('最长序列真实KV已就绪','maxSequenceKVConfirmed','text','纯D还需实际隔离参数绑定',[['','未确认'],['confirmed','已确认真实KV及D侧隔离']]):''}</div>${sample}${note(issue?esc(issue):`有效容量 ${fmt(plan.effectiveContext,0)} Token，目标输入 ${fmt(plan.boundaryInput,0)} Token。${purpose==='probe'?'边界探索档位：'+n.map(x=>fmt(x,0)).join(' / ')+'；N=8、C=1、R=0、探索repeat=1，仅保留过程。':mode?'W07独立默认：并发1～8、步长1，N=max(8,3×C)；速率0.05～0.4 req/s，步长0.05，保护并发8。逐评价点可覆盖。':'默认N=8、C=1、R=0、repeat=3；实际可承载容量、稳态和样本量需现场验证。'}`,'warning')}`);
@@ -25,15 +25,42 @@ function maxConfigErrors106(p,cases){let err=[];if(!cases.length)return err;try{
 }
 // Add values only to W07 rows. Normal W01–W06 rows and old frozen snapshots unchanged.
 const mkrowBefore106=mkrow;mkrow=function(c){let r=mkrowBefore106(c);if(c.wl!=='W07')return r;let meta=maxPlan106(W);return {...r,workloadId:'W07',input_len:meta.boundaryInput,data_num:8,concurrency:1,request_rate:0,repeat:meta.purpose==='probe'?1:3,ttft:c.phase==='纯D'?null:W.maxSequenceTTFT??null,maxSequence:{...meta,targetInput:meta.boundaryInput},origin:'W07 动态最长序列；有效容量、模板开销与现场授权待核验'};};
-const makeBefore106=makeRows;makeRows=function(){let base=expandedUnified().filter(c=>c.wl==='W07'),err=maxConfigErrors106(W,base);if(err.length){W.rows=[];W.sel=[];W.confirmed=false;W.generated=[];saveDraft();toast(err[0]);return;}makeBefore106();if(base.length&&maxPurpose106(W)==='probe'){let out=[];W.counter=0;for(let r of W.rows){for(let il of maxProbeLevels106(r.maxSequence.boundaryInput)){let uid=++W.counter;out.push({...clone(r),uid,name:`PL_${r.case_id}_LEN_${il}_${uid}`,input_len:il,derived:il!==r.maxSequence.boundaryInput,maxSequence:{...r.maxSequence,targetInput:il},origin:'W07 序列边界探索；仅保存过程',repeat:1});}}W.rows=out;W.confirmed=false;saveDraft();}};
+const makeBefore106=makeRows;makeRows=function(){let base=expandedUnified().filter(c=>c.wl==='W07'),err=maxConfigErrors106(W,base);if(err.length){W.rows=[];toast(err[0]);return;}makeBefore106();if(base.length&&maxPurpose106(W)==='probe'){let out=[];W.counter=0;for(let r of W.rows){for(let il of maxProbeLevels106(r.maxSequence.boundaryInput)){let uid=++W.counter;out.push({...clone(r),uid,name:`PL_${r.case_id}_LEN_${il}_${uid}`,input_len:il,derived:il!==r.maxSequence.boundaryInput,maxSequence:{...r.maxSequence,targetInput:il},origin:'W07 序列边界探索；仅保存过程',repeat:1});}}W.rows=out;invalidateDraftConfirmation();}};
 const checkBefore106=checkScanDesign;checkScanDesign=function(msg=false){let err=hasMaxSelection106()?maxConfigErrors106(W,expandedUnified().filter(c=>c.wl==='W07')):[];if(err.length){if(msg)toast(err[0]);return false;}return checkBefore106(msg);};
-const validateBefore106=validateRows;validateRows=function(rows,profile=W){let v=validateBefore106(rows,profile);for(let r of rows.filter(isMaxRow106)){
- const push=(a,t)=>a.push(r.name+'：'+t),m=r.maxSequence;if(!m){push(v.errors,'W07动态容量未解析，请重新生成');continue;}
- let plan;try{plan=maxPlan106(profile,m.paths);}catch(e){push(v.errors,e.message);continue;}
- // Compare frozen design budget with current environment and explicit scope; single-path frozen copies preserve common plan.
- if(!m.paths.includes(profile.route||profile.paths?.[0])||(profile.paths||[]).some(path=>!m.paths.includes(path)))push(v.errors,'当前路径不属于冻结最长序列计划，请重新生成共同长度');
- if(profile.maxSequenceScope==='both'&&m.paths.length!==2)push(v.errors,'双路径共同口径已改变，请重新生成');
- if(JSON.stringify(canonical105(plan))!==JSON.stringify(canonical105(Object.fromEntries(Object.keys(plan).map(k=>[k,m[k]])))))push(v.errors,'有效上下文/预留/用途已变，请重新生成W07；禁止静默覆盖');
+function frozenMaxPlanIssue106(profile,plan){
+ if(!plan)return 'W07动态容量未解析，请确认后重新生成';
+ let current;
+ try{
+  maxPlan106(profile);
+  current=maxPlan106(profile,plan.paths);
+ }catch(error){return error.message;}
+ const selected=profile.paths||[profile.route];
+ if(selected.some(path=>!plan.paths.includes(path))||(profile.route&&!plan.paths.includes(profile.route))){
+  return '新增路径不属于冻结最长序列计划，请绑定容量并确认重新生成共同长度';
+ }
+ if(profile.maxSequenceScope==='both'&&plan.paths.length!==2)return '双路径共同口径已改变，请确认重新生成';
+ const frozen=Object.fromEntries(Object.keys(current).map(key=>[key,plan[key]]));
+ if(JSON.stringify(canonical105(current))!==JSON.stringify(canonical105(frozen))){
+  return '有效上下文、预留或用途已变，请确认重新生成 W07';
+ }
+ return '';
+}
+
+function firstDraftMaxPlanIssue106(){
+ for(const row of W.rows.filter(isMaxRow106)){
+  const issue=frozenMaxPlanIssue106(W,row.maxSequence);
+  if(issue)return issue;
+ }
+ return '';
+}
+
+const validateBefore106=validateRows;
+validateRows=function(rows,profile=W){
+ let v=validateBefore106(rows,profile);
+ for(let r of rows.filter(isMaxRow106)){
+ const push=(a,t)=>a.push(r.name+'：'+t),m=r.maxSequence;
+ const issue=frozenMaxPlanIssue106(profile,m);
+ if(issue){push(v.errors,issue);continue;}
  if(!Number.isSafeInteger(m.targetInput)||m.targetInput<=0||m.targetInput>m.boundaryInput||r.input_len!==m.targetInput||m.purpose==='max'&&m.targetInput!==m.boundaryInput)push(v.errors,'W07输入必须匹配冻结长度；变更容量后重新生成');
  let out=r.phase==='纯P'?1:1024;if(r.output_len!==out||r.input_len+1024+m.reserve>m.effectiveContext)push(v.errors,'输出目标或模板预留超出最长序列预算');
  if(r.phase!=='纯D'&&(r.dataset_type!=='normal'||r.prefix_ratio!==0||r.prefix_num!==0||r.prefix_test!==false))push(v.errors,'W07 完整 PD / 纯 P 须使用公共前缀比例 0');
