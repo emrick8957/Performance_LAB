@@ -88,17 +88,24 @@ if (($oldRequirements -replace "\s+",' ') -ne ($newRequirements -replace "\s+",'
     throw 'Runtime requirements changed. Prepare the portable Python runtime before switching.'
 }
 $hash = (Get-Content -LiteralPath $hashPath -Raw).Trim()
+$guestAuth = Join-Path $private 'guest-account.caddy'
+if ((Test-Path -LiteralPath $guestAuth -PathType Leaf) -and
+    -not (Select-String -LiteralPath (Join-Path $source 'deploy\Caddyfile') -Pattern 'LAB_GUEST_AUTH_IMPORT' -SimpleMatch -Quiet)) {
+    throw 'The guest account is enabled and the candidate lacks guest access support.'
+}
 $login = Get-Content -LiteralPath (Join-Path $private '公网入口口令.txt') -Encoding UTF8
 $password = $login[1].Split('：',2)[1]
 $auth = @{Authorization='Basic '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("lab:$password"))}
 $env:LAB_SITE = $Site
 $env:LAB_GATEWAY_HASH = $hash
+$env:LAB_GUEST_AUTH_IMPORT = if (Test-Path -LiteralPath $guestAuth -PathType Leaf) { $guestAuth } else { 'guest-account-disabled-*.caddy' }
 $env:LAB_EDITOR_PORT = [string]$EditorPort
 try {
     & $caddy validate --config (Join-Path $source 'deploy\Caddyfile') --adapter caddyfile
     if ($LASTEXITCODE) { throw 'Candidate gateway configuration is invalid.' }
 } finally {
     Remove-Item Env:\LAB_GATEWAY_HASH -ErrorAction SilentlyContinue
+    Remove-Item Env:\LAB_GUEST_AUTH_IMPORT -ErrorAction SilentlyContinue
 }
 
 function Find-ManagedProcess([int] $ProcessId, [string] $Executable, [string] $Argument) {
