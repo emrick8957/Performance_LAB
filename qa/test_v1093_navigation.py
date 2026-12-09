@@ -9,6 +9,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import sync_playwright
@@ -116,7 +117,9 @@ def query_receipt(page):
     rows = list(csv.DictReader(StringIO(exported.decode("utf-8-sig"))))
     assert len(rows) == len(first)+len(second)
     assert set(row["模型"] for row in rows)=={MODEL}
-    return {"page1":first,"page2":second,"columns":list(rows[0]),"recordCount":len(rows),"csvSHA256":digest(exported)}
+    old_values = [{k:v for k,v in row.items() if k!="前缀数量"} for row in rows]
+    return {"page1":first,"page2":second,"columns":list(rows[0]),"recordCount":len(rows),
+            "csvSHA256":digest(exported),"preservedValueSHA256":digest(old_values)}
 
 
 def compare_receipt(page, ids):
@@ -162,7 +165,7 @@ def report_receipt(page, view):
     return {"tables":layouts,"charts":page.evaluate("B7.chartDefs")}
 
 
-def feature_drawers(page):
+def feature_drawers(page, *, has_load=False):
     go(page,"features")
     details = {}
     for key in ("config","feature"):
@@ -171,7 +174,12 @@ def feature_drawers(page):
         assert "配置来源" in text
         if key=="feature":
             assert "场景与约束" in text and "组网与量化" in text
-        details[key] = digest(text.encode())
+        if has_load:
+            load_rows = page.locator("#drawerbody .kv > div").filter(
+                has=page.locator("span").filter(has_text=re.compile(r"^(请求速率\(req/s\)|前缀数量)$")))
+            assert load_rows.count()==2
+            load_rows.evaluate_all("rows=>rows.forEach(row=>row.remove())")
+        details[key] = digest(page.locator("#drawerbody").inner_text().encode())
         page.evaluate("closeDrawer()")
     return details
 
@@ -298,7 +306,9 @@ def run_navigation(args,result,browser,stack,errors):
     assert jumps==old_jumps
     result.pass_("AT05",jumps)
     query = query_receipt(page)
-    assert query==old_query
+    assert {k:v for k,v in query.items() if k not in ("columns","csvSHA256")} == {
+        k:v for k,v in old_query.items() if k not in ("columns","csvSHA256")}
+    assert len(query["columns"])==58 and set(query["columns"])==set(old_query["columns"])|{"前缀数量"}
     result.pass_("AT06",query)
 
     comparison = compare_receipt(page,ids)
@@ -318,7 +328,7 @@ def run_navigation(args,result,browser,stack,errors):
     reports = {view:report_receipt(page,view) for view in ("versions","hardware")}
     assert reports==old_reports
     result.pass_("AT09",reports)
-    after_features = feature_drawers(page)
+    after_features = feature_drawers(page,has_load=True)
     assert after_features==old_features
     result.pass_("AT10",{"before":old_features,"after":after_features})
 

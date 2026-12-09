@@ -142,7 +142,8 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
             env = {**env, "PLAYWRIGHT_CHROMIUM_EXECUTABLE": str(config.browser),
                    "LAB_QA_CADDY": str(config.install / "runtime" / "caddy.exe"),
                    "PYTHONPATH": str(tree)}
-            for script in ("test_shared_web.py", "test_workload_catalog.py", "test_prefix_ratio.py", "test_baseline_browser.py"):
+            for script in ("test_shared_web.py", "test_workload_catalog.py", "test_prefix_ratio.py",
+                           "test_baseline_browser.py", "test_baseline_query_fields.py"):
                 path = tree / "qa" / script
                 if path.is_file() or script == "test_shared_web.py":
                     run_command([interpreter, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, path],

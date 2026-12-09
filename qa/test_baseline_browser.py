@@ -42,6 +42,8 @@ def main():
                 page.on("pageerror",lambda exc: errors.append(str(exc)))
                 page.goto(origin+"/index.html")
                 page.wait_for_function("()=>typeof baselineOfflineCommit==='function'")
+            for page in (a,b):
+                page.wait_for_function("()=>lcStoredRaw===localStorage.getItem(STORAGE)")
                 page.evaluate("()=>baselineOpen({operation:'publish',runIds:['A','B']})")
                 assert page.locator('input[name="bg-0"]:checked').count()==0
                 assert "CANN：未登记 / 8.5" in page.locator("#drawerbody").inner_text()
@@ -50,12 +52,13 @@ def main():
             for page, identity in ((a,"A"),(b,"B")):
                 page.evaluate("""id=>{const {request,preview}=baselineDialog;
                   window.qaSubmit=()=>baselineOfflineCommit({...request,action:'commit',requestId:crypto.randomUUID(),
-                    choices:[{runId:id,expectedReleaseId:null}]},preview).then(()=>true,()=>false);}""",identity)
+                    choices:[{runId:id,expectedReleaseId:null}]},preview).then(()=>true,error=>error.message);}""",identity)
             a.evaluate("()=>{window.qaOutcome=setTimeout(async ()=>window.qaResult=await qaSubmit(),0)}")
             b.evaluate("()=>{window.qaOutcome=setTimeout(async ()=>window.qaResult=await qaSubmit(),0)}")
             for page in (a,b):
-                page.wait_for_function("()=>typeof window.qaResult==='boolean'")
-            assert sorted(page.evaluate("()=>window.qaResult") for page in (a,b))==[False,True]
+                page.wait_for_function("()=>window.qaResult!==undefined")
+            outcomes = [page.evaluate("()=>window.qaResult") for page in (a,b)]
+            assert outcomes.count(True) == outcomes.count('另一窗口已更新，请重新确认') == 1, outcomes
             assert a.evaluate("()=>baselineReadOffline().active.length")==1
             assert a.evaluate("()=>baselineReadOffline().events.length")==1
             loser = "B" if a.evaluate("()=>baselineReadOffline().active[0].runId")=="A" else "A"

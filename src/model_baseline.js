@@ -6,7 +6,8 @@ const V7BASE=['overview','history','compare','versions','hardware','features','c
 labels.caseCompare=['模型性能基线','同 Case 双路径对比'];
 const v7btn=(t,a,extra='',red=false)=>`<button class="${red?'b7red':'b7plain'}" data-b7="${a}" ${extra}>${t}</button>`;
 const v7key=r=>r.__result||`${r['交付页签']}:${r['交付行号']}`;
-let V7_CACHE=null; const v7rows=()=>{if(!V7_CACHE)V7_CACHE=visibleHistory9().map(v7fact);return V7_CACHE};
+let V7_CACHE=null;
+const v7rows=()=>{if(!V7_CACHE)V7_CACHE=baselineLoadRows(visibleHistory9().map(v7fact));return V7_CACHE;};
 const v7raw=(r)=>{let t=D.raw[r['交付页签']],row=t?.[Number(r['交付行号'])-1];if(!t||!row)return {};return Object.fromEntries(t[0].map((k,i)=>[(k||'未拍摄表头').replace(/^\*/,''),row[i]]))};
 const v7val=(raw,...keys)=>{for(let k of keys){let x=raw[k];if(x!==null&&x!==undefined&&x!=='')return x}return null};
 const v7n=x=>x!==null&&x!==''&&x!==undefined&&Number.isFinite(Number(x))?Number(x):null;
@@ -16,13 +17,29 @@ const v7opts=(rs,k)=>[...new Set(rs.map(r=>r[k]).filter(x=>x!==null&&x!==undefin
 const v7route=r=>r.path==='ASCEND_NATIVE'?'昇腾':r.path==='MA_SERVICE'?'MA':'历史入口待核';
 const V7ROUTES=[['ASCEND_NATIVE','昇腾（已确认/发布）'],['MA_SERVICE','MA'],['UNKNOWN','历史入口待核']];
 function v7fact(r){let raw=v7raw(r),f=perfHistory(r),res=r.__result?DB.results.find(x=>x.id===r.__result):null,s=res?suiteOf(res.suiteId):null,c=resultCase102(s,res),v=res?.values||{};return {key:v7key(r),r,raw,model:r['模型原名'],version:r['行级版本'],scene:s?scene9(s.profile,c):r['场景'],phase:r['测试方式'],device:r['设备'],product:s?.profile?.product_combination||v7val(raw,'产品形态','产品组合'),deploy:r['部署形态'],pi:r['P实例'],di:r['D实例'],pc:r['P卡'],dc:r['D卡'],cards:r['卡数'],quant:r['量化格式'],parallel:r['并行策略'],context:r['上下文长度'],input:r['名义输入Token']??v7val(raw,'输入序列','输入长度'),output:r['名义输出Token']??r['匹配输出Token']??v7val(raw,'输出序列','输出长度'),prefixRatio:f.prefix,sourceCache:r['匹配比例%'],cttft:r['卡TTFT(s)'],ctpot:r['卡TPOT(ms)'],ain:r['实测平均输入原值'],aout:r['实测平均输出原值'],configured:v7val(raw,'配置Prefix Cache命中率','设置的Prefix Cache命中率'),n:r['总请求数'],c:r['最大并发'],sysc:v.system_concurrency??v7val(raw,'系统并发数'),rate:r['请求频率'],ttft:r['TTFT均值(ms)'],ttft90:r['TTFT P90(ms)'],tpot:r['TPOT均值(ms)'],tpot90:r['TPOT P90(ms)'],time:v.e2e??v7val(raw,'E2E时间(s)'),in:r['输入吞吐'],perin:v.input_tps_per_card??v7val(raw,'单卡输入吞吐(tps)','单卡输入吞吐'),out:r['输出吞吐'],perout:v.output_tps_per_card??v7val(raw,'单卡输出吞吐(tps)','单卡输出吞吐'),total:r['E2E吞吐'],pertotal:v.e2e_tps_per_card??v7val(raw,'单卡E2E吞吐(tps)','单卡E2E吞吐'),qps:r['QPS'],reqIn:v.input_token_throughput_avg,reqOut:v.output_token_throughput_avg,prefill:v.prefill_token_throughput,metricMeta:res?.metricProvenance||{},strategy:s?(s.profile.mode==='fixed'?'固定负载':'固定SLO'):'历史策略待核',path:routeOf(r),config:v7val(raw,'配置参数','参数配置','未拍摄表头'),status:f.status,source:f.source,caseid:f.caseId,dataType:baselineKind10(r),searchGroup:c?groupFor(s,c):null,goodput:goodput10(res),theory:isTheory(r),actualcache:f.cacheActual,success:f.success,joint:f.joint};}
-const V7FIELDS=[['model','模型'],['version','软件版本'],['scene','场景'],['phase','测试方式'],['path','测试路径'],['product','产品组合'],['device','设备'],['deploy','部署形态'],['pi','P实例数'],['di','D实例数'],['pc','P卡数'],['dc','D卡数'],['cards','卡数'],['quant','数据格式'],['parallel','并行策略'],['config','配置参数'],['features','特性开关'],['context','上下文长度'],['input','输入长度'],['output','输出长度'],['prefixRatio',PREFIX_LABEL],['cttft','卡TTFT(s)'],['ctpot','卡TPOT(ms)'],['ain','平均输入'],['aout','平均输出'],['configured','原表缓存配置字段'],['n','总请求数'],['c','最大并发'],['sysc','系统并发'],['rate','请求频率(req/s)'],['ttft','TTFT均值(ms)'],['ttft90','TTFT P90(ms)'],['tpot','TPOT均值(ms)'],['tpot90','TPOT P90(ms)'],['time','E2E时间(s)'],['in','输入吞吐(tps)'],['perin','单卡输入吞吐(tps)'],['out','输出吞吐(tps)'],['perout','单卡输出吞吐(tps)'],['total','E2E吞吐(tps)'],['pertotal','单卡E2E吞吐(tps)'],['qps','QPS'],['reqIn',M8.input_token_throughput_avg.header],['reqOut',M8.output_token_throughput_avg.header],['prefill',M8.prefill_token_throughput.header],['success',M8.success_rate.header],['joint',M8.joint_slo_rate.header],['actualcache',M8.actual_cache_rate.header],['caseid','标准Case'],['dataType','数据类型'],['goodput','Goodput(req/s) · 最终确认'],['status','数据性质 / 验收'],['source','原始来源']];
+const V7FIELDS=[
+  ['model','模型'],['version','软件版本'],['scene','场景'],['phase','测试方式'],['path','测试路径'],
+  ['input','输入长度'],['output','输出长度'],['prefixRatio',PREFIX_LABEL],['n',M8.total_req.header],
+  ['c',M8.max_concurrency.header],['rate',M8.request_rate.header],['prefixCount','前缀数量'],
+  ['product','产品组合'],['device','设备'],['deploy','部署形态'],['pi','P实例数'],['di','D实例数'],
+  ['pc','P卡数'],['dc','D卡数'],['cards','卡数'],['quant','数据格式'],['parallel','并行策略'],
+  ['context','上下文长度'],['cttft','卡TTFT(s)'],['ctpot','卡TPOT(ms)'],['ain','平均输入(Token)'],
+  ['aout','平均输出(Token)'],['configured','原表缓存配置字段'],['sysc','系统并发数(个)'],
+  ['ttft','TTFT平均(ms)'],['ttft90','TTFT P90(ms)'],['tpot','TPOT平均(ms)'],['tpot90','TPOT P90(ms)'],
+  ['time','E2E时间(s)'],['in','输入吞吐(tps)'],['perin','单卡输入吞吐(tps/card)'],
+  ['out','输出吞吐(tps)'],['perout','单卡输出吞吐(tps/card)'],['total','E2E吞吐(tps)'],
+  ['pertotal','单卡E2E吞吐(tps/card)'],['qps','QPS(req/s)'],['reqIn',M8.input_token_throughput_avg.header],
+  ['reqOut',M8.output_token_throughput_avg.header],['prefill',M8.prefill_token_throughput.header],
+  ['success',M8.success_rate.header],['joint',M8.joint_slo_rate.header],['actualcache',M8.actual_cache_rate.header],
+  ['config','配置参数'],['features','特性开关'],['caseid','标准Case'],['dataType','数据类型'],
+  ['goodput','Goodput(req/s) · 最终确认'],['status','数据性质 / 验收'],['source','原始来源']
+];
 for(let m of METRICS8){let col=V7FIELDS.find(a=>a[0]===m.baseKey);if(col)col[1]=m.header;}
 const V7CMP=[['model','模型'],['version','版本'],['device','硬件'],['cards','卡数'],['scene','场景'],['seq','输入/输出'],['prefixRatio',PREFIX_LABEL],['phase','测试方式'],['path','测试路径'],['quant','数据格式'],['parallel','并行策略'],['config','配置参数'],['perout',M8.output_tps_per_card.header],['tpot','TPOT(ms)'],['ttft','TTFT(ms)']];
 const V7_COMPARE_FIELDS = V7CMP.flatMap(column => column[0] === 'prefixRatio' ? [
   column,
-  ['requestConcurrency', '请求数 / 并发', '总请求数 / 本次测试结果报告中的配置最大并发数'],
-  ['rate', '请求速率 (req/s)'],
+  ['requestConcurrency', '请求数 / 并发', '总请求数 / 本次测试结果报告中的最大并发数'],
+  ['rate', M8.request_rate.header],
   ['prefixCount', '前缀数量'],
 ] : [column]);
 
@@ -32,57 +49,162 @@ function compareValue(value) {
   return display && display !== '—' && display !== '-' ? display : '未知';
 }
 
-// A source fact can have multiple published links. Only a unique link identifies a run.
-function comparePrefixCount(fact, run, fingerprints) {
-  if (!run) return null;
-  const suite = suiteOf(run.suiteId);
-  if (!suite || (fact.r.__suite && fact.r.__suite !== suite.id) ||
-      (fact.path !== 'UNKNOWN' && fact.path !== suite.route)) return null;
+const BASELINE_LOAD_LABELS = {rate: M8.request_rate.header, prefixCount: '前缀数量'};
+const BASELINE_RATE_HEADERS = new Set([
+  'request_rate', 'request-rate', 'request_rate(req/s)', 'request-rate(req/s)',
+  '请求速率', '请求频率', '请求速率(req/s)', '请求频率(req/s)'
+]);
+const BASELINE_COUNT_HEADERS = new Set(['prefix_num', '前缀数量', '公共前缀数量', '前缀数量(组)', '公共前缀数量(组)']);
+const baselineLoadText = value => String(value ?? '').trim();
 
-  const raw = run.raw || {};
-  const reportedSuite = lookup(raw, 'suite_id'), reportedPath = lookup(raw, 'profile_route');
-  if ((reportedSuite && reportedSuite !== suite.id) ||
-      (reportedPath && reportedPath !== suite.route && reportedPath !== routeText(suite.route))) return null;
-
-  const versions = new Set(), hashes = new Set();
-  const add = (set, value) => {
-    if (value != null && String(value).trim()) set.add(String(value).trim());
-  };
-  add(versions, run.configVersion);
-  add(hashes, run.configFingerprint);
-  for (const [key, value] of Object.entries(raw)) {
-    if (['配置版本','config_version','configversion'].includes(normHeader8(key))) add(versions, value);
-    if (['配置指纹','config_fingerprint','configfingerprint'].includes(normHeader8(key))) add(hashes, value);
+function baselineLoadValue(input, source, detail, integer = false) {
+  const text = baselineLoadText(input);
+  const item = {value: null, status: 'unknown', source, detail};
+  if (/^(不适用|N\/?A)$/i.test(text)) return {...item, status: 'notApplicable'};
+  if (!text || ['—', '-', '未知', '未采集', '待绑定'].includes(text)) {
+    return {...item, detail: [detail, '未记录字段值'].filter(Boolean).join(' · ')};
   }
-  const versionIds = new Set([...versions].map(v => v.replace(/^V/i, '')));
-  if ((!versionIds.size && !hashes.size) || versionIds.size > 1 || hashes.size > 1) return null;
-  const candidates = [suite, ...(suite.revisions || []).map(revision => revision.snapshot)].filter(snapshot => {
-    if (!snapshot || snapshot.id !== suite.id || snapshot.route !== suite.route ||
-        (versionIds.size && !versionIds.has(String(snapshot.version).replace(/^V/i, '')))) return false;
+  const numeric = /^\+?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(text) ? text.replace(/,/g, '') : text;
+  const number = Number(numeric);
+  if (!/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(numeric) ||
+      !Number.isFinite(number) || (integer && !Number.isSafeInteger(number))) return {...item, status: 'invalid'};
+  return {value: number, status: 'known', source, detail};
+}
+
+function baselineReportedLoad(raw, headers, source, reference, integer = false) {
+  const entries = Object.entries(raw || {}).filter(([key, value]) =>
+    headers.has(normHeader8(key)) && baselineLoadText(value));
+  if (!entries.length) return baselineLoadValue(null, source, reference, integer);
+  const detail = [reference, ...entries.map(([name, value]) => name + ' = ' + value)].filter(Boolean).join(' · ');
+  const values = entries.map(([, value]) => baselineLoadValue(value, source, detail, integer));
+  const supplied = values.filter(value => value.status !== 'unknown');
+  const first = supplied[0] || values[0];
+  if (supplied.some(value => value.status !== first.status || value.value !== first.value)) {
+    return {...first, status: 'conflict', value: null};
+  }
+  return first;
+}
+
+function baselineReadConfig(suite, run, snapshots, fingerprints) {
+  const fields = Object.entries(run.raw || {});
+  const collected = (saved, labels, normalize) => new Set(
+    [saved, ...fields.filter(([key]) => labels.includes(normHeader8(key))).map(([, value]) => value)]
+      .map(baselineLoadText).filter(Boolean).map(normalize)
+  );
+  const versionId = value => value.replace(/^V/i, '');
+  const versions = collected(run.configVersion, ['配置版本', 'config_version', 'configversion'], versionId);
+  const hashes = collected(run.configFingerprint, ['配置指纹', 'config_fingerprint', 'configfingerprint'], value => value);
+  const unavailable = {detail: '缺少可唯一关联的冻结版本或指纹'};
+  if ((!versions.size && !hashes.size) || versions.size > 1 || hashes.size > 1) return unavailable;
+  if (hashes.size && typeof configFingerprint105 !== 'function') return unavailable;
+  const candidates = snapshots.filter(snapshot => {
+    if (!snapshot || !Array.isArray(snapshot.rows) || !snapshot.profile ||
+        snapshot.id !== suite.id || snapshot.route !== suite.route ||
+        (versions.size && !versions.has(versionId(baselineLoadText(snapshot.version))))) return false;
     if (!hashes.size) return true;
     if (!fingerprints.has(snapshot)) fingerprints.set(snapshot, configFingerprint105(snapshot));
     return hashes.has(fingerprints.get(snapshot));
   });
-  if (candidates.length !== 1 || !run.name) return null;
-  const rows = run.baselineBinding ? [run.baselineBinding] : candidates[0].rows || [];
+  if (candidates.length !== 1 || !run.name) return unavailable;
+  const binding = baselineBinding103(run);
+  const rows = binding ? [binding] : candidates[0].rows || [];
   const matches = rows.filter(row => row.name === run.name && (!run.caseId || row.case_id === run.caseId));
-  if (matches.length !== 1) return null;
-  const count = matches[0].prefix_num;
-  if (compareValue(count) === '不适用') return '不适用';
-  return /^(0|[1-9]\d*)$/.test(String(count)) && Number.isSafeInteger(Number(count)) ? Number(count) : null;
+  if (matches.length !== 1) return {detail: '冻结记录与运行名称或 Case 无法唯一关联'};
+  const source = binding ? '已有基线绑定' : '冻结执行配置';
+  const bindingSource = run.baselineSource || DB.baselineGovernance?.bindings?.[run.id]?.source ||
+    baselineEntry103(run)?.baselineSource;
+  const detail = [suite.id, '配置 ' + candidates[0].version, run.name, binding && bindingSource].filter(Boolean).join(' · ');
+  return {row: matches[0], source, detail, executedRate: Boolean(binding && baselineLoadText(bindingSource))};
+}
+
+function baselineLoadEvidence(fact, run, suite, snapshots, fingerprints, sourceFact) {
+  const unavailable = detail => ({value: null, status: 'unknown', source: '', detail});
+  const unresolved = detail => ({rate: unavailable(detail), prefixCount: unavailable(detail)});
+  if (!run || !suite) return unresolved('缺少唯一关联的活动 Run 或测试套');
+  const raw = run.raw || {};
+  const reportedSuite = baselineLoadText(lookup(raw, 'suite_id'));
+  const reportedPath = baselineLoadText(lookup(raw, 'profile_route'));
+  if ((fact.r.__suite && fact.r.__suite !== suite.id) ||
+      (fact.path !== 'UNKNOWN' && fact.path !== suite.route) ||
+      (reportedSuite && reportedSuite !== suite.id) ||
+      (reportedPath && reportedPath !== suite.route && reportedPath !== routeText(suite.route))) {
+    return unresolved('来源记录与测试套或测试路径不一致');
+  }
+
+  const config = baselineReadConfig(suite, run, snapshots, fingerprints);
+  const reference = [run.file, run.rowIndex && '第 ' + run.rowIndex + ' 行', run.id].filter(Boolean).join(' · ');
+  let rate = baselineReportedLoad(raw, BASELINE_RATE_HEADERS, '结果报告', reference);
+  if (rate.status === 'unknown') {
+    rate = baselineLoadValue(run.values?.request_rate, '结果报告',
+      [reference, run.metricProvenance?.request_rate?.field].filter(Boolean).join(' · '));
+  }
+  if (rate.status === 'unknown' && sourceFact) {
+    const key = v7key(sourceFact);
+    const historical = baselineReportedLoad(v7raw(sourceFact), BASELINE_RATE_HEADERS, '历史原值', key);
+    rate = historical.status === 'unknown' ?
+      baselineLoadValue(sourceFact['请求频率'], '历史原值', key + ' · 请求频率') : historical;
+  }
+  if (config.executedRate) {
+    const bound = baselineLoadValue(config.row.request_rate, config.source, config.detail);
+    if (rate.status === 'unknown' && ['known', 'notApplicable'].includes(bound.status)) rate = bound;
+    else if (['known', 'notApplicable'].includes(rate.status) && ['known', 'notApplicable'].includes(bound.status) &&
+        (rate.status !== bound.status || rate.value !== bound.value)) {
+      rate = {...rate, status: 'conflict', detail: rate.detail + '；' + bound.detail + ' · ' + (bound.value ?? '不适用')};
+    }
+  }
+
+  let prefixCount = config.row ?
+    baselineLoadValue(config.row.prefix_num, config.source, config.detail, true) : unavailable(config.detail);
+  const reportedCount = baselineReportedLoad(raw, BASELINE_COUNT_HEADERS, '结果报告', reference, true);
+  if (reportedCount.status === 'conflict' ||
+      (['known', 'notApplicable'].includes(prefixCount.status) &&
+       ['known', 'notApplicable'].includes(reportedCount.status) &&
+       (prefixCount.value !== reportedCount.value || prefixCount.status !== reportedCount.status))) {
+    prefixCount = {...prefixCount, value: null, status: 'conflict',
+      detail: [prefixCount.detail && prefixCount.detail + ' · ' + baselineLoadDisplay(prefixCount),
+        reportedCount.detail].filter(Boolean).join('；')};
+  }
+  return {rate, prefixCount};
+}
+
+function baselineLoadRows(facts) {
+  const runs = new Map(), sources = new Map(), snapshots = new Map(), fingerprints = new Map();
+  const suites = new Map(DB.suites.map(suite => [suite.id, suite]));
+  const historical = new Map(BASE_HISTORY.map(fact => [v7key(fact), fact]));
+  for (const run of DB.results) {
+    if (!isBaselinePublished103(run)) continue;
+    runs.set(run.id, run);
+    if (run.sourceKey) sources.set(run.sourceKey, sources.has(run.sourceKey) ? null : run);
+  }
+  return facts.map(fact => {
+    const run = fact.r.__result ? runs.get(fact.r.__result) : sources.get(fact.key);
+    const suite = suites.get(run?.suiteId);
+    if (suite && !snapshots.has(suite.id)) snapshots.set(suite.id, [suite, ...(suite.revisions || []).map(revision => revision.snapshot)]);
+    const sourceFact = run?.sourceKey && sources.get(run.sourceKey) === run ? historical.get(run.sourceKey) : null;
+    const loadEvidence = baselineLoadEvidence(fact, run, suite, snapshots.get(suite?.id), fingerprints, sourceFact);
+    return {...fact, rate: loadEvidence.rate.value, prefixCount: loadEvidence.prefixCount.value, loadEvidence};
+  });
+}
+
+function baselineLoadDisplay(item) {
+  const value = item.value != null ? String(item.value) : item.status === 'notApplicable' ? '不适用' : '未知';
+  if (item.status === 'conflict') return value + ' · 证据冲突';
+  if (item.status === 'invalid') return value + ' · 值无效';
+  return value;
+}
+
+function baselineLoadDescription(item) {
+  return [baselineLoadDisplay(item), item.source, item.detail].filter(Boolean).join(' · ');
+}
+
+function baselineCsvValue(row, key) {
+  if (key === 'path') return v7route(row);
+  if (row.loadEvidence?.[key]?.status === 'notApplicable') return '不适用';
+  return row[key] ?? '';
 }
 
 function compareRecords(facts) {
-  const publishedById = new Map(), uniqueBySource = new Map(), fingerprints = new Map();
-  for (const run of DB.results.filter(run => isBaselinePublished103(run))) {
-    publishedById.set(run.id, run);
-    if (run.sourceKey) uniqueBySource.set(run.sourceKey, uniqueBySource.has(run.sourceKey) ? null : run);
-  }
-  return facts.map(fact => {
-    const run = fact.r.__result ? publishedById.get(fact.r.__result) : uniqueBySource.get(fact.key);
-    return {...fact, requestConcurrency:compareValue(fact.n) + ' / ' + compareValue(fact.c),
-      prefixCount:comparePrefixCount(fact, run, fingerprints)};
-  });
+  return facts.map(fact => ({...fact, requestConcurrency:compareValue(fact.n) + ' / ' + compareValue(fact.c)}));
 }
 
 const V7METRICS=[['perout',M8.output_tps_per_card.label,M8.output_tps_per_card.unit,1],['out','输出吞吐','tps',1],['total','E2E吞吐','tps',1],['pertotal',M8.e2e_tps_per_card.label,M8.e2e_tps_per_card.unit,1],['ttft','TTFT平均','ms',-1],['tpot','TPOT平均','ms',-1],['time','E2E时间','s',-1],['qps','QPS','req/s',1],...METRICS8.filter(m=>['input_token_throughput_avg','output_token_throughput_avg','prefill_token_throughput','input_tps_per_card'].includes(m.key)).map(m=>[m.baseKey,m.label,m.unit,1])];
@@ -112,12 +234,11 @@ function v7overview(){
  <section class="b7card flush"><div class="b7tablehead"><strong>版本明细</strong><span class="b7mut">点击模型 / 硬件标签进入查询</span></div>${vers.map(ver=>{let a=rs.filter(r=>String(r.version)===ver);return `<div class="b7vers"><strong>${esc(ver)}</strong><span class="b7num">${a.length} 条</span><div>${v7opts(a,'model').map(m=>v7tag('model',m,`data-version="${esc(ver)}"`)).join('')}</div><div>${v7opts(a,'device').map(m=>v7tag('device',m,`data-version="${esc(ver)}"`,'dev')).join('')}</div></div>`}).join('')}</section><div class="b7hw">${devs.map(d=>{let a=rs.filter(r=>r.device===d);return `<section class="b7hwitem" style="border-left-color:${v7color(d)}"><div class="b7title"><strong>${esc(d)}</strong><span class="b7mut">${a.length} 条 / ${v7opts(a,'model').length} 模型</span></div>${v7opts(a,'model').map(m=>v7tag('model',m,`data-device="${esc(d)}"`)).join('')}</section>`}).join('')}</div>${v7note()}`;
 }
 function v7queryRows(){let a=B7.applied||B7.h;let rs=v7rows().filter(r=>['model','version','scene','phase','device','cards','path'].every(k=>!a[k]||String(r[k])===a[k])&&(!a.q||[r.model,r.version,r.device,r.quant,r.parallel,r.caseid,r.source,r.config,r.r['备注']].join(' ').toLowerCase().includes(a.q.toLowerCase())));if(B7.sort){let k=B7.sort;rs.sort((a,b)=>{let av=a[k],bv=b[k];if(av==null||av==='')return bv==null||bv===''?0:1;if(bv==null||bv==='')return -1;let n=v7n(av),m=v7n(bv);return B7.dir*(n!==null&&m!==null?n-m:String(av).localeCompare(String(bv),'zh-CN',{numeric:true}))})}return rs}
-function v7cell(r,k){if(k==='prefixRatio')return showPrefixRatio(r.prefixRatio,r.phase);let mk=METRICS8.find(m=>m.baseKey===k)?.key,meta=r.metricMeta?.[mk];if(meta?.type==='派生计算')return `${esc(v7disp(r[k]))}<span class="b7mut" title="${esc(meta.formula+'；'+meta.note)}"> · 派生/${meta.denominator}${meta.denominatorType}</span>`;if(k==='path')return v7pathChip(r);if(k==='dataType')return esc(r.dataType)+(r.searchGroup&&r.r.__suite?' '+b6('轨迹','scan-open','action',`data-key="${esc(r.r.__suite)}" data-group="${esc(r.searchGroup)}"`):'');if(k==='config')return `<button class="b7link" data-b7="config" data-key="${esc(r.key)}">${r.config?'查看配置':'配置待补'}</button>`;if(k==='features')return `<button class="b7link" data-b7="feature" data-key="${esc(r.key)}" title="点击查看已知特性与缺失字段">查看明细</button>`;if(k==='model')return `<button class="b7link" style="color:#303a46;font-weight:500" data-b7="detail" data-key="${esc(r.key)}">${esc(v7disp(r.model))}</button>`;if(k==='source')return `<button class="b7link" data-b7="detail" data-key="${esc(r.key)}">${esc(v7disp(r.source))}</button>`;if(k==='seq')return esc(v7short(r.input)+'/'+v7short(r.output));if(k==='input'||k==='output'||k==='context')return esc(v7short(r[k]));return esc(v7disp(r[k]))}
+function v7cell(r,k){if(r.loadEvidence?.[k])return esc(baselineLoadDisplay(r.loadEvidence[k]));if(k==='prefixRatio')return showPrefixRatio(r.prefixRatio,r.phase);let mk=METRICS8.find(m=>m.baseKey===k)?.key,meta=r.metricMeta?.[mk];if(meta?.type==='派生计算')return `${esc(v7disp(r[k]))}<span class="b7mut" title="${esc(meta.formula+'；'+meta.note)}"> · 派生/${meta.denominator}${meta.denominatorType}</span>`;if(k==='path')return v7pathChip(r);if(k==='dataType')return esc(r.dataType)+(r.searchGroup&&r.r.__suite?' '+b6('轨迹','scan-open','action',`data-key="${esc(r.r.__suite)}" data-group="${esc(r.searchGroup)}"`):'');if(k==='config')return `<button class="b7link" data-b7="config" data-key="${esc(r.key)}">${r.config?'查看配置':'配置待补'}</button>`;if(k==='features')return `<button class="b7link" data-b7="feature" data-key="${esc(r.key)}" title="点击查看已知特性与缺失字段">查看明细</button>`;if(k==='model')return `<button class="b7link" style="color:#303a46;font-weight:500" data-b7="detail" data-key="${esc(r.key)}">${esc(v7disp(r.model))}</button>`;if(k==='source')return `<button class="b7link" data-b7="detail" data-key="${esc(r.key)}">${esc(v7disp(r.source))}</button>`;if(k==='seq')return esc(v7short(r.input)+'/'+v7short(r.output));if(k==='input'||k==='output'||k==='context')return esc(v7short(r[k]));return esc(v7disp(r[k]))}
 function v7table(rs,cols=V7FIELDS,{check=false,sort=false,max='650px',tableId='',scrollKey=''}={}){return `<div class="b7scroll" ${scrollKey?'data-scroll-key="'+esc(scrollKey)+'"':''} style="max-height:${max}"><table class="b7table" ${tableId?'data-t108-id="'+esc(tableId)+'"':sort?'data-t108-id="baseline-query"':check?'data-t108-id="baseline-compare"':''}><thead><tr>${check?'<th>选择</th>':''}${cols.map(([k,n,tip])=>`<th data-t108-field="${esc(k)}"${tip?' title="'+esc(tip)+'"':''}>${sort&&k!=='features'&&k!=='config'?`<button data-b7="sort" data-k="${k}">${esc(n)} ${B7.sort===k?(B7.dir===1?'↑':'↓'):'↕'}</button>`:esc(n)}</th>`).join('')}</tr></thead><tbody>${rs.map(r=>`<tr data-t108-row="${esc(r.key)}" class="${B7.picked.has(r.key)&&check?'b7selected':''}">${check?`<td><input type="checkbox" data-b7check="pick" data-key="${esc(r.key)}" aria-label="选择 ${esc(r.key)}" ${B7.picked.has(r.key)?'checked':''}></td>`:''}${cols.map(([k])=>{
-  const compareNumber=check && (k==='rate'||k==='prefixCount');
-  const title=k==='seq'?v7disp(r.input)+'/'+v7disp(r.output):k==='path'?v7route(r):
-    compareNumber?compareValue(r[k]):v7disp(r[k]);
-  return `<td class="${k==='model'?'model':''}" title="${esc(title)}">${compareNumber?esc(title):v7cell(r,k)}</td>`;
+  const item=r.loadEvidence?.[k];
+  const title=item?baselineLoadDescription(item):k==='seq'?v7disp(r.input)+'/'+v7disp(r.output):k==='path'?v7route(r):v7disp(r[k]);
+  return `<td class="${k==='model'?'model':''}" title="${esc(title)}">${v7cell(r,k)}</td>`;
 }).join('')}</tr>`).join('')||`<tr><td colspan="${cols.length+(check?1:0)}" class="b7empty">暂无匹配记录</td></tr>`}</tbody></table></div>`}
 function v7history(){let rs=v7rows(),f=B7.h,found=v7queryRows(),pages=Math.max(1,Math.ceil(found.length/B7.size));B7.page=Math.max(1,Math.min(B7.page,pages));let pg=found.slice((B7.page-1)*B7.size,B7.page*B7.size);return `<section class="b7card"><div class="b7filter">${v7select('模型','model',v7all(rs,'model','全部模型'),f.model,'h',true)}${v7select('版本','version',v7all(rs,'version','全部版本'),f.version)}${v7select('场景','scene',v7all(rs,'scene','全部场景'),f.scene)}${v7select('测试方式','phase',v7all(rs,'phase','全部测试方式'),f.phase)}${v7select('设备','device',v7all(rs,'device','全部设备'),f.device,'h',true)}${v7select('卡数','cards',v7all(rs,'cards','全部卡数'),f.cards)}${v7select('测试路径','path',[['','全部路径'],...V7ROUTES],f.path)}<div class="b7field wide"><label>关键词</label><input type="text" data-b7input="q" value="${esc(f.q)}" placeholder="模型、配置、Case…"></div>${v7btn('⌕ 查询','query','',true)}${v7btn('↻ 重置','reset')}</div><div style="display:flex;justify-content:flex-end;margin-top:9px">${v7btn('↓ 导出 CSV','export')}</div></section><section class="b7card flush"><div class="b7tablehead"><strong>共 ${found.length} 条 <span class="b7mut">/ ${rs.length} 条事实</span></strong><div class="b7pager">${v7btn('‹','prev',B7.page<=1?'disabled':'')}<span>第 ${B7.page} / ${pages} 页</span>${v7btn('›','next',B7.page>=pages?'disabled':'')}<select data-b7sel="pagesize" aria-label="每页条数">${[20,50,100].map(n=>`<option ${n===B7.size?'selected':''} value="${n}">${n} 条/页</option>`).join('')}</select></div></div>${v7table(pg,V7FIELDS,{sort:true})}</section>${v7note()}`}
 function v7multi(label,key,opts){let arr=B7.compare[key]||[];return `<details class="b7multi" data-b7menu="${key}"><summary>${label}${arr.length?` · 已选 ${arr.length} 项`:' · 全部'}</summary><div class="b7drop"><div style="display:flex;justify-content:space-between;padding:3px 2px 6px">${v7btn('全选','multi-all',`data-k="${key}"`)}${v7btn('全部 / 清空','multi-clear',`data-k="${key}"`)}</div>${opts.map(o=>{let a=Array.isArray(o)?o:[o,o];return `<label><input type="checkbox" data-b7check="multi" data-k="${key}" data-value="${esc(a[0])}" ${arr.includes(String(a[0]))?'checked':''}>${esc(a[1])}</label>`}).join('')}</div></details>`}
@@ -135,7 +256,7 @@ function v7reportRows(type){let rs=v7rows();return rs.filter(r=>(type==='version
 function v7chartModels(rs,prefix,scene,k='perout'){let m=V7METRICS.find(a=>a[0]===k)||V7METRICS[0];let ms=v7opts(rs,'model');return ms.map((model,i)=>{let a=rs.filter(r=>r.model===model&&v7n(r[k])!==null&&(!scene||r.scene===scene));if(!a.length)return '';a.sort((a,b)=>m[3]*(v7n(b[k])-v7n(a[k])));let devs=v7opts(a,'device');return `<section class="b7card"><div class="b7title"><strong>${esc(model)}</strong><span class="b7mut">${a.length} 个 case · ${esc(m[1])}（${m[2]}）· 由优至劣</span></div><div class="b7legend">${devs.map(d=>`<span><i style="background:${v7color(d)}"></i>${esc(d)}</span>`).join('')}</div>${v7chart(prefix+'-'+i,`${model} · ${scene||'全部场景'} · ${m[1]}`,m[2],a.map(r=>({label:v7scenario(r),value:v7n(r[k]),color:v7color(r.device)})),'h')}</section>`}).join('')}
 function v7detailGroups(rs,prefix){let ms=v7opts(rs,'model'),m=V7METRICS.find(x=>x[0]===B7.reportMetric)||V7METRICS[0];return ms.map((model,i)=>{let a=rs.filter(r=>r.model===model),devs=v7opts(a,'device');return `<details class="b7accordion" data-b7accordion="${esc(model)}" ${B7.openModels.has(model)?'open':''}><summary><span>${esc(model)} <span class="b7mut">${devs.length} 种设备 · ${a.length} 条记录</span></span><span class="b7mut">${esc(devs.join(' / '))}</span></summary><div>${devs.map((d,j)=>{let x=a.filter(r=>r.device===d),n=x.filter(r=>v7n(r[m[0]])!==null);return `<div class="b7subhead">${esc(d)} <span class="b7mut">${x.length} 条</span></div>${v7chart(prefix+'-det-'+i+'-'+j,`${d} · ${m[1]}`,m[2],n.map(r=>({label:v7scenario(r),value:v7n(r[m[0]]),color:v7color(d)})))}<div class="b7mut" style="margin:10px 0">详细数据（${x.length} 条）</div>${v7table(x,V7CMP.filter(c=>c[0]!=='model'),{max:'250px'})}`}).join('')}</div></details>`}).join('')}
 function v7reports(type){let all=v7rows(),ver=type==='version';let opts=v7opts(all,ver?'version':'device');let selected=ver?'version':'hw';if(opts.length&&!opts.includes(B7[selected]))B7[selected]=opts[0];let rs=v7reportRows(type);let selector=ver?v7select('软件版本','version',opts.sort((a,b)=>b.localeCompare(a,undefined,{numeric:true})),B7.version,'report',true):v7select('设备','hw',opts,B7.hw,'report',true);let group=new Map();for(let r of rs){let method=compareMethod9(r.r),scene=r.scene||'未指定';let key=method+'|'+scene;if(!group.has(key))group.set(key,[]);group.get(key).push(r)}return `<section class="b7card"><div class="b7filter">${selector}${v7select('测试路径','reportPath',[['','全部路径'],...V7ROUTES],B7.reportPath,'report')}${v7select('模型','reportModel',v7all(all,'model','全部模型'),B7.reportModel,'report',true)}${v7select('场景','reportScene',v7all(all,'scene','全部场景'),B7.reportScene,'report',true)}${v7select('明细图指标','reportMetric',V7METRICS.map(([k,l,u])=>[k,l+' ('+u+')']),B7.reportMetric,'report',true)}<label class="b7checkbox"><input type="checkbox" data-b7check="theory" ${B7.showTheory?'checked':''}>包含理论数据</label><span class="b7mut">${rs.length} 条 · 按测试方法与场景分组，跨组不排名；组内指标排序不等于严格归因</span></div></section>${[...group].map(([key,a],i)=>{let [method,scene]=key.split('|'),label=method==='history'?'历史方法待核 · '+scene:method==='slo_final'?'最终基线 · '+scene:method==='slo_external'?'已有基线（外部声明） · '+scene:scene,metric=scene==='低时延（SLO寻优）'?'tpot':scene==='纯P（TTFT寻优）'?'ttft':B7.reportMetric;return `<div class="b7sectiontitle">${esc(label)} · ${a.length} 条</div>${v7chartModels(a,'report-'+i,null,metric)||'<section class="b7card b7empty">当前组无可用指标</section>'}${v7detailGroups(a,'report-detail-'+i)}`}).join('')||'<section class="b7card b7empty"><strong>暂无匹配记录</strong>请调整筛选条件或发布基线结果。</section>'}${v7note()}`}
-function v7feature(key,configOnly=false){let r=v7rows().find(x=>x.key===key);if(!r)return;let cfg=r.config,link=typeof cfg==='string'&&/^https?:\/\/[^\s]+\.[^\s]+\/[^\s]+$/i.test(cfg)?`<p><a href="${esc(cfg)}" target="_blank" rel="noopener noreferrer">查看原始配置链接 ↗</a></p>`:'';let groups=[['场景与约束',[['场景',r.scene],['测试方案（追溯）',r.strategy],['最大长度 / --max-model-len',r.context],['输入/输出序列',v7short(r.input)+' / '+v7short(r.output)],['卡TTFT(s)',r.cttft],['卡TPOT(ms)',r.ctpot]]],['组网与量化',[['部署形态',r.deploy],['P/D实例数',`${v7disp(r.pi)} / ${v7disp(r.di)}`],['P/D卡数',`${v7disp(r.pc)} / ${v7disp(r.dc)}`],['推荐并行策略（源记录）',r.parallel],['数据格式 / quantization',r.quant]]],['ModelRunner',[['ModelRunner版本',null]]],['并行特性',[['PCP / DCP / DSA-CP（原图特性字段）',null],['TP / DP / EP / PP 开关',null]]],['调优与缓存特性',[['MTP',null],['KV Cache Offloading',null],['Layerwise Prefill Offload',null],['Sparse Decode Offload',null],['prefix cache（开关）',null],['原表缓存比例字段',r.sourceCache],['原表缓存配置字段',r.configured],['实际复用率',r.actualcache==='—'?null:r.actualcache],['图模式 / FlashComm',null],['Eager / Graph / 编译参数',null]]]];openDrawer(configOnly?'配置参数':'特性开关明细',`${r.model} · ${r.device} · ${r.version}`,`<div class="b7subnote">参照补图33–37的配置浮窗交互重建。已知字段来自V1.2或用户发布结果。没有逐条绑定证据的开关显示未采集，不将截图中某条记录的开关复制给其他行。</div><div class="b7featuretitle">配置来源</div><div class="b7subnote" style="word-break:break-all">${esc(v7disp(cfg))}</div>${link}${kv([[PREFIX_LABEL,showPrefixRatio(r.prefixRatio,r.phase)]])}${configOnly?'':groups.map(([n,items])=>`<div class="b7featuretitle">${n}</div><table class="b7featuretable"><tbody>${items.map(([k,v])=>`<tr><td>${esc(k)}</td><td class="${v===null||v===undefined||v===''?'unknown':''}">${v===null||v===undefined||v===''?'未采集 / 未验证':esc(v7disp(v))}</td></tr>`).join('')}</tbody></table>`).join('')}`,`<button data-b7="detail" data-key="${esc(key)}">查看原始性能记录</button><button data-action="close-drawer">关闭</button>`)}
+function v7feature(key,configOnly=false){let r=v7rows().find(x=>x.key===key);if(!r)return;let cfg=r.config,link=typeof cfg==='string'&&/^https?:\/\/[^\s]+\.[^\s]+\/[^\s]+$/i.test(cfg)?`<p><a href="${esc(cfg)}" target="_blank" rel="noopener noreferrer">查看原始配置链接 ↗</a></p>`:'';let groups=[['场景与约束',[['场景',r.scene],['测试方案（追溯）',r.strategy],['最大长度 / --max-model-len',r.context],['输入/输出序列',v7short(r.input)+' / '+v7short(r.output)],['卡TTFT(s)',r.cttft],['卡TPOT(ms)',r.ctpot]]],['组网与量化',[['部署形态',r.deploy],['P/D实例数',`${v7disp(r.pi)} / ${v7disp(r.di)}`],['P/D卡数',`${v7disp(r.pc)} / ${v7disp(r.dc)}`],['推荐并行策略（源记录）',r.parallel],['数据格式 / quantization',r.quant]]],['ModelRunner',[['ModelRunner版本',null]]],['并行特性',[['PCP / DCP / DSA-CP（原图特性字段）',null],['TP / DP / EP / PP 开关',null]]],['调优与缓存特性',[['MTP',null],['KV Cache Offloading',null],['Layerwise Prefill Offload',null],['Sparse Decode Offload',null],['prefix cache（开关）',null],['原表缓存比例字段',r.sourceCache],['原表缓存配置字段',r.configured],['实际复用率',r.actualcache==='—'?null:r.actualcache],['图模式 / FlashComm',null],['Eager / Graph / 编译参数',null]]]];openDrawer(configOnly?'配置参数':'特性开关明细',`${r.model} · ${r.device} · ${r.version}`,`<div class="b7subnote">参照补图33–37的配置浮窗交互重建。已知字段来自V1.2或用户发布结果。没有逐条绑定证据的开关显示未采集，不将截图中某条记录的开关复制给其他行。</div><div class="b7featuretitle">配置来源</div><div class="b7subnote" style="word-break:break-all">${esc(v7disp(cfg))}</div>${link}${kv([[PREFIX_LABEL,showPrefixRatio(r.prefixRatio,r.phase)],...Object.entries(BASELINE_LOAD_LABELS).map(([key,label])=>[label,baselineLoadDescription(r.loadEvidence[key])])])}${configOnly?'':groups.map(([n,items])=>`<div class="b7featuretitle">${n}</div><table class="b7featuretable"><tbody>${items.map(([k,v])=>`<tr><td>${esc(k)}</td><td class="${v===null||v===undefined||v===''?'unknown':''}">${v===null||v===undefined||v===''?'未采集 / 未验证':esc(v7disp(v))}</td></tr>`).join('')}</tbody></table>`).join('')}`,`<button data-b7="detail" data-key="${esc(key)}">查看原始性能记录</button><button data-action="close-drawer">关闭</button>`)}
 function v7features(){let rs=v7rows().filter(r=>r.config||r.parallel);return `<section class="b7card"><div class="b7title"><h2>配置明细</h2><span class="b7mut">源记录可查，未采集开关不推断</span></div>${v7table(rs,[['model','模型'],['version','软件版本'],['device','设备'],['path','测试路径'],['parallel','并行策略'],['config','配置参数'],['features','特性开关']],{max:'600px',tableId:'features|配置与特性明细|0',scrollKey:'.b7scroll|配置与特性明细'})}</section>${v7note()}`}
 const V7OLD_RENDER=render;
 const V7OLD_REVIEW=renderReview6;
@@ -146,7 +267,7 @@ document.addEventListener('change',e=>{let el=e.target;if(el.dataset.b7sel){let 
 document.addEventListener('input',e=>{let el=e.target;if(el.dataset.b7input==='q')B7.h.q=el.value;if(el.dataset.b7zoom){let id=el.dataset.chart,k=el.dataset.b7zoom;B7.zoom[id]??={x:100,y:100};B7.zoom[id][k]=+el.value;let lab=$('z'+k+'-'+id);if(lab)lab.textContent=el.value+'%';let v=$('chart-'+id);if(v)v.innerHTML=v7svg(id)}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.b7input==='q'){B7.applied={...B7.h};B7.page=1;v7refresh();e.preventDefault()}});
 document.addEventListener('toggle',e=>{let el=e.target;if(el.dataset.b7accordion){el.open?B7.openModels.add(el.dataset.b7accordion):B7.openModels.delete(el.dataset.b7accordion)}},true);
-document.addEventListener('click',e=>{let el=e.target.closest('button[data-b7]');if(!el||el.disabled)return;let a=el.dataset.b7,k=el.dataset.k,v=el.dataset.value,id=el.dataset.key;switch(a){case'jump':{let ex={};if(el.dataset.version)ex.version=el.dataset.version;if(el.dataset.device)ex.device=el.dataset.device;v7jump(k,v,ex);break}case'query':B7.applied={...B7.h};B7.page=1;v7refresh();break;case'reset':Object.keys(B7.h).forEach(k=>B7.h[k]='');B7.applied={...B7.h};B7.page=1;B7.sort='';v7refresh();break;case'export':exportRows(v7queryRows().map(r=>Object.fromEntries(V7FIELDS.filter(([k])=>k!=='features').map(([k,l])=>[l,k==='path'?v7route(r):r[k]??'']))),'模型性能基线_查询结果.csv');break;case'prev':B7.page--;v7refresh();break;case'next':B7.page++;v7refresh();break;case'sort':if(B7.sort===k)B7.dir*=-1;else{B7.sort=k;B7.dir=1}B7.page=1;v7refresh();break;case'detail':showHist6(id);break;case'config':v7feature(id,true);break;case'feature':v7feature(id);break;case'multi-all':B7.compare[k]=v7cmpOptions(k).map(o=>String(Array.isArray(o)?o[0]:o));B7.cmpPage=1;v7refresh(k);break;case'multi-clear':B7.compare[k]=[];B7.cmpPage=1;v7refresh(k);break;case'compare-reset':B7.compare={};B7.picked.clear();B7.cmpPage=1;v7refresh();break;case'cmp-select-page':v7cmpRows().slice((B7.cmpPage-1)*50,B7.cmpPage*50).forEach(r=>B7.picked.add(r.key));v7refresh();break;case'cmp-clear':B7.picked.clear();v7refresh();break;case'cmp-prev':B7.cmpPage--;v7refresh();break;case'cmp-next':B7.cmpPage++;v7refresh();break;case'unpick':B7.picked.delete(id);v7refresh();break;case'png':v7exportPNG(id);break;case'zoom-reset':delete B7.zoom[id];v7refresh();break;case'case-compare':go('caseCompare');break;case'goto-compare':go('compare');break;case'goto-history':go('history');break}});
+document.addEventListener('click',e=>{let el=e.target.closest('button[data-b7]');if(!el||el.disabled)return;let a=el.dataset.b7,k=el.dataset.k,v=el.dataset.value,id=el.dataset.key;switch(a){case'jump':{let ex={};if(el.dataset.version)ex.version=el.dataset.version;if(el.dataset.device)ex.device=el.dataset.device;v7jump(k,v,ex);break}case'query':B7.applied={...B7.h};B7.page=1;v7refresh();break;case'reset':Object.keys(B7.h).forEach(k=>B7.h[k]='');B7.applied={...B7.h};B7.page=1;B7.sort='';v7refresh();break;case'export':exportRows(v7queryRows().map(r=>Object.fromEntries(V7FIELDS.filter(([k])=>k!=='features').map(([k,l])=>[l,baselineCsvValue(r,k)]))),'模型性能基线_查询结果.csv');break;case'prev':B7.page--;v7refresh();break;case'next':B7.page++;v7refresh();break;case'sort':if(B7.sort===k)B7.dir*=-1;else{B7.sort=k;B7.dir=1}B7.page=1;v7refresh();break;case'detail':showHist6(id);break;case'config':v7feature(id,true);break;case'feature':v7feature(id);break;case'multi-all':B7.compare[k]=v7cmpOptions(k).map(o=>String(Array.isArray(o)?o[0]:o));B7.cmpPage=1;v7refresh(k);break;case'multi-clear':B7.compare[k]=[];B7.cmpPage=1;v7refresh(k);break;case'compare-reset':B7.compare={};B7.picked.clear();B7.cmpPage=1;v7refresh();break;case'cmp-select-page':v7cmpRows().slice((B7.cmpPage-1)*50,B7.cmpPage*50).forEach(r=>B7.picked.add(r.key));v7refresh();break;case'cmp-clear':B7.picked.clear();v7refresh();break;case'cmp-prev':B7.cmpPage--;v7refresh();break;case'cmp-next':B7.cmpPage++;v7refresh();break;case'unpick':B7.picked.delete(id);v7refresh();break;case'png':v7exportPNG(id);break;case'zoom-reset':delete B7.zoom[id];v7refresh();break;case'case-compare':go('caseCompare');break;case'goto-compare':go('compare');break;case'goto-history':go('history');break}});
 // Preserve existing case-driven navigation; general compare is the original platform-style page.
 document.addEventListener('click',e=>{let el=e.target.closest('button[data-action="compare-row"]');if(!el||el.disabled)return;let [m,id]=String(el.dataset.key).split('|');S.compareModel=m;S.compareCase=id;closeDrawer();go('caseCompare');e.stopImmediatePropagation()},true);
 // V0.6 data and local storage format are intentionally retained to avoid breaking workspaces.
