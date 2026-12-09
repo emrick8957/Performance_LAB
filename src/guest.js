@@ -7,7 +7,7 @@ if (LAB_SHARED.guest) {
     v6: ['all-perf', 'back-results', 'close6', 'goto-results', 'goto-suite', 'h-next',
       'h-prev', 'history-reset', 'import-log', 'open-suite', 'run6', 'scan-open',
       'suite-reset', 'suite-snapshot', 'summary6', 'toggle-cols'],
-    b7: ['compare-reset', 'config', 'detail', 'feature', 'jump', 'reset', 'sort', 'unpick'],
+    b7: ['case-compare', 'goto-compare', 'compare-reset', 'config', 'detail', 'feature', 'jump', 'reset', 'sort', 'unpick'],
   };
   const readingFields = '[data-search],[data-filter],[data-suitefilter],[data-suitesearch],'+
     '[data-suitefrom],[data-suiteto],[data-b7sel],[data-b7input],[data-b7check],[data-b7zoom],'+
@@ -18,6 +18,7 @@ if (LAB_SHARED.guest) {
     const {view} = element.dataset;
     if (view) return views.has(view);
     if (element.matches(readingFields)) return true;
+    if (element.closest('.dual-path-scope,.dual-panel') && element.matches('[data-dual-action],[data-dual-quick],[data-dual-size],[data-dual-work],[data-dual-run],[data-dual-metric],[data-t108-filter],[data-t108-remove]')) return true;
     return Object.entries(readingActions).some(([attribute, values]) =>
       values.includes(element.dataset[attribute]));
   }

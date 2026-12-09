@@ -91,7 +91,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             return reply(start, "404 Not Found", {"error": "地址不存在"}, method)
         try:
             if path == "/api/workspace" and method in {"GET", "HEAD"}:
-                return reply(start, "200 OK", store.get(admin, publisher=publisher), method)
+                return reply(start, "200 OK", store.get(admin, publisher=publisher, comparison=method == "GET"), method)
             if method != ("PUT" if path == "/api/workspace" else "POST"):
                 return reply(start, "405 Method Not Allowed", {"error": "该接口不支持此请求方法"}, method)
             origin = env.get("HTTP_ORIGIN")

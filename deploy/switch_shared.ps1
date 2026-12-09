@@ -56,7 +56,7 @@ if ($run.LocalWorkbench -and ([uri]$run.LocalWorkbench).Port -ne $AdminPort) {
 $files = @('serve_shared.py','shared_store.py','requirements-shared.txt','dist\index.html','dist\admin.html',
            $launcherFile,'deploy\Caddyfile')
 $catalogFiles = @('config_catalog.py', 'src\config_catalog_seed.json')
-$baselineFiles = @('baseline_governance.py', 'baseline_key.py')
+$baselineFiles = @('baseline_governance.py', 'baseline_key.py', 'dual_path_projection.py')
 $previousFiles = $files
 $candidateFiles = $files
 if ($oldHasCatalog) { $previousFiles += $catalogFiles }
@@ -223,7 +223,7 @@ function Test-Release([string] $Address, $live, [bool] $hasCatalog) {
     if ($originalWorkspace -and $after.revision -eq $originalWorkspace.revision) {
         $liveWorkspace = Invoke-RestMethod -Uri "$admin/api/workspace" -NoProxy -TimeoutSec 8
         if ($liveWorkspace.revision -eq $originalWorkspace.revision -and
-            ($liveWorkspace | ConvertTo-Json -Depth 95 -Compress) -cne ($originalWorkspace | ConvertTo-Json -Depth 95 -Compress)) {
+            ($liveWorkspace.workspace | ConvertTo-Json -Depth 95 -Compress) -cne ($originalWorkspace.workspace | ConvertTo-Json -Depth 95 -Compress)) {
             throw 'The application changed the existing workspace during the switch.'
         }
     }

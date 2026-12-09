@@ -415,10 +415,15 @@ class WorkspaceStore:
                 "SELECT payload FROM baseline_active ORDER BY position")]
         return revision, state
 
-    def get(self, admin=False, *, publisher=False):
+    def get(self, admin=False, *, publisher=False, comparison=False):
         with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN")
-            return snapshot(*self.read(connection), admin, publisher)
+            revision, state = self.read(connection)
+            result = snapshot(revision, state, admin, publisher)
+            if comparison:
+                from dual_path_projection import projection
+                result["dualPath"] = projection(state, config_fingerprint)
+            return result
 
     @staticmethod
     def write(connection, revision, state, previous):

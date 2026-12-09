@@ -286,7 +286,7 @@ def run_navigation(args,result,browser,stack,errors):
     result.pass_("AT03",{"old":old_topology,"new":geometry,"caseCompareWidths":[1440,680]})
     result.pass_("AT02",{"names":names,"secondary":header(page),"return":page.locator('[data-b7="goto-compare"]').inner_text(),
                          "title":page.locator("#content h1").inner_text()})
-    assert header(page)==page.locator("#content h1").inner_text()=="同 Case 双路径对比"
+    assert header(page)==page.locator("#content h1").inner_text()=="双路径对比"
 
     page.locator('[data-b7="goto-compare"]').click()
     retained = storage_preference(page)
@@ -318,8 +318,8 @@ def run_navigation(args,result,browser,stack,errors):
     result.image(page,"AT07_勾选对比_三列与图表.png")
 
     page.locator('[data-b7="case-compare"]').click()
-    assert page.locator("#content h1").inner_text()=="同 Case 双路径对比"
-    assert page.locator("#content").get_by_text("对比策略",exact=True).count()==1
+    assert page.locator("#content h1").inner_text()=="双路径对比"
+    assert page.locator(".dual-panel h2").all_inner_texts()==["工况选择","双路径数据选择","性能指标对比"]
     assert page.locator(".side .nav.active").get_attribute("data-view")=="compare"
     page.locator('[data-b7="goto-compare"]').click()
     assert header(page)=="基线对比"

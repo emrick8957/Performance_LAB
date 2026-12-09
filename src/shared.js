@@ -40,7 +40,7 @@ const LAB_SHARED = (() => {
  }
  function refresh(){
   const next=request('GET');
-  if(next.revision===server.revision)return null;
+  if(next.revision===server.revision){server=next;return null;}
   server=next;
   return localCopy();
  }
@@ -110,5 +110,6 @@ const LAB_SHARED = (() => {
  if(publicEntry){
   for(const element of document.querySelectorAll('a[href="admin.html"],button[data-view="review"]'))element.remove();
  }
- return {mode,publicEntry,guest,load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline};
+ return {mode,publicEntry,guest,load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,
+  comparison:()=>server?.dualPath};
 })();

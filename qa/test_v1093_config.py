@@ -381,9 +381,10 @@ def run_config(args, result, browser, stack, errors):
         write_json(result.directory/"QA_ONLY_导航对账工作区.json",store.get(admin=True)["workspace"])
         go(viewer,"compare")
         viewer.locator('[data-b7="case-compare"]').click()
-        assert MODEL not in viewer.locator("#content").inner_text() and "0.32.0.RC1" in viewer.locator("#content").inner_text()
+        assert viewer.locator("#content h1").inner_text()=="双路径对比"
         viewer.goto(public+"/?view=caseCompare&model="+MODEL)
-        assert "超出此专项范围" in viewer.locator("#content").inner_text()
+        assert viewer.locator("#content h1").inner_text()=="双路径对比"
+        assert viewer.locator("[data-dual-run]:checked").count()==0
         local_draft = publisher.evaluate("()=>{W.notes='QA local draft before matrix';saveDraft();return W.notes}")
         assert local_draft.startswith("QA")
         controller.goto(admin+"/admin.html?view=matrix&case=C03")
@@ -392,7 +393,7 @@ def run_config(args, result, browser, stack, errors):
         assert controller.evaluate("W.model===V41 && W.version==='0.32.0.RC1' && W.selected.join()==='C03'")
         assert controller.evaluate("W.notes") != local_draft
         result.pass_("BT10", {"newConfiguration":"新设计候选","matrixHandoff":controller.evaluate(
-            "({model:W.model,version:W.version,selected:W.selected})"),"outOfScopeMessage":True})
+            "({model:W.model,version:W.version,selected:W.selected})"),"legacyComparisonLink":True})
 
         controller.goto(admin+"/admin.html?view=config")
         operator.goto(public+"/?view=results")
@@ -480,7 +481,8 @@ def run_config(args, result, browser, stack, errors):
         assert after["revision"] == control_revision+1
         request_ok(second,admin,CATALOG,method="POST",data={
             "revision":control_revision,"operation":"setDefault","id":identifiers["device"]},status=409)
-        assert request_ok(second,admin) == after
+        current_after=request_ok(second,admin)
+        assert {key:current_after[key] for key in ("revision","workspace")} == after
         good = sql_assets(db)
         original_restore = after["workspace"]
         assert historic_evidence(original,original_restore)

@@ -1,0 +1,327 @@
+"""DT01–22 comparison acceptance against real reads, local files and isolated publications."""
+import csv
+import io
+import json
+import os
+from contextlib import ExitStack
+from copy import deepcopy
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from playwright.sync_api import sync_playwright
+
+from dual_path_projection import LOAD, cell, projection
+from shared_store import WorkspaceStore, config_fingerprint, empty_workspace
+from test_baseline_governance import EVIDENCE, fixture_run, fixture_suite, scan_fixture
+from test_v1093_config import actual_service
+from test_workload_catalog import running
+
+
+ROOT = Path(__file__).resolve().parents[1]
+STORAGE = "performance-lab-v06-20261205"
+PROBE = 'DO_NOT_EXPORT_PRIVATE_QA'
+FIXED = 'FIXED-MA'
+NATIVE = 'FIXED-NATIVE'
+FINAL = 'FINAL-MA-1'
+
+
+def fixture():
+    suites, runs = [], []
+    def add(suite_id, run_id, *, path="MA_SERVICE", cards=16, count=1, total=640,
+            phase="完整PD", qps=5, ttft=100, tpot=20, external=False, **profile):
+        suite = fixture_suite(suite_id, route=path, mode="slo" if external else "fixed",
+                              cards=cards, pcards=cards//2, dcards=cards//2, **profile)
+        row = suite["rows"][0]
+        row.update(name="CASE-"+suite_id, data_num=total, concurrency=min(64,total), prefix_num=count, phase=phase)
+        kwargs = {}
+        if external:
+            kwargs.update(baselineBinding={**row, 'origin':'已有基线归集；不属于计划执行档位'},
+                          publicationKind="existing", baselineSource="核对样本")
+        rate = {"qps":qps, "ttft_avg":ttft, "tpot_avg":tpot, "request_rate":0, "actual_input":123.5,
+                "total_req":total-1, "max_concurrency":8, "output_tps_per_card":100 if path=="MA_SERVICE" else 120}
+        provenance={"output_tps_per_card":(
+            {"type":"原始导入","field":"单卡输出吞吐(tps/card)"} if path=="MA_SERVICE" else
+            {"type":"派生计算","denominatorType":"总卡","denominator":cards})}
+        run = fixture_run(run_id,suite,configVersion="1.0",values=rate,
+                          metricProvenance=provenance,
+                          raw={"api_key":PROBE,"内部证据路径":"C:/private/"+PROBE},
+                          **kwargs)
+        suites.append(suite)
+        runs.append(run)
+    add("SMA",FIXED,qps=8,ttft=100,product_combination="=2+3",build="https://host/"+PROBE)
+    add("SNATIVE",NATIVE,path="ASCEND_NATIVE",qps=6,ttft=80)
+    add("ALT","SIDE-ALT",cards=32,qps=4,ttft=135)
+    add("G8","GROUP-G8",path="ASCEND_NATIVE",count=8,cards=24)
+    add("PD","PURE-D",phase="纯D",count="NA")
+    add("EX","EXTERNAL",path="ASCEND_NATIVE",count=None,external=True)
+    for index in range(14):
+        add(f"P{index:02d}",f"PAGE-{index:02d}",total=800+index)
+    for index in range(12):
+        add(f"E{index:02d}",f"ENV-{index:02d}",cards=48+index*2,qps=index+1,model="新增环境 "+str(index))
+    scan, variants = scan_fixture("FINAL-MA",64)
+    scan["rows"][0]["prefix_num"]=1
+    for row in variants:
+        row.update(configVersion="1.0")
+    suites.append(scan)
+    runs.extend(variants)
+    for suite in suites:
+        suite.update(standard="Unified",created="2026-12-09T00:00:00Z")
+    for r in runs:
+        r.update(file="DualPathQA.xlsx")
+    unpub=fixture_run("NOT-PUBLISHED",suites[0],configVersion="1.0",file="DualPathQA.xlsx")
+    runs.append(unpub)
+    return suites,runs
+
+
+def baseline(store, ids, operation="publish", admin=False, **extra):
+    request={"operation":operation,"runIds":ids,**extra}
+    preview=store.baseline({**request,"action":"preview"},admin=admin,publisher=not admin)
+    choices=[]
+    for identity in ids:
+        group=next((g for g in preview["groups"] if any(c["runId"]==identity for c in g["candidates"])),None)
+        assert group is not None,(identity,preview)
+        choices.append({"runId":identity,"expectedReleaseId":(group["current"] or {}).get("releaseId"),"reason":"QA"})
+    return store.baseline({**request,"action":"commit","choices":choices,
+                           "revision":preview["revision"],"requestId":uuid4().hex},
+                          admin=admin,publisher=not admin)
+
+
+def publish_fixture(store):
+    suites,runs=fixture()
+    state=empty_workspace()
+    state.update(suites=suites,results=runs)
+    store.save(0,state,admin=True,seed=True)
+    baseline(store,[r["id"] for r in runs if not r["id"].startswith("FINAL-MA") and r["id"]!="NOT-PUBLISHED"])
+    baseline(store,[FINAL],"final",evidence=EVIDENCE)
+    return store.get(admin=True)
+
+
+def open_filter(page, side, field):
+    page.locator(f'[data-dual-table="{side}"] th[data-t108-field="{field}"] button').click()
+    return page.locator('.t108-pop')
+
+
+def set_range(page, side, field, low='', high=''):
+    pop=open_filter(page,side,field)
+    if low!='':
+        pop.get_by_label("下界").fill(str(low))
+    if high!='':
+        pop.get_by_label("上界").fill(str(high))
+    pop.get_by_role("button",name="应用",exact=True).click()
+
+
+def check_projection(packet):
+    p=projection(packet["workspace"],config_fingerprint)
+    records={r["runId"]:r for r in p["records"]}
+    assert p["state"]=="governed" and len(records)==len(packet["workspace"]["baselineGovernance"]["active"])
+    a,b,c=(records[i] for i in (FIXED,NATIVE,FINAL))
+    assert a["slot"]==b["slot"]!=c["slot"],(a,b,c)
+    assert [a["load"][k]["value"] for k in LOAD]==[c["load"][k]["value"] for k in LOAD]
+    assert [a["load"][k]["value"] for k in LOAD]==["完整PD","16384","1024","0.9","640","64","0","1"]
+    assert a["observed"]["total_req"]==639 and a["observed"]["max_concurrency"]==8 and a["observed"]["actual_input"]==123.5
+    assert records["GROUP-G8"]["load"]["prefix_num"]["value"]=="8"
+    assert records["PURE-D"]["load"]["prefix_ratio"]["status"]=="na" and records["PURE-D"]["load"]["prefix_num"]["status"]=="na"
+    assert records["EXTERNAL"]["load"]["prefix_num"]["status"]=="unknown"
+    assert records["EXTERNAL"]["load"]["concurrency"]["status"]=="unknown"
+    assert "NOT-PUBLISHED" not in records and "FINAL-MA-0" not in records
+    assert PROBE not in json.dumps(p)
+    assert cell(0,"request_rate","s")["value"]=="0" and cell("oops","prefix_num","s")["status"]=="invalid"
+    altered=deepcopy(packet["workspace"])
+    target=next(r for r in altered["results"] if r["id"]==FIXED)
+    target["raw"]["本次执行配置请求数(个)"]=5
+    probe=next(r for r in projection(altered,config_fingerprint)["records"] if r["runId"]==FIXED)
+    assert probe["load"]["data_num"]["status"]=="conflict"
+    altered=deepcopy(packet["workspace"])
+    target=next(r for r in altered["results"] if r["id"]==FIXED)
+    target["configVersion"]="9"
+    probe=next(r for r in projection(altered,config_fingerprint)["records"] if r["runId"]==FIXED)
+    assert probe["issues"]
+    print("PASS DT02–06/08 frozen fields, cross-mode keys, G, 0/NA/conflict, authority and stats",flush=True)
+    return p
+
+
+def offline(browser,stack,packet,projection_for_shared):
+    server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=ROOT/"dist"))
+    base=stack.enter_context(running(server))
+    context=stack.enter_context(browser.new_context())
+    page=context.new_page()
+    page.goto(base+"/?view=caseCompare")
+    assert "尚未启用基线治理" in page.locator("#content").inner_text()
+    page.evaluate("""([key,state])=>{localStorage.setItem(key,JSON.stringify(state));}""",[STORAGE,packet["workspace"]])
+    page.reload()
+    actual=page.evaluate("()=>dualOfflineProjection()")
+    assert actual==projection_for_shared, [(a,b) for a,b in zip(actual["records"],projection_for_shared["records"]) if a!=b][:2]
+    assert page.locator('[data-dual-work]').count()>0
+    assert page.locator('[data-dual-action="pending"]').inner_text()=="负载参数待核 1 条"
+    print("PASS offline/public projection parity, old ungoverned workspace and governed workspace",flush=True)
+
+
+def shared(browser,stack,folder,store,packet,p):
+    public,local,admin,_=stack.enter_context(actual_service(folder,store.path))
+    writes,errors=[],[]
+    ctx=stack.enter_context(browser.new_context(accept_downloads=True,viewport={"width":1440,"height":930}))
+    def route_only(route):
+        if route.request.method not in ("GET","HEAD"):
+            writes.append(route.request.method)
+            route.abort()
+        else:
+            route.continue_()
+    ctx.route("**/*",route_only)
+    page=ctx.new_page()
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    page.goto(public+"/?view=compare")
+    page.locator('[data-b7="case-compare"]').click()
+    assert page.locator("#content h1").inner_text()=="双路径对比"
+    assert page.locator(".side .nav.active").get_attribute("data-view")=="compare"
+    assert page.locator(".dual-panel h2").all_inner_texts()==["工况选择","双路径数据选择","性能指标对比"]
+    assert page.locator('[data-dual-work]:checked,[data-dual-run]:checked').count()==0
+    for base in (public,local,admin):
+        pack=ctx.request.get(base+"/api/workspace").json()
+        assert pack["dualPath"]==p and "dualPath" not in pack["workspace"]
+    guest=stack.enter_context(browser.new_context(extra_http_headers={"X-Performance-LAB-Access":"guest"}))
+    guest.route("**/*",route_only)
+    visitor=guest.new_page()
+    visitor.goto(public+"/?view=compare")
+    visitor.locator('[data-b7="case-compare"]').click()
+    assert visitor.locator("[data-dual-work]").count()>0
+    visitor.locator("[data-dual-work]").first.check()
+    assert visitor.locator('[data-dual-table="ma"] button[data-t108-filter]').count()>0
+    assert guest.request.get(public+"/api/workspace").json()["dualPath"]==p
+    assert guest.request.get(public+"/api/baselines").status==403
+    print("PASS DT01/02/21 entry, role parity, app boundary and guest browse",flush=True)
+
+    select=page.locator('[data-dual-work]').first
+    workkey=select.get_attribute("data-dual-work")
+    assert page.locator('[data-dual-action="next"]').is_enabled()
+    set_range(page,"work","data_num",813,813)
+    assert page.locator('[data-dual-work]').count()==1 and "813" in page.locator('[data-dual-table="work"] tbody').inner_text()
+    page.locator('[data-dual-action="reset-work"]').click()
+    page.locator('[data-dual-work]').first.check()
+    assert page.locator('[data-dual-work]:checked').get_attribute("data-dual-work")==workkey
+    page.locator('[data-dual-action="next"]').click()
+    assert page.evaluate("dual.work")==workkey
+    page.locator('[data-dual-action="previous"]').click()
+    assert "待补" in page.locator('[data-dual-pane="native"]').inner_text()
+    mode=page.locator('[data-dual-table="ma"] tbody').inner_text()
+    assert "固定负载" in mode and "固定 SLO" in mode
+    choose=lambda side,identity: page.get_by_role("radio",name=f"选择 {side} {identity}",exact=True).check()
+    choose("MA",FIXED)
+    choose("昇腾",NATIVE)
+    assert page.locator(".dual-chart").count()==4
+    wins=page.locator(".dual-chart .dual-better").all_inner_texts()
+    assert len(wins)==3 and wins[0].startswith("MA") and wins[1].startswith("昇腾") and wins[2].startswith("昇腾"),wins
+    assert page.locator(".dual-chart .dual-better .dual-bar").first.evaluate("x=>getComputedStyle(x).backgroundColor")=="rgb(165, 31, 48)"
+    with page.expect_download() as token:
+        page.locator('[data-dual-action="export"]').click()
+    text=token.value.path().read_text(encoding="utf-8-sig")
+    export=list(csv.reader(io.StringIO(text)))
+    assert ["代表 Run",FIXED,NATIVE] in export
+    assert PROBE not in text and "'=2+3" in text
+    qps=next(row for row in export if row and row[0]=="QPS")
+    assert qps[2:4]==["8","6"] and abs(float(qps[4])-100/3)<1e-10,qps
+    percard=next(row for row in export if row and row[0]=="单卡输出吞吐")
+    assert percard[2:4]==["100","120"] and percard[5]=="昇腾"
+    choose("MA",FINAL)
+    assert page.locator(".dual-chart").count()==4 and "配置或测试策略存在登记差异" in page.locator("#content").inner_text()
+    page.locator('[data-dual-action="differences"]').click()
+    assert FINAL in page.locator("#drawerbody").inner_text() and PROBE not in page.locator("#drawerbody").inner_text()
+    page.locator('#drawerfoot [data-action="close-drawer"]').click()
+    page.locator('[data-dual-action="no-metrics"]').click()
+    assert page.locator(".dual-chart").count()==0 and page.locator('[data-dual-action="export"]').is_disabled()
+    page.locator('[data-dual-action="all-metrics"]').click()
+    assert page.locator(".dual-chart").count()>4
+    print("PASS DT07/09/12–14/16–19 pagination, alternatives, mixed modes, chart color, detail and CSV",flush=True)
+
+    aligned=page.evaluate("""() => JSON.stringify([...document.querySelectorAll('[data-dual-table="ma"] tr[data-dual-row]')].map(r=>r.dataset.dualRow))
+         ===JSON.stringify([...document.querySelectorAll('[data-dual-table="native"] tr[data-dual-row]')].map(r=>r.dataset.dualRow))""")
+    assert aligned
+    for width in (1440,1024,680):
+        page.set_viewport_size({"width":width,"height":950})
+        sizes=page.evaluate("""()=>{
+          const panes=[...document.querySelectorAll('[data-dual-pane] .dual-table-wrap')], a=panes[0].querySelector('tbody tr'), b=panes[1].querySelector('tbody tr');
+          return [Math.abs(a.getBoundingClientRect().top-b.getBoundingClientRect().top),document.documentElement.scrollWidth-innerWidth];
+        }""")
+        assert sizes[0]<=1 and sizes[1]<=1,sizes
+    page.set_viewport_size({"width":1440,"height":950})
+    mawrap=page.locator('[data-dual-pane="ma"] .dual-table-wrap')
+    nativewrap=page.locator('[data-dual-pane="native"] .dual-table-wrap')
+    mawrap.evaluate("x=>{x.scrollTop=65;x.scrollLeft=125;}")
+    page.wait_for_function("""()=>document.querySelector('[data-dual-pane="native"] .dual-table-wrap').scrollTop===65""")
+    assert nativewrap.evaluate("x=>x.scrollLeft")==0
+    mawrap.evaluate("x=>{x.scrollTop=0;x.scrollLeft=0;}")
+    grip=page.locator('[data-dual-table="ma"] th[data-t108-field="model"] .t108-resize')
+    grip.focus()
+    grip.press("ArrowRight")
+    assert page.evaluate("()=>Object.keys(t108Prefs.widths['dual-path-ma']).includes('model')")
+    pop=open_filter(page,"ma","qps")
+    pop.get_by_role("button",name="降序",exact=True).click()
+    assert page.locator('[data-dual-table="ma"] th[data-t108-field="qps"]').get_attribute("aria-sort")=="descending"
+    set_range(page,"ma","qps",8,8)
+    assert page.locator('[data-dual-table="native"] tbody [data-dual-run]').count()==1
+    assert page.locator('[data-dual-run]:checked').count()==1
+    set_range(page,"native","qps",900,1000)
+    assert "已过滤" in page.locator('[data-dual-table="native"] tbody').inner_text()
+    assert page.locator(".dual-chart").count()==0
+    assert page.locator('[data-dual-table="ma"] tbody [data-dual-run]').count()==2
+    assert page.evaluate("()=>t108Prefs.filters['baseline-query']===undefined")
+    print("PASS DT10/11/12 two-side union, shared order, width preferences, actual scroll and invalid selection",flush=True)
+
+    cases=page.evaluate("""() => {
+      const m=dual.view.work.records.find(r=>r.runId==='FIXED-MA'), n=dual.view.work.records.find(r=>r.runId==='FIXED-NATIVE');
+      const q=M8.qps, t=M8.ttft_avg;
+      const r=(source,key,value)=>({...source,run:{...source.run,values:{...source.run.values,[key]:value}}});
+      const zero=dualMetricResult(r(m,'ttft_avg',0),n,t);
+      const base=dualMetricResult(m,r(n,'qps',0),q);
+      const eq=dualMetricResult(r(m,'qps',6),n,q);
+      const missing=dualMetricResult(r(m,'qps',null),n,q);
+      const bad=dualMetricResult(r(m,'qps',-1),n,q);
+      const success=(record,value)=>({...r(record,'success_rate',value),run:{...r(record,'success_rate',value).run,
+        metricProvenance:{success_rate:{type:'原始导入',field:'请求成功率(%)'}}}});
+      const percentage=dualMetricResult(success(m,.9),success(n,.95),M8.success_rate);
+      const authority=LAB_SHARED.comparison();
+      const entries=['FIXED-MA','FIXED-NATIVE'].map(id=>authority.records.find(record=>record.runId===id));
+      const parts=['纯D','16385','1025','0.8','641','63','1','2'];
+      const breaks=DUAL_LOAD.every(([field],i)=>{
+        const alternative=structuredClone(entries[1]);alternative.load[field].value=parts[i];
+        return dualGroups({records:[entries[0],alternative]}).groups.length===2;
+      });
+      const group=dual.view.work, one=dual.view.all.find(row=>row.ma.some(x=>x.runId==='FIXED-MA')).ma[0];
+      const duplicate=dualPairRows({...group,records:[one,{...one,identity:'duplicate'}]});
+      return {cases:[zero.winner,base.winner,base.difference,eq.winner,eq.difference,missing.winner,bad.winner],
+        percentage,breaks,duplicate:duplicate.all[0].ma.length===2&&duplicate.choices.ma.length===0};
+    }""")
+    assert cases["cases"]==["ma","ma",None,None,0,None,None],cases
+    assert cases["breaks"] and cases["duplicate"],cases
+    assert cases["percentage"]["winner"]=="native" and abs(cases["percentage"]["difference"]+100/19)<1e-10
+    for side in ("ma","native"):
+        page.locator(f'[data-t108-bar="dual-path-{side}"] [data-t108-clear]').click()
+    choose("MA",FIXED)
+    choose("昇腾",NATIVE)
+    assert page.locator(".dual-chart").count()>0
+    assert store.get(admin=True)==packet and not writes and not errors,(writes,errors)
+    baseline(store,[NATIVE],"withdraw",admin=True)
+    page.locator('[data-dual-action="refresh"]').click()
+    assert page.evaluate("()=>dual.view.all.every(r=>r.native.every(x=>x.runId!=='FIXED-NATIVE'))")
+    assert page.locator(".dual-chart").count()==0
+    page.goto(public+"/?view=caseCompare&model=模型甲&case=C03")
+    assert page.locator("#content h1").inner_text()=="双路径对比"
+    print("PASS DT15/20/21 zero/invalid values, active refresh, old route, no writes or mutation",flush=True)
+
+
+def main():
+    with TemporaryDirectory(prefix="lab-dual-path-") as directory, sync_playwright() as p, ExitStack() as stack:
+        folder=Path(directory)
+        store=WorkspaceStore(folder/"qa.sqlite")
+        packet=publish_fixture(store)
+        projected=check_projection(packet)
+        browser=p.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"),args=["--no-sandbox"])
+        offline(browser,stack,packet,projected)
+        shared(browser,stack,folder,store,packet,projected)
+        print("DUAL_PATH_ACCEPTANCE_OK",flush=True)
+
+
+if __name__=="__main__":
+    main()

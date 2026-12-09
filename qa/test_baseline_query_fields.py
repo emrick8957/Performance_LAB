@@ -290,7 +290,8 @@ def test_shared(browser, stack, folder):
         assert page.evaluate("LC_ADMIN && LAB_SHARED.mode==='admin'")
         assert len(page.evaluate("v7rows()"))==3
         assert not attempted and not errors,(attempted,errors)
-        assert request_ok(ctx,admin)==before
+        current=request_ok(ctx,admin)
+        assert {key:current[key] for key in ("revision","workspace")}==before
         publish(store,"withdraw",["SHARED"])
         assert page.goto(local+"/?view=history").ok
         assert "SHARED" not in load_rows(page)

@@ -12,7 +12,7 @@ TEMPLATE = ROOT / 'src/index.template.html'
 INCLUDE_PATTERN = rb'@@INCLUDE:([A-Za-z0-9_./-]+)@@'
 DATA_FILES = {'data/dataset.json', 'data/legacy_cases.json'}
 SOURCE_FILES = {
-    'src/baseline_key.js', 'src/baseline_governance.js',
+    'src/baseline_key.js', 'src/baseline_governance.js', 'src/dual_path_compare.js',
     'src/guest.js',
     'src/styles.css', 'src/core.js', 'src/workflow.js', 'src/model_baseline.js',
     'src/config_catalog.js', 'src/config_catalog_seed.json', 'src/scan.js', 'src/lifecycle.js', 'src/ui104.js', 'src/revision105.js',
