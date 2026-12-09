@@ -143,6 +143,83 @@ def check_projection(packet):
     return p
 
 
+def check_linked_loads(page, workspace):
+    external = next(r for r in workspace["results"] if r["id"]=="EXTERNAL")
+    suite = deepcopy(next(s for s in workspace["suites"] if s["id"]==external["suiteId"]))
+    run = deepcopy(external)
+    run["baselineBinding"].update(name="BL-C03-EXTERNAL",linkedExecutionName=run["name"],prefix_num=1)
+    run["configFingerprint"] = config_fingerprint(suite)
+    run["raw"].update({"运行名称":run["name"],"Case ID":run["caseId"],"测试套ID":suite["id"],"测试路径":"昇腾",
+                       "计划总请求数（个）":640,"计划最大并发数(个)":64})
+    entry = next(e for e in workspace["baselineGovernance"]["active"] if e["runId"]==run["id"])
+    base = {**workspace,"results":[run],"suites":[suite],
+            "baselineGovernance":{**workspace["baselineGovernance"],"active":[entry]}}
+    variants = {}
+    def vary(name):
+        state = variants[name] = deepcopy(base)
+        return state["suites"][0], state["results"][0]
+
+    vary("linked")
+    _,r = vary("observed corroborates")
+    r["raw"].pop("计划总请求数（个）")
+    r["raw"].pop("计划最大并发数(个)")
+    r["values"].update(total_req=640,max_concurrency=64)
+    _,r = vary("template only")
+    r["values"].pop("total_req")
+    r["values"].pop("max_concurrency")
+    _,r = vary("executed config disagrees")
+    r["raw"].update(executed_data_num=630,executed_concurrency=32)
+    _,r = vary("reported plan disagrees")
+    r["raw"]["计划最大并发数(个)"] = 63
+    _,r = vary("duplicate output columns")
+    r["raw"].update({"executed_concurrency":64,"实际配置最大并发数(个)":32})
+    _,r = vary("wrong report identity")
+    r["raw"]["Case ID"] = "unknown"
+    _,r = vary("wrong binding identity")
+    r["baselineBinding"].update(name=r["name"],linkedExecutionName="unrelated")
+    _,r = vary("wrong fingerprint")
+    r["configFingerprint"] = "CFG-bad"
+    s,r = vary("missing original")
+    s["rows"].clear()
+    r["configFingerprint"] = config_fingerprint(s)
+    s,r = vary("ambiguous original")
+    s["rows"].append(deepcopy(s["rows"][0]))
+    r["configFingerprint"] = config_fingerprint(s)
+    s,r = vary("explicit without original")
+    s["rows"].clear()
+    r["configFingerprint"] = config_fingerprint(s)
+    r["raw"].update(executed_data_num=640,executed_concurrency=64)
+    s,r = vary("historical version")
+    s["revisions"] = [{"snapshot":deepcopy(s)}]
+    s["version"] = "1.1"
+    s["rows"][0].update(data_num=999,concurrency=99)
+    sourced = {name:projection(state,config_fingerprint)["records"][0] for name,state in variants.items()}
+    offline = page.evaluate("""variants=>{
+      const saved=DB;
+      try {
+        return Object.fromEntries(Object.entries(variants).map(([name,state])=>{
+          DB=state;return [name,dualOfflineProjection().records[0]];
+        }));
+      } finally {DB=saved;}
+    }""",variants)
+    assert offline==sourced, [key for key in sourced if sourced[key]!=offline[key]]
+    def nc(name):
+        return [sourced[name]["load"][k] for k in ("data_num","concurrency")]
+    for name in ("linked","observed corroborates","historical version"):
+        assert [(c["value"],c["source"]) for c in nc(name)]==[("640","原冻结执行行"),("64","原冻结执行行")]
+        assert sourced[name]["load"]["prefix_num"]["value"]=="1"
+    assert [c["source"] for c in nc("explicit without original")]==["执行报告","执行报告"]
+    for name in ("template only","missing original","ambiguous original"):
+        assert [c["status"] for c in nc(name)]==["unknown","unknown"], nc(name)
+    for name in ("executed config disagrees","wrong report identity"):
+        assert [c["status"] for c in nc(name)]==["conflict","conflict"],nc(name)
+    for name in ("reported plan disagrees","duplicate output columns"):
+        assert nc(name)[1]["status"]=="conflict",nc(name)
+    for name in ("wrong binding identity","wrong fingerprint"):
+        assert sourced[name]["issues"] and "load" not in sourced[name],sourced[name]
+    print("PASS BUG-V1.0.12-01 linked frozen execution, report corroboration, conflicts and offline parity",flush=True)
+
+
 def offline(browser,stack,packet,projection_for_shared):
     server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=ROOT/"dist"))
     base=stack.enter_context(running(server))
@@ -156,6 +233,7 @@ def offline(browser,stack,packet,projection_for_shared):
     assert actual==projection_for_shared, [(a,b) for a,b in zip(actual["records"],projection_for_shared["records"]) if a!=b][:2]
     assert page.locator('[data-dual-work]').count()>0
     assert page.locator('[data-dual-action="pending"]').inner_text()=="负载参数待核 1 条"
+    check_linked_loads(page,packet["workspace"])
     print("PASS offline/public projection parity, old ungoverned workspace and governed workspace",flush=True)
 
 

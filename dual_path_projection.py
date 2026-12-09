@@ -22,6 +22,11 @@ REPORT = {
                      "请求速率", "请求频率", "请求速率(req/s)", "请求频率(req/s)"),
     "prefix_num": ("prefix_num", "前缀数量", "公共前缀数量", "前缀数量(组)", "公共前缀数量(组)"),
 }
+PLANNED = {
+    "data_num": ("planned_total_req", "计划总请求数(个)"),
+    "concurrency": ("planned_concurrency", "计划最大并发数(个)"),
+}
+OBSERVED_LOAD = {"data_num": "total_req", "concurrency": "max_concurrency"}
 PRIVATE = re.compile(r"://|(?:bearer\s+|(?:authorization|password|api[_ -]?key|密码|密钥|令牌)\s*[:=])", re.I)
 
 
@@ -56,14 +61,14 @@ def compact(label):
     return "".join(label.lower().split()).replace("（", "(").replace("）", ")")
 
 
-def reported(raw, field):
-    items = [cell(value, field, "执行报告") for k, value in raw.items() if compact(k) in REPORT.get(field, ())]
+def reported(raw, field, headers=REPORT, source="执行报告"):
+    items = [cell(value, field, source) for k, value in raw.items() if compact(k) in headers.get(field, ())]
     values = [item for item in items if item["status"] != "unknown"]
     if not values:
-        return cell(None, field, "执行报告")
+        return cell(None, field, source)
     first = values[0]
     if any(v["status"] != first["status"] or v["value"] != first["value"] for v in values):
-        return {"value": None, "status": "conflict", "source": "执行报告列冲突"}
+        return conflict(source + "列冲突")
     return first
 
 
@@ -74,7 +79,7 @@ def conflict(source):
 def resolve_frozen(suite, run, binding, fingerprint, hashes):
     raw = run.get("raw") or {}
     if not suite or not run.get("name"):
-        return None, None
+        return None, None, None, "缺少原测试套或运行名称"
     def collect(field, labels, transform):
         values = [run.get(field), *(v for k, v in raw.items() if compact(k) in labels)]
         return {transform(str(v).strip()) for v in values if v is not None and str(v).strip()}
@@ -82,8 +87,10 @@ def resolve_frozen(suite, run, binding, fingerprint, hashes):
     versions = collect("configVersion", ("配置版本", "config_version", "configversion"), version)
     fingerprints = collect("configFingerprint", ("配置指纹", "config_fingerprint", "configfingerprint"), str)
     snapshots = [suite, *(r.get("snapshot") for r in suite.get("revisions", []) if isinstance(r, dict))]
-    if len(versions) > 1 or len(fingerprints) > 1 or (not versions and not fingerprints and len(snapshots) > 1):
-        return None, None
+    if len(versions) > 1 or len(fingerprints) > 1:
+        return None, None, None, "配置版本或指纹证据冲突"
+    if not versions and not fingerprints and len(snapshots) > 1:
+        return None, None, None, "缺少可唯一定位的冻结版本或指纹"
     candidates = []
     for snapshot in snapshots:
         if not isinstance(snapshot, dict) or snapshot.get("id") != suite["id"] or snapshot.get("route") != suite["route"]:
@@ -100,30 +107,74 @@ def resolve_frozen(suite, run, binding, fingerprint, hashes):
                 continue
         candidates.append(snapshot)
     if len(candidates) != 1:
-        return None, None
+        return None, None, None, "冻结版本或指纹无法唯一匹配"
     frozen = candidates[0]
-    rows = [binding] if binding else frozen["rows"]
-    rows = [r for r in rows if r.get("name") == run["name"] or
-            (binding and r.get("linkedExecutionName") == run["name"])]
-    if len(rows) != 1 or (run.get("caseId") and rows[0].get("case_id") != run["caseId"]):
-        return None, None
-    return frozen, rows[0]
+    rows = [r for r in frozen["rows"] if isinstance(r, dict) and r.get("name") == run["name"]
+            and (not run.get("caseId") or r.get("case_id") == run["caseId"])]
+    original = rows[0] if len(rows) == 1 else None
+    problem = "原冻结执行行存在多条匹配" if len(rows) > 1 else "原冻结执行行缺失或 Case 不匹配"
+    if binding:
+        linked = binding.get("linkedExecutionName")
+        if ((linked and linked != run["name"]) or (not linked and binding.get("name") != run["name"])
+                or (run.get("caseId") and binding.get("case_id") != run["caseId"])):
+            return None, None, None, "已有绑定的运行名称或 Case 不匹配"
+    return frozen, binding or original, original, None if original else problem
 
 
-def load_cells(workspace, suite, row, run, binding, published):
+def report_links_to_run(suite, run):
+    route = suite["route"]
+    identity = (
+        (("name", "runtime_name", "运行名称"), (run["name"],)),
+        (("case_id", "caseid", "case id"), (run.get("caseId"),)),
+        (("suite_id", "test_suite_id", "测试套id"), (suite["id"],)),
+        (("route", "profile_route", "测试路径"), (route, {"MA_SERVICE": "MA", "ASCEND_NATIVE": "昇腾"}.get(route))),
+    )
+    for key, value in (run.get("raw") or {}).items():
+        if value is None or not str(value).strip():
+            continue
+        for headers, expected in identity:
+            if compact(key) in headers and str(value).strip() not in expected:
+                return False
+    return True
+
+
+def linked_load(field, original, problem, raw, values, report):
+    """Numbers copied from report statistics only corroborate the original execution row."""
+    if report["status"] not in ("known", "unknown"):
+        return report
+    if not original:
+        return report if report["status"] == "known" else cell(None, field, problem)
+    frozen = cell(original.get(field), field, "原冻结执行行")
+    if frozen["status"] == "known":
+        planned = reported(raw, field, PLANNED, "回填计划")
+        if planned["status"] != "unknown" and planned["value"] != frozen["value"]:
+            return conflict("回填计划与原冻结执行行冲突")
+        if report["status"] == "known" and report["value"] != frozen["value"]:
+            return conflict("执行报告与原冻结执行行冲突")
+        measured = cell(values.get(OBSERVED_LOAD[field]), field, "报告统计")
+        if measured["status"] == "known" and (planned["status"] == "known" or measured["value"] == frozen["value"]):
+            return frozen
+    if report["status"] == "known":
+        return report
+    return cell(None, field, "原冻结执行行缺少有效配置或关联回填证据")
+
+
+def load_cells(workspace, suite, row, run, binding, published, original, problem):
     phase = row.get("phase")
     prefix = "NA" if phase == "纯D" else evidence_prefix(workspace, suite, row, run)
     fields = {}
     source = "已有基线执行绑定" if binding else "冻结执行配置"
     raw, values = run.get("raw") or {}, run.get("values") or {}
+    statistical = binding and ("不属于计划执行档位" in (row.get("origin") or "") or row.get("linkedExecutionName"))
+    linked_report = not statistical or report_links_to_run(suite, run)
     for key in LOAD:
         choice = cell(prefix if key == "prefix_ratio" else row.get(key), key, source)
         report = reported(raw, key)
         if key == "request_rate" and report["status"] == "unknown":
             report = cell(values.get(key), key, "执行报告")
-        statistical = binding and ("不属于计划执行档位" in (row.get("origin") or "") or row.get("linkedExecutionName"))
-        if statistical and key in ("data_num", "concurrency"):
-            choice = report if report["status"] == "known" else cell(None, key, "已有绑定仅有实测统计")
+        if statistical and key in OBSERVED_LOAD:
+            choice = (linked_load(key, original, problem, raw, values, report) if linked_report
+                      else conflict("执行报告与 Run 或冻结配置关联冲突"))
         if report["status"] in ("conflict", "invalid"):
             choice = conflict("执行报告无效或冲突")
         elif choice["status"] == "known" and report["status"] in ("known", "na") and report["value"] != choice["value"]:
@@ -182,13 +233,13 @@ def projection(workspace, fingerprint):
             continue
         binding = run_binding or saved_binding
         try:
-            frozen, row = resolve_frozen(suite, run, binding, fingerprint, hashes)
+            frozen, row, original, problem = resolve_frozen(suite, run, binding, fingerprint, hashes)
         except (ValueError, TypeError, KeyError):
-            frozen, row = None, None
+            frozen, row, original, problem = None, None, None, "冻结配置证据无效"
         if not row:
-            records.append({**base, "issues": ["冻结版本、指纹或执行行无法唯一关联"]})
+            records.append({**base, "issues": [problem]})
             continue
-        cells = load_cells(workspace, frozen, row, run, binding, work)
+        cells = load_cells(workspace, frozen, row, run, binding, work, original, problem)
         observed = {k: display_scalar((run.get("values") or {}).get(k)) for k in OBSERVED}
         base.update(load=cells, issues=[], version=display_scalar(frozen.get("version")), observed=observed,
                     optional={k: display_scalar(frozen["profile"].get(k)) for k in OPTIONAL},

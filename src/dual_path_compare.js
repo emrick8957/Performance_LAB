@@ -28,6 +28,11 @@ const DUAL_REPORT = {
   concurrency:['executed_concurrency','实际配置最大并发数(个)','本次执行配置最大并发数(个)'],
   request_rate:[...BASELINE_RATE_HEADERS], prefix_num:[...BASELINE_COUNT_HEADERS]
 };
+const DUAL_PLANNED = {
+  data_num:['planned_total_req','计划总请求数(个)'],
+  concurrency:['planned_concurrency','计划最大并发数(个)']
+};
+const DUAL_MEASURED_LOAD = {data_num:'total_req',concurrency:'max_concurrency'};
 const DUAL_PATHS = {ma:'MA_SERVICE', native:'ASCEND_NATIVE'};
 const DUAL_NAME = {ma:'MA',native:'昇腾'};
 const DUAL_KIND = {fixed:'固定负载', existing:'已有摸高', final:'自主摸高最终点'};
@@ -80,16 +85,18 @@ function dualCell(value, field, source) {
   return {value:null,status:['','—','-','未知','未采集','待绑定'].includes(text)?'unknown':'invalid',source};
 }
 
-function dualReport(raw,field) {
-  const items=Object.entries(raw).filter(([key])=>DUAL_REPORT[field]?.includes(normHeader8(key)))
-    .map(([,value])=>dualCell(value,field,'执行报告')).filter(item=>item.status!=='unknown');
-  const first=items[0]||dualCell(null,field,'执行报告');
+function dualConflict(source) {return {value:null,status:'conflict',source};}
+
+function dualReport(raw,field,headers=DUAL_REPORT,source='执行报告') {
+  const items=Object.entries(raw).filter(([key])=>headers[field]?.includes(normHeader8(key)))
+    .map(([,value])=>dualCell(value,field,source)).filter(item=>item.status!=='unknown');
+  const first=items[0]||dualCell(null,field,source);
   return items.some(item=>item.value!==first.value||item.status!==first.status)?
-    {value:null,status:'conflict',source:'执行报告列冲突'}:first;
+    dualConflict(source+'列冲突'):first;
 }
 
 function dualFrozen(suite,run,binding,hashes) {
-  if (!suite||!run.name) return [];
+  if (!suite||!run.name) return {problem:'缺少原测试套或运行名称'};
   const raw=Object.entries(run.raw||{});
   const collect=(saved,labels,format)=>new Set([saved,...raw.filter(([k])=>labels.includes(normHeader8(k))).map(([,v])=>v)]
     .map(v=>String(v??'').trim()).filter(Boolean).map(format));
@@ -97,7 +104,8 @@ function dualFrozen(suite,run,binding,hashes) {
   const versions=collect(run.configVersion,['配置版本','config_version','configversion'],version);
   const fingerprints=collect(run.configFingerprint,['配置指纹','config_fingerprint','configfingerprint'],v=>v);
   const snapshots=[suite,...(suite.revisions||[]).map(r=>r?.snapshot)];
-  if (versions.size>1||fingerprints.size>1||(!versions.size&&!fingerprints.size&&snapshots.length>1)) return [];
+  if (versions.size>1||fingerprints.size>1) return {problem:'配置版本或指纹证据冲突'};
+  if (!versions.size&&!fingerprints.size&&snapshots.length>1) return {problem:'缺少可唯一定位的冻结版本或指纹'};
   const matches=snapshots.filter(s=>{
     if (!s||s.id!==suite.id||s.route!==suite.route||!s.profile||!Array.isArray(s.rows)||
         (versions.size&&!versions.has(version(s.version)))) return false;
@@ -105,42 +113,77 @@ function dualFrozen(suite,run,binding,hashes) {
     if (!hashes.has(s)) hashes.set(s,configFingerprint105(s));
     return fingerprints.has(hashes.get(s));
   });
-  if (matches.length!==1) return [];
-  const rows=(binding?[binding]:matches[0].rows).filter(row=>row.name===run.name||
-    (binding&&row.linkedExecutionName===run.name));
-  return rows.length===1&&(!run.caseId||rows[0].case_id===run.caseId)?[matches[0],rows[0]]:[];
+  if (matches.length!==1) return {problem:'冻结版本或指纹无法唯一匹配'};
+  const frozen=matches[0];
+  const rows=frozen.rows.filter(row=>row?.name===run.name&&(!run.caseId||row.case_id===run.caseId));
+  const original=rows.length===1?rows[0]:null;
+  const problem=rows.length>1?'原冻结执行行存在多条匹配':'原冻结执行行缺失或 Case 不匹配';
+  if (binding) {
+    const linked=binding.linkedExecutionName;
+    if ((linked&&linked!==run.name)||(!linked&&binding.name!==run.name)||(run.caseId&&binding.case_id!==run.caseId)) {
+      return {problem:'已有绑定的运行名称或 Case 不匹配'};
+    }
+  }
+  return {frozen,row:binding||original,original,problem:original?null:problem};
 }
 
-function dualOfflineLoad(suite,row,run,binding,work) {
+function dualReportLinks(suite,run) {
+  const identity=[
+    [['name','runtime_name','运行名称'],[run.name]],
+    [['case_id','caseid','case id'],[run.caseId]],
+    [['suite_id','test_suite_id','测试套id'],[suite.id]],
+    [['route','profile_route','测试路径'],[suite.route,routeText(suite.route)]]
+  ];
+  return Object.entries(run.raw||{}).every(([key,value])=>{
+    const supplied=String(value??'').trim(), label=normHeader8(key);
+    return !supplied||identity.every(([headers,expected])=>!headers.includes(label)||expected.includes(supplied));
+  });
+}
+
+function dualLinkedLoad(key,original,problem,raw,values,report) {
+  if (!['known','unknown'].includes(report.status)) return report;
+  if (!original) return report.status==='known'?report:dualCell(null,key,problem);
+  const frozen=dualCell(original[key],key,'原冻结执行行');
+  if (frozen.status==='known') {
+    const planned=dualReport(raw,key,DUAL_PLANNED,'回填计划');
+    if (planned.status!=='unknown'&&planned.value!==frozen.value) return dualConflict('回填计划与原冻结执行行冲突');
+    if (report.status==='known'&&report.value!==frozen.value) return dualConflict('执行报告与原冻结执行行冲突');
+    const measured=dualCell(values[DUAL_MEASURED_LOAD[key]],key,'报告统计');
+    if (measured.status==='known'&&(planned.status==='known'||measured.value===frozen.value)) return frozen;
+  }
+  return report.status==='known'?report:dualCell(null,key,'原冻结执行行缺少有效配置或关联回填证据');
+}
+
+function dualOfflineLoad(suite,row,run,binding,work,original,problem) {
   const raw=run.raw||{}, values=run.values||{}, phase=row.phase;
   const ratio=phase==='纯D'?'NA':prefixRatio(run.prefix_ratio)??frozenPrefixRatio(suite,row)??explicitHistoricalPrefix(raw);
   const source=binding?'已有基线执行绑定':'冻结执行配置';
   const statistical=binding&&(String(row.origin||'').includes('不属于计划执行档位')||row.linkedExecutionName);
-  const conflict=source=>({value:null,status:'conflict',source});
+  const linkedReport=!statistical||dualReportLinks(suite,run);
   return Object.fromEntries(DUAL_LOAD.map(([key])=>{
     let choice=dualCell(key==='prefix_ratio'?ratio:row[key],key,source), report=dualReport(raw,key);
     if (key==='request_rate'&&report.status==='unknown') report=dualCell(values[key],key,'执行报告');
-    if (statistical&&['data_num','concurrency'].includes(key)) {
-      choice=report.status==='known'?report:dualCell(null,key,'已有绑定仅有实测统计');
+    if (statistical&&Object.hasOwn(DUAL_MEASURED_LOAD,key)) {
+      choice=linkedReport?dualLinkedLoad(key,original,problem,raw,values,report):dualConflict('执行报告与 Run 或冻结配置关联冲突');
     }
-    if (['conflict','invalid'].includes(report.status)) choice=conflict('执行报告无效或冲突');
+    if (['conflict','invalid'].includes(report.status)) choice=dualConflict('执行报告无效或冲突');
     else if (choice.status==='known'&&['known','na'].includes(report.status)&&report.value!==choice.value) {
-      choice=conflict('冻结配置与执行报告冲突');
+      choice=dualConflict('冻结配置与执行报告冲突');
     } else if (binding&&['data_num','concurrency','request_rate'].includes(key)&&choice.status==='unknown'&&report.status==='known') {
       choice=report;
     } else if ((binding||run.sourceKey)&&key==='prefix_num'&&choice.status==='unknown'&&['known','na'].includes(report.status)) {
       choice=report;
     }
     if (key==='prefix_ratio'&&(run.prefixConflict||pendingPrefixConflict(suite,run.identity,suite.version)||choice.value!==work[4])) {
-      choice=conflict('公共前缀证据与发布记录不一致');
+      choice=dualConflict('公共前缀证据与发布记录不一致');
     }
     if (choice.status==='na'&&!(phase==='纯D'&&['prefix_ratio','prefix_num'].includes(key))) {
-      choice=conflict('字段适用性待核');
+      choice=dualConflict('字段适用性待核');
     }
     const index=['phase','input_len','output_len'].indexOf(key);
-    if (index!==-1&&choice.value!==work[index+1]) choice=conflict('负载与发布记录不一致');
+    if (index!==-1&&choice.value!==work[index+1]) choice=dualConflict('负载与发布记录不一致');
     const fixedIndex=['data_num','concurrency','request_rate'].indexOf(key);
-    if (work[0]==='fixed'&&fixedIndex!==-1&&choice.value!==work[fixedIndex+5]) choice=conflict('负载与发布记录不一致');
+    if (work[0]==='fixed'&&fixedIndex!==-1&&choice.value!==work[fixedIndex+5]) choice=dualConflict('负载与发布记录不一致');
     return [key,choice];
   }));
 }
@@ -169,9 +212,12 @@ function dualOfflineProjection() {
       return {...record,issues:['两份已有执行绑定冲突']};
     }
     const binding=baselineBinding103(run);
-    const [frozen,row]=dualFrozen(suite,run,binding,hashes);
-    if (!row) return {...record,issues:['冻结版本、指纹或执行行无法唯一关联']};
-    return {...record,load:dualOfflineLoad(frozen,row,run,binding,work),issues:[],version:dualSafe(frozen.version),
+    let resolved;
+    try {resolved=dualFrozen(suite,run,binding,hashes);}
+    catch (_) {resolved={problem:'冻结配置证据无效'};}
+    const {frozen,row,original,problem}=resolved;
+    if (!row) return {...record,issues:[problem]};
+    return {...record,load:dualOfflineLoad(frozen,row,run,binding,work,original,problem),issues:[],version:dualSafe(frozen.version),
       observed:Object.fromEntries(DUAL_OBSERVED.map(([k])=>[k,dualSafe(run.values?.[k])])),
       optional:Object.fromEntries(DUAL_OPTIONAL.map(([k])=>[k,dualSafe(frozen.profile[k])])),
       targets:Object.fromEntries(['ttft','tpot'].map(k=>[k,dualSafe(row[k]??row['ref_'+k])]))};
