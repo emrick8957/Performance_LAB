@@ -107,14 +107,20 @@ function baselineReadConfig(suite, run, snapshots, fingerprints) {
   });
   if (candidates.length !== 1 || !run.name) return unavailable;
   const binding = baselineBinding103(run);
-  const rows = binding ? [binding] : candidates[0].rows || [];
-  const matches = rows.filter(row => row.name === run.name && (!run.caseId || row.case_id === run.caseId));
-  if (matches.length !== 1) return {detail: '冻结记录与运行名称或 Case 无法唯一关联'};
+  const matchesCase = row => !run.caseId || row.case_id === run.caseId;
+  const frozenRows = candidates[0].rows.filter(row => row.name === run.name && matchesCase(row));
+  let row = frozenRows.length === 1 ? frozenRows[0] : null;
+  if (binding) {
+    // Reclassification gives the binding a new name and keeps the original execution name separately.
+    const linked = row && binding.linkedExecutionName === run.name;
+    row = matchesCase(binding) && (binding.name === run.name || linked) ? binding : null;
+  }
+  if (!row) return {detail: '冻结记录与运行名称或 Case 无法唯一关联'};
   const source = binding ? '已有基线绑定' : '冻结执行配置';
   const bindingSource = run.baselineSource || DB.baselineGovernance?.bindings?.[run.id]?.source ||
     baselineEntry103(run)?.baselineSource;
   const detail = [suite.id, '配置 ' + candidates[0].version, run.name, binding && bindingSource].filter(Boolean).join(' · ');
-  return {row: matches[0], source, detail, executedRate: Boolean(binding && baselineLoadText(bindingSource))};
+  return {row, source, detail, executedRate: Boolean(binding && baselineLoadText(bindingSource))};
 }
 
 function baselineLoadEvidence(fact, run, suite, snapshots, fingerprints, sourceFact) {

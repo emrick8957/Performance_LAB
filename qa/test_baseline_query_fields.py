@@ -101,6 +101,10 @@ def read_only_resolution(page):
       current.rows[0].prefix_num=999;
       const runOld={...run,configVersion:'V1.0',configFingerprint:configFingerprint105(older)};
       const resolve=(r=runOld,f=fact,s=[current,older])=>baselineLoadEvidence(f,r,current,s,new Map()).prefixCount;
+      const bound={...older.rows[0],name:'BL-' + run.id,linkedExecutionName:run.name,prefix_num:1};
+      const linkedRun={...runOld,baselineBinding:bound,baselineSource:'QA 已有摸高归类'};
+      const resolveLink=(newBinding,snapshot=older)=>resolve({...linkedRun,configFingerprint:null,
+        baselineBinding:newBinding},fact,[snapshot]);
       try {
         DB={...db,suites:[older],results:[run,{...run,id:'LINK-2',sourceKey:'legacy:7'}]};
         run.sourceKey='legacy:7';
@@ -119,14 +123,22 @@ def read_only_resolution(page):
           wrongName:resolve({...runOld,name:'other'}).status,
           wrongCase:resolve({...runOld,caseId:'other'}).status,
           conflictVersion:resolve({...runOld,raw:{config_version:'1.1'}}).status,
+          linkedCount:resolve(linkedRun).value,
+          linkedZero:resolveLink({...bound,prefix_num:0}).value,
+          wrongLink:resolveLink({...bound,linkedExecutionName:'other'}).status,
+          wrongLinkCase:resolveLink({...bound,case_id:'other'}).status,
+          missingLinkRow:resolveLink(bound,{...older,rows:[]}).status,
+          duplicateLinkRow:resolveLink(bound,{...older,rows:[older.rows[0],older.rows[0]]}).status,
           legacy:legacy.prefixCount, exact:exact.prefixCount, dangling:dangling.prefixCount,
         };
       } finally {DB=db; V7_CACHE=cache;}
     }""")
     assert [result[k] for k in ("historic","justVersion","justHash","exact")] == [0,0,0,0], result
     assert all(result[k] == "unknown" for k in (
-        "unproven","wrongHash","duplicateVersion","malformedSnapshot","wrongSuite","wrongRoute","wrongName","wrongCase","conflictVersion"
+        "unproven","wrongHash","duplicateVersion","malformedSnapshot","wrongSuite","wrongRoute","wrongName","wrongCase",
+        "conflictVersion","wrongLink","wrongLinkCase","missingLinkRow","duplicateLinkRow"
     )), result
+    assert [result["linkedZero"],result["linkedCount"]] == [0,1], result
     assert result["legacy"] is None and result["dangling"] is None, result
     print("PASS AT-08/09/10 historical snapshot, fingerprints, unique identity and binding rules", flush=True)
 
