@@ -312,7 +312,14 @@ def run_navigation(args,result,browser,stack,errors):
     result.pass_("AT06",query)
 
     comparison = compare_receipt(page,ids)
-    assert {key:value for key,value in comparison.items() if key!="pngBytes"} == {
+    # V1.0.13 added a point-level detail payload to the original chart contract.
+    current = deepcopy(comparison)
+    for chart in current["chart"].values():
+        for point in chart["data"]:
+            detail = point.pop("detail")
+            assert detail["rowKey"] in ids and detail["heading"].startswith("#")
+            assert {label for label, _ in detail["fields"]} >= {"请求数 / 最大并发", "前缀数量"}
+    assert {key:value for key,value in current.items() if key!="pngBytes"} == {
         key:value for key,value in old_compare.items() if key!="pngBytes"}
     result.pass_("AT07",comparison)
     result.image(page,"AT07_勾选对比_三列与图表.png")

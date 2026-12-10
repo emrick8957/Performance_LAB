@@ -24,7 +24,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
-APP_VERSION = "V1.0.13"
+APP_VERSION = "V1.0.14"
 LAUNCHER_VERSION = "V1.0.9"
 HOST = "127.0.0.1"
 HEALTH_PATH = "/__performance_lab_health"

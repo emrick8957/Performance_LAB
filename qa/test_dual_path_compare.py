@@ -234,6 +234,34 @@ def offline(browser,stack,packet,projection_for_shared):
     assert page.locator('[data-dual-work]').count()>0
     assert page.locator('[data-dual-action="pending"]').inner_text()=="负载参数待核 1 条"
     check_linked_loads(page,packet["workspace"])
+    boundaries=page.evaluate("""([fixed,native])=>{
+      const records=dualOfflineProjection().records;
+      const a=records.find(r=>r.runId===fixed), b=records.find(r=>r.runId===native);
+      const splits=DUAL_LOAD.map(([key])=>{
+        const other=structuredClone(b); other.load[key].value=key==='phase'?'纯D':'99';
+        return dualGroups({records:[a,other]}).groups.length;
+      });
+      const original=dualGroups({records:[a,b]}).groups[0].records;
+      const ma=structuredClone(original.find(r=>r.side==='ma')), asc=structuredClone(original.find(r=>r.side==='native'));
+      const metric=k=>DUAL_METRICS.find(m=>m.key===k);
+      asc.run.values.qps=0;
+      const denom=dualMetricResult(ma,asc,metric('qps'));
+      ma.run.raw={...ma.run.raw,ttft_p90_scope:'A'};
+      asc.run.raw={...asc.run.raw,ttft_p90_scope:'B'};
+      ma.run.values.ttft_p90=20;asc.run.values.ttft_p90=30;
+      const scope=dualMetricResult(ma,asc,metric('ttft_p90'));
+      ma.kind=asc.kind='final';
+      for(const r of [ma,asc]){
+        r.active.certificate={representative_goodput:3}; r.run.values.joint_slo_rate=.9;
+        r.strategy={mode:'slo',ttft:8,tpot:20,policy:'p',axis:'c',nonAxis:'rate',nonValue:0};
+      }
+      asc.strategy.tpot=50;
+      const slo=['goodput','joint_slo_rate'].map(k=>dualMetricResult(ma,asc,metric(k)).reason);
+      return [splits,denom.difference,scope.reason,slo];
+    }""",[FIXED,NATIVE])
+    assert boundaries[0]==[2]*8 and boundaries[1] is None
+    assert "统计口径" in boundaries[2] and all("门限" in r for r in boundaries[3])
+    print("PASS CT-16/18 all eight grouping keys, denominator zero, scopes and SLO metrics",flush=True)
     print("PASS offline/public projection parity, old ungoverned workspace and governed workspace",flush=True)
 
 
@@ -263,6 +291,12 @@ def shared(browser,stack,folder,store,packet,p):
     guest.route("**/*",route_only)
     visitor=guest.new_page()
     visitor.goto(public+"/?view=compare")
+    assert visitor.evaluate("LAB_SHARED.guest")
+    assert visitor.locator('[data-b7check="metric"]').count()==14
+    for key in ("model","prefixRatio","version"):
+        visitor.locator(f'details[data-b7menu="{key}"] summary').click()
+        visitor.get_by_text("查数据 + 勾选 + 画图",exact=True).click()
+        assert visitor.locator('details.b7multi[open]').count()==0
     visitor.locator('[data-b7="case-compare"]').click()
     assert visitor.locator("[data-dual-work]").count()>0
     visitor.locator("[data-dual-work]").first.check()

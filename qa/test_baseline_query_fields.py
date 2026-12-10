@@ -72,7 +72,7 @@ def old_fixture():
     by_id = {run["id"]: (suite, run) for suite, run in pairs}
     first = by_id["BASE-00"][1]["values"]
     first.update(total_req=700, max_concurrency=70, output_tps_per_card=15.75, output_tps=2126.1,
-                 total_tps=2301.25, e2e_tps_per_card=22, ttft_avg=2126.1, tpot_avg=8.7, e2e=20.1,
+                 total_tps=2301.25, e2e_tps_per_card=22, ttft_avg=2126.1, tpot_avg=8.7, ttft_p90=4800, tpot_p90=32, e2e=20.1,
                  input_token_throughput_avg=25, output_token_throughput_avg=30,
                  prefill_token_throughput=2050, input_tps_per_card=18.4)
     long_suite, long_run = by_id["BASE-02"]
@@ -226,8 +226,9 @@ def verify_chart_states(page):
         fields = assert_tip_load(page, key, "qps")
         assert (fields[RATE], fields[COUNT], fields["请求数 / 最大并发"]) == values, (key, fields)
     pick(page, "DIFFER")
-    expect(page.get_by_text("测试方法不同，暂不生成混合排名或差值")).to_be_visible()
-    assert not page.locator("svg[data-b7-detail-chart]").count()
+    expect(page.locator('[data-compare-notice]')).to_contain_text("测试方法不同")
+    assert page.locator("svg[data-b7-detail-chart]").count()
+    assert assert_tip_load(page, "DIFFER", "qps")[RATE] == "1.8 · 证据冲突"
     page.locator('button[data-b7="cmp-clear"]').click()
     for key in ("BOUND", "DIFFER"):
         pick(page, key)
@@ -249,6 +250,7 @@ def verify_report_charts(page):
     contents = {}
     for view in ("versions", "hardware"):
         page.locator(f'button[data-view="{view}"]').click()
+        assert page.locator('[data-b7sel="report"][data-k="reportMetric"] option').count() == 12
         ids = page.evaluate("""()=>Object.fromEntries(Object.entries(B7.chartDefs)
             .filter(([,chart])=>chart.data.length).map(([id,chart])=>[chart.orientation,id]))""")
         assert sorted(ids) == ["h", "v"], ids
@@ -354,7 +356,8 @@ def verify_chart_interactions(page, previous_png):
     page.keyboard.press("Escape")
     expect(page.locator("#overlay")).to_be_hidden()
     page.set_viewport_size({"width": 1440, "height": 940})
-    selected = page.evaluate("V7METRICS.map(([key])=>key)")
+    selected = page.locator('[data-b7check="metric"]').evaluate_all("els=>els.map(el=>el.dataset.value)")
+    assert selected == "perout out total pertotal ttft ttft90 tpot tpot90 time qps reqIn reqOut prefill perin".split()
     for metric in selected:
         select_metric(page, metric)
         label = chart_label(page, metric, "BASE-00")
@@ -365,7 +368,6 @@ def verify_chart_interactions(page, previous_png):
           return [def.title,def.unit,def.data[0].value];
         }""", metric)
         assert tip_fields(page)[name] == f"{value:,.2f}".rstrip("0").rstrip(".") + " " + unit
-    assert len(selected) == 12
     page.locator('button[data-b7="compare-reset"]').evaluate("button=>button.click()")
     expect(tip).to_be_hidden()
     expect(page.locator("svg[data-b7-detail-chart]")).to_have_count(0)
@@ -548,6 +550,29 @@ def test_shared(browser, stack, folder):
             assert rows[repeats[1]["id"]]["prefix"]==32
             assert len({item["dataType"] for item in rows.values()})==3
             verify_shared_chart(page, base)
+            assert page.goto(base+"/?view=compare").ok
+            select_metric(page, "qps")
+            # Exercise the chart's defensive branch with an inconsistent read projection.
+            # The normal publication workflow already excludes this process from the table.
+            guarded=page.evaluate("""()=>{
+              const process={...v7rows()[0],r:{__result:'QA-unpublished-process'}};
+              const prior=compareMethod9;
+              try {
+                compareMethod9=row=>row===process.r?'slo_process':prior(row);
+                return v7compareCharts([process,v7rows()[1]]);
+              } finally {compareMethod9=prior;}
+            }""")
+            assert '摸高过程仅用于轨迹分析' in guarded and 'data-compare-metric' not in guarded
+            for earlier in ("SHARED", "EXTERNAL"):
+                page.locator('[data-b7="cmp-clear"]').click()
+                pick(page, earlier)
+                pick(page, repeats[1]["id"])
+                expect(page.locator('[data-compare-notice]')).to_contain_text("测试方法不同")
+                assert page.locator('#chart-cmp-qps [data-b7-detail-label]').count()==2
+                pick(page, "EXTERNAL" if earlier=="SHARED" else "SHARED")
+                assert page.locator('#chart-cmp-qps [data-b7-detail-label]').count()==3
+                assert page.locator('[data-compare-metric="qps"] thead th').count()==4
+            print("PASS CT-02/04 real published fixed/existing/final combinations",flush=True)
         assert page.goto(admin+"/admin.html").ok
         assert page.evaluate("LC_ADMIN && LAB_SHARED.mode==='admin'")
         assert len(page.evaluate("v7rows()"))==4
