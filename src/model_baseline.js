@@ -209,8 +209,12 @@ function baselineCsvValue(row, key) {
   return row[key] ?? '';
 }
 
+function compareRequestConcurrency(row) {
+  return compareValue(row.n) + ' / ' + compareValue(row.c);
+}
+
 function compareRecords(facts) {
-  return facts.map(fact => ({...fact, requestConcurrency:compareValue(fact.n) + ' / ' + compareValue(fact.c)}));
+  return facts.map(fact => ({...fact, requestConcurrency: compareRequestConcurrency(fact)}));
 }
 
 const V7METRICS=[['perout',M8.output_tps_per_card.label,M8.output_tps_per_card.unit,1],['out','输出吞吐','tps',1],['total','E2E吞吐','tps',1],['pertotal',M8.e2e_tps_per_card.label,M8.e2e_tps_per_card.unit,1],['ttft','TTFT平均','ms',-1],['tpot','TPOT平均','ms',-1],['time','E2E时间','s',-1],['qps','QPS','req/s',1],...METRICS8.filter(m=>['input_token_throughput_avg','output_token_throughput_avg','prefill_token_throughput','input_tps_per_card'].includes(m.key)).map(m=>[m.baseKey,m.label,m.unit,1])];
@@ -254,10 +258,264 @@ function v7cmpRows(){return compareRecords(v7rows()).filter(r=>V7MULTI.every(([,
 function v7labelRow(r){return `${v7disp(r.device)} ${v7disp(r.version)} ${v7disp(r.scene)} ${v7short(r.input)}/${v7short(r.output)} ${v7disp(r.cards)}卡 前缀 ${showPrefixRatio(r.prefixRatio,r.phase)} · ${v7route(r)}`}
 function v7scenario(r){return `${v7short(r.input)}/${v7short(r.output)} @${v7disp(r.tpot)}ms, 前缀 ${showPrefixRatio(r.prefixRatio,r.phase)}`}
 function v7chart(id,title,unit,data,orientation='v'){let safeData=data.filter(d=>v7n(d.value)!==null&&Number(d.value)>=0);B7.chartDefs[id]={title,unit,data:safeData,orientation};if(!safeData.length)return `<div class="b7chartbox"><h3>${esc(title)}</h3><div class="b7empty">该指标没有可用的原始数值；不补0、不按卡数推算。</div></div>`;let z=B7.zoom[id]||{x:100,y:100};return `<div class="b7chartbox"><h3>${esc(title)}</h3><div class="b7chartcontrols"><span>横向</span><input type="range" min="80" max="180" step="10" value="${z.x}" data-b7zoom="x" data-chart="${esc(id)}"><span id="zx-${id}">${z.x}%</span><span>纵向</span><input type="range" min="70" max="180" step="10" value="${z.y}" data-b7zoom="y" data-chart="${esc(id)}"><span id="zy-${id}">${z.y}%</span>${v7btn('↻ 重置','zoom-reset',`data-key="${id}"`)}<span style="flex:1"></span>${v7btn('↓ 导出 PNG','png',`data-key="${id}"`)}</div><div class="b7chartviewport" id="chart-${id}">${v7svg(id)}</div></div>`}
-function v7svg(id){let a=B7.chartDefs[id];if(!a)return '';let z=B7.zoom[id]||{x:100,y:100},d=a.data,hor=a.orientation==='h',w=Math.max(hor?780:640,hor?780:d.length*120)*z.x/100,h=(hor?Math.max(210,62+24*d.length):320)*z.y/100,L=hor?215:70,R=hor?75:20,T=34,B=hor?32:68,max=Math.max(1,...d.map(x=>Number(x.value)))*1.14,axisW=w-L-R,axisH=h-T-B;let f=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:2});let s=`<svg class="b7chart" xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(a.title)}" style="font-family:Arial,'Microsoft YaHei',sans-serif;font-size:11px"><rect width="100%" height="100%" fill="#fff"/><text x="${L}" y="19" fill="#66727f" font-size="12">${esc(a.unit)}</text>`;for(let i=0;i<=5;i++){let val=max*i/5;if(hor){let x=L+axisW*i/5;s+=`<line x1="${x}" y1="${T}" x2="${x}" y2="${h-B}" stroke="#edf0f3"/><text x="${x}" y="${h-B+18}" text-anchor="middle" fill="#697580">${f(val)}</text>`}else{let y=h-B-axisH*i/5;s+=`<line x1="${L}" y1="${y}" x2="${w-R}" y2="${y}" stroke="#edf0f3"/><text x="${L-9}" y="${y+4}" text-anchor="end" fill="#697580">${f(val)}</text>`}}d.forEach((r,i)=>{let val=Number(r.value),lab=r.label||'',co=r.color||'#4969ad';if(hor){let dy=axisH/d.length,y=T+i*dy+dy*.15,bh=Math.max(5,dy*.65),bw=axisW*val/max;s+=`<text x="${L-8}" y="${y+bh*.75}" text-anchor="end" fill="#45515d"><title>${esc(lab)}</title>${esc(lab.length>33?lab.slice(0,31)+'…':lab)}</text><rect x="${L}" y="${y}" width="${Math.max(0,bw)}" height="${bh}" rx="2" fill="${co}"><title>${esc(lab)}: ${f(val)} ${esc(a.unit)}</title></rect><text x="${L+bw+5}" y="${y+bh*.75}" fill="#37414e">${f(val)}</text>`}else{let dx=axisW/d.length,bw=Math.min(52,dx*.44),x=L+i*dx+(dx-bw)/2,bh=axisH*val/max,y=h-B-bh;s+=`<rect x="${x}" y="${y}" width="${bw}" height="${Math.max(0,bh)}" rx="2" fill="${co}"><title>${esc(lab)}: ${f(val)} ${esc(a.unit)}</title></rect><text x="${x+bw/2}" y="${y-7}" text-anchor="middle" fill="#37414e">${f(val)}</text><text x="${x+bw/2}" y="${h-B+18}" text-anchor="middle" fill="#596574" font-size="10"><title>${esc(lab)}</title>${esc(lab.length>19?lab.slice(0,17)+'…':lab)}</text>`}});return s+'</svg>'}
+function v7chartNumber(value) {
+  return Number(value).toLocaleString('en-US', {maximumFractionDigits: 2});
+}
+
+function v7compareChartDetail(row, index) {
+  return {
+    rowKey: String(row.key),
+    heading: `#${index + 1} ${v7disp(row.device)} · ${v7disp(row.version)}`,
+    scene: `${v7disp(row.scene)} · 卡数 ${v7disp(row.cards)}`,
+    path: v7route(row),
+    fields: [
+      ['输入 / 输出', `${v7short(row.input)} / ${v7short(row.output)}`],
+      [PREFIX_LABEL, showPrefixRatio(row.prefixRatio, row.phase)],
+      ['请求数 / 最大并发', compareRequestConcurrency(row)],
+      [M8.request_rate.header, baselineLoadDisplay(row.loadEvidence.rate)],
+      ['前缀数量', baselineLoadDisplay(row.loadEvidence.prefixCount)]
+    ]
+  };
+}
+
+function v7chartDetailMetric(chart, point) {
+  return [chart.title, [v7chartNumber(point.value), chart.unit].filter(Boolean).join(' ')];
+}
+
+function v7chartDetailText(chart, point) {
+  const {heading, scene, path, fields} = point.detail;
+  return [heading, scene, '测试路径 ' + path,
+    ...[...fields, v7chartDetailMetric(chart, point)].map(([name, value]) => name + ' ' + value)].join('，');
+}
+
+function v7svg(id) {
+  const chart = B7.chartDefs[id];
+  if (!chart) return '';
+  const zoom = B7.zoom[id] || {x: 100, y: 100};
+  const points = chart.data;
+  const horizontal = chart.orientation === 'h';
+  const width = Math.max(horizontal ? 780 : 640, horizontal ? 780 : points.length * 120) * zoom.x / 100;
+  const height = (horizontal ? Math.max(210, 62 + 24 * points.length) : 320) * zoom.y / 100;
+  const left = horizontal ? 215 : 70, right = horizontal ? 75 : 20;
+  const top = 34, bottom = horizontal ? 32 : 68;
+  const plotWidth = width - left - right, plotHeight = height - top - bottom;
+  const max = Math.max(1, ...points.map(point => Number(point.value))) * 1.14;
+  const interactive = points.some(point => point.detail);
+  let svg = `<svg class="b7chart" xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="${interactive ? 'group' : 'img'}" aria-label="${esc(chart.title)}"${interactive ? ` data-b7-detail-chart="${esc(id)}"` : ''} style="font-family:Arial,'Microsoft YaHei',sans-serif;font-size:11px"><rect width="100%" height="100%" fill="#fff"/><text x="${left}" y="19" fill="#66727f" font-size="12">${esc(chart.unit)}</text>`;
+  for (let i = 0; i <= 5; i++) {
+    const tick = v7chartNumber(max * i / 5);
+    if (horizontal) {
+      const x = left + plotWidth * i / 5;
+      svg += `<line x1="${x}" y1="${top}" x2="${x}" y2="${height - bottom}" stroke="#edf0f3"/><text x="${x}" y="${height - bottom + 18}" text-anchor="middle" fill="#697580">${tick}</text>`;
+    } else {
+      const y = height - bottom - plotHeight * i / 5;
+      svg += `<line x1="${left}" y1="${y}" x2="${width - right}" y2="${y}" stroke="#edf0f3"/><text x="${left - 9}" y="${y + 4}" text-anchor="end" fill="#697580">${tick}</text>`;
+    }
+  }
+  points.forEach((point, index) => {
+    const value = Number(point.value);
+    const formatted = v7chartNumber(value);
+    const label = point.label || '';
+    const color = point.color || '#4969ad';
+    const pointAttr = point.detail ? ` data-b7-point="${index}" data-b7-point-key="${esc(point.detail.rowKey)}"` : '';
+    const bar = geometry => `<rect ${geometry} rx="2" fill="${color}"${pointAttr}${point.detail ? ' aria-hidden="true"/>' :
+      `><title>${esc(label)}: ${formatted} ${esc(chart.unit)}</title></rect>`}`;
+    const category = (geometry, length, cutoff, hitArea) => {
+      const short = esc(label.length > length ? label.slice(0, cutoff) + '…' : label);
+      if (!point.detail) return `<text ${geometry}><title>${esc(label)}</title>${short}</text>`;
+      return `<g${pointAttr} data-b7-detail-label tabindex="0" role="button" aria-label="${esc(v7chartDetailText(chart, point))}"><rect ${hitArea} fill="transparent"/><text ${geometry} pointer-events="none" aria-hidden="true">${short}</text></g>`;
+    };
+    if (horizontal) {
+      const step = plotHeight / points.length;
+      const rowTop = top + index * step;
+      const y = rowTop + step * .15;
+      const barHeight = Math.max(5, step * .65);
+      const barWidth = plotWidth * value / max;
+      svg += category(`x="${left - 8}" y="${y + barHeight * .75}" text-anchor="end" fill="#45515d"`,
+        33, 31, `x="2" y="${rowTop}" width="${left - 4}" height="${step}"`);
+      svg += bar(`x="${left}" y="${y}" width="${Math.max(0, barWidth)}" height="${barHeight}"`);
+      svg += `<text x="${left + barWidth + 5}" y="${y + barHeight * .75}" fill="#37414e">${formatted}</text>`;
+    } else {
+      const step = plotWidth / points.length;
+      const barWidth = Math.min(52, step * .44);
+      const x = left + index * step + (step - barWidth) / 2;
+      const barHeight = plotHeight * value / max;
+      const y = height - bottom - barHeight;
+      const axisY = height - bottom;
+      const hitWidth = Math.min(step - 2, 190);
+      svg += bar(`x="${x}" y="${y}" width="${barWidth}" height="${Math.max(0, barHeight)}"`);
+      svg += `<text x="${x + barWidth / 2}" y="${y - 7}" text-anchor="middle" fill="#37414e">${formatted}</text>`;
+      svg += category(`x="${x + barWidth / 2}" y="${axisY + 18}" text-anchor="middle" fill="#596574" font-size="10"`,
+        19, 17, `x="${x + (barWidth - hitWidth) / 2}" y="${axisY + 4}" width="${hitWidth}" height="22"`);
+    }
+  });
+  return svg + '</svg>';
+}
+
+const V7_CHART_TIP = {
+  element: null, point: null, pointer: null, focus: null, frame: 0, drawerFocus: null,
+  width: 0, height: 0
+};
+
+function v7chartTipTarget(element) {
+  return element instanceof Element ? element.closest('[data-b7-point]') : null;
+}
+
+function v7chartPoint(target) {
+  const svg = target?.closest('[data-b7-detail-chart]');
+  const chart = B7.chartDefs[svg?.dataset.b7DetailChart];
+  const point = chart?.data[target?.dataset.b7Point];
+  return target?.isConnected && point?.detail?.rowKey === target.dataset.b7PointKey ? {chart, point} : null;
+}
+
+function v7chartDetailContent(chart, point) {
+  const {heading, scene, path, fields} = point.detail;
+  const metrics = [...fields, v7chartDetailMetric(chart, point)];
+  return `<div class="b7-point-title">${esc(heading)}</div><div class="b7-point-meta"><span>${esc(scene)}</span><span class="b7-point-path">${esc(path)}</span></div><dl class="b7-point-fields">${metrics.map(([label, value], index) =>
+    `<div${index === 2 || index === metrics.length - 1 ? ' class="b7-point-wide"' : ''}><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`
+  ).join('')}</dl>`;
+}
+
+function v7hideChartTip() {
+  const state = V7_CHART_TIP;
+  if (state.frame) cancelAnimationFrame(state.frame);
+  state.frame = 0;
+  state.point = state.pointer = state.focus = null;
+  if (state.element) state.element.hidden = true;
+}
+
+function v7chartTipBounds(target, width, height) {
+  const anchor = (target.querySelector('rect') || target).getBoundingClientRect();
+  const viewport = target.closest('.b7chartviewport');
+  const clip = viewport.getBoundingClientRect();
+  const left = Math.max(0, clip.left + viewport.clientLeft, anchor.left);
+  const top = Math.max(0, clip.top + viewport.clientTop, anchor.top);
+  const right = Math.min(width, clip.left + viewport.clientLeft + viewport.clientWidth, anchor.right);
+  const bottom = Math.min(height, clip.top + viewport.clientTop + viewport.clientHeight, anchor.bottom);
+  return right > left && bottom > top ? {left, right, top, bottom} : null;
+}
+
+function v7positionChartTip(tip, anchor, width, height) {
+  const margin = 8, gap = 10;
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  const clampX = x => Math.max(margin, Math.min(x, width - w - margin));
+  const clampY = y => Math.max(margin, Math.min(y, height - h - margin));
+  const x = (anchor.left + anchor.right - w) / 2, y = (anchor.top + anchor.bottom - h) / 2;
+  const candidates = [
+    [anchor.right + gap, clampY(y)], [anchor.left - gap - w, clampY(y)],
+    [clampX(x), anchor.top - gap - h], [clampX(x), anchor.bottom + gap]
+  ];
+  const fits = ([x, y]) => x >= margin && x + w <= width - margin && y >= margin && y + h <= height - margin;
+  const overlap = ([x, y]) => Math.max(0, Math.min(x + w, anchor.right) - Math.max(x, anchor.left)) *
+    Math.max(0, Math.min(y + h, anchor.bottom) - Math.max(y, anchor.top));
+  const [left, top] = candidates.find(fits) || candidates.map(([x, y]) => [clampX(x), clampY(y)])
+    .reduce((best, next) => overlap(next) < overlap(best) ? next : best);
+  tip.style.left = left + 'px';
+  tip.style.top = top + 'px';
+}
+
+function v7updateChartTip() {
+  const state = V7_CHART_TIP;
+  const target = state.pointer || state.focus;
+  const resolved = v7chartPoint(target);
+  const {clientWidth, clientHeight} = document.documentElement;
+  const bounds = resolved && v7chartTipBounds(target, clientWidth, clientHeight);
+  if (!bounds || $('overlay').classList.contains('open')) {
+    if (state.element) state.element.hidden = true;
+    return;
+  }
+  const {chart, point} = resolved;
+  if (!state.element) {
+    state.element = document.createElement('div');
+    state.element.className = 'b7-point-tooltip';
+    // The focusable label carries the complete accessible name.
+    state.element.setAttribute('aria-hidden', 'true');
+    document.body.append(state.element);
+  }
+  const tip = state.element;
+  tip.hidden = false;
+  if (state.point !== point || state.width !== clientWidth || state.height !== clientHeight) {
+    tip.innerHTML = v7chartDetailContent(chart, point);
+    if (tip.offsetHeight > clientHeight - 16) tip.textContent = '点击坐标标签或按 Enter 查看完整详情';
+    state.point = point;
+    state.width = clientWidth;
+    state.height = clientHeight;
+  }
+  v7positionChartTip(tip, bounds, clientWidth, clientHeight);
+}
+
+function v7openChartDetail(target) {
+  const resolved = v7chartPoint(target);
+  if (!resolved) return;
+  const {chart, point} = resolved;
+  v7hideChartTip();
+  V7_CHART_TIP.drawerFocus = target;
+  openDrawer('基线对比详情', '', `<div class="b7-point-details">${v7chartDetailContent(chart, point)}</div>`);
+}
+
+const v7CloseChartDrawer = closeDrawer;
+closeDrawer = function () {
+  const target = V7_CHART_TIP.drawerFocus;
+  V7_CHART_TIP.drawerFocus = null;
+  v7CloseChartDrawer();
+  if (target?.isConnected) {
+    target.focus({preventScroll: true});
+    v7hideChartTip();
+  }
+};
+
+document.addEventListener('pointerover', event => {
+  const target = v7chartTipTarget(event.target);
+  if (event.pointerType === 'touch' || !target || target === V7_CHART_TIP.pointer) return;
+  V7_CHART_TIP.pointer = target;
+  v7updateChartTip();
+});
+document.addEventListener('pointerout', event => {
+  const from = v7chartTipTarget(event.target);
+  if (!from || from !== V7_CHART_TIP.pointer) return;
+  const to = v7chartTipTarget(event.relatedTarget);
+  if (from === to) return;
+  V7_CHART_TIP.pointer = to;
+  v7updateChartTip();
+});
+document.addEventListener('focusin', event => {
+  const target = v7chartTipTarget(event.target);
+  if (!target?.matches('[data-b7-detail-label]:focus-visible')) return;
+  V7_CHART_TIP.pointer = null;
+  V7_CHART_TIP.focus = target;
+  v7updateChartTip();
+});
+document.addEventListener('focusout', event => {
+  if (event.target !== V7_CHART_TIP.focus) return;
+  V7_CHART_TIP.focus = null;
+  v7updateChartTip();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') v7hideChartTip();
+  if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof Element && event.target.matches('[data-b7-detail-label]')) {
+    event.preventDefault();
+    if (!event.repeat) v7openChartDetail(event.target);
+  }
+});
+document.addEventListener('click', event => {
+  const target = v7chartTipTarget(event.target);
+  if (target?.hasAttribute('data-b7-detail-label')) v7openChartDetail(target);
+});
+function v7chartViewportChanged() {
+  const state = V7_CHART_TIP;
+  if (state.frame || (!state.pointer && !state.focus)) return;
+  state.frame = requestAnimationFrame(() => {
+    state.frame = 0;
+    if (state.pointer && !state.pointer.matches(':hover')) state.pointer = null;
+    v7updateChartTip();
+  });
+}
+document.addEventListener('scroll', v7chartViewportChanged, {capture: true, passive: true});
+window.addEventListener('resize', v7chartViewportChanged);
+window.addEventListener('blur', v7hideChartTip);
 function v7exportPNG(id){let svg=$('chart-'+id)?.querySelector('svg');if(!svg)return;let src=new XMLSerializer().serializeToString(svg),url=URL.createObjectURL(new Blob([src],{type:'image/svg+xml;charset=utf-8'})),img=new Image();img.onload=()=>{let can=document.createElement('canvas');can.width=Number(svg.getAttribute('width'))*2;can.height=Number(svg.getAttribute('height'))*2;let c=can.getContext('2d');c.fillStyle='white';c.fillRect(0,0,can.width,can.height);c.drawImage(img,0,0,can.width,can.height);URL.revokeObjectURL(url);can.toBlob(blob=>{if(!blob)return;download(fileSafe('图表_'+B7.chartDefs[id].title)+'.png',blob,'image/png')},'image/png')};img.onerror=()=>{URL.revokeObjectURL(url);toast('图表导出失败')};img.src=url}
 function v7compare(){let rs=v7cmpRows(),chosen=v7rows().filter(r=>B7.picked.has(r.key));let pages=Math.max(1,Math.ceil(rs.length/50));B7.cmpPage=Math.min(Math.max(B7.cmpPage,1),pages);let pg=rs.slice((B7.cmpPage-1)*50,B7.cmpPage*50);return `<section class="b7card"><div class="b7title"><div><strong>查数据 + 勾选 + 画图</strong><span class="b7mut" style="margin-left:9px">多维筛选、勾选任意记录、自动生成图表</span></div>${v7btn('双路径对比 ›','case-compare')}</div><div class="b7filter">${V7MULTI.map(([l,k])=>v7multi(l,k,v7cmpOptions(k))).join('')}${v7btn('↻ 一键清空','compare-reset')}</div></section><section class="b7card flush"><div class="b7tablehead"><b>共 ${rs.length} 条 · 已选 ${chosen.length} 条</b><div class="b7pager">${v7btn('‹','cmp-prev',B7.cmpPage===1?'disabled':'')}<span>${B7.cmpPage} / ${pages} 页</span>${v7btn('›','cmp-next',B7.cmpPage===pages?'disabled':'')}${v7btn('选当前页','cmp-select-page')}${v7btn('清除勾选','cmp-clear')}</div></div>${v7table(pg,V7_COMPARE_FIELDS,{check:true,max:'390px'})}</section><section class="b7card"><div class="b7title"><strong>吞吐图指标（可多选）</strong><span class="b7mut">红色为当前指标较优值；仅描述原始数据差异</span></div><div class="b7filter">${V7METRICS.map(([k,l,u])=>`<label class="b7checkbox"><input type="checkbox" data-b7check="metric" data-value="${k}" ${B7.metrics.includes(k)?'checked':''}>${esc(l)}</label>`).join('')}</div><div class="b7selectedchips" style="margin-top:12px">${chosen.map((r,i)=>`<button data-b7="unpick" data-key="${esc(r.key)}" title="${esc(v7labelRow(r))}">#${i+1} ${esc(r.model)} ${esc(v7short(r.input))} ${esc(v7route(r))} ×</button>`).join('')}</div>${chosen.length<2?'<div class="b7empty"><strong>请勾选至少两条记录</strong>可跨软件版本、设备及测试路径勾选。未选择MA记录时不生成MA对比值。</div>':v7compareCharts(chosen)}</section><div class="b7note">数据比较不等于归因。模型权重、量化、输入输出、缓存构造、SLO、部署及测试路径不同的记录仅供参考；理论值不等于实测。按相同执行负载对比请打开双路径对比。</div>`}
-function v7compareCharts(chosen){let method=new Set(chosen.map(r=>compareMethod9(r.r)));if(method.has('slo_process'))return '<div class="b7empty">摸高过程仅用于轨迹分析，不进入性能基线排名。请在测试结果工作台查看过程轨迹。</div>';if(method.size>1)return '<div class="b7empty"><strong>测试方法不同，暂不生成混合排名或差值</strong>请按场景筛选同类结果。固定负载、已有摸高基线与自主摸高最终基线分别比较。</div>';if([...method].some(m=>m.startsWith('slo'))&&new Set(chosen.map(r=>r.scene)).size>1)return '<div class="b7empty"><strong>SLO性能目标不同</strong>低时延、高吞吐、纯P及自定义SLO需分别比较，请筛选同一场景。</div>';let result='';for(let k of B7.metrics){let m=V7METRICS.find(a=>a[0]===k);if(!m)continue;let nums=chosen.map(r=>v7n(r[k])).filter(n=>n!==null),best=nums.length?(m[3]===1?Math.max(...nums):Math.min(...nums)):null;let vals=chosen.map((r,i)=>({label:`#${i+1} ${v7labelRow(r)}`,value:v7n(r[k]),color:v7n(r[k])===best?'#a51f30':'#476bb6'}));let cols=chosen.map((r,i)=>`<th title="${esc(v7labelRow(r))}">#${i+1} ${esc(r.device)} ${esc(r.version)} · ${esc(v7route(r))}</th>`).join('');let diff=chosen.length===2&&v7n(chosen[0][k])!==null&&v7n(chosen[0][k])!==0&&v7n(chosen[1][k])!==null?(100*(v7n(chosen[1][k])/v7n(chosen[0][k])-1)).toFixed(1)+'%':'—';result+=`<div style="margin:18px 0 8px;font-weight:600">${m[1]}对比 (${m[2]})</div><div class="b7scroll"><table class="b7table"><thead><tr><th>指标</th>${cols}${chosen.length===2?'<th>#2 相对 #1</th>':''}</tr></thead><tbody><tr><td>${m[1]}</td>${chosen.map(r=>`<td class="${v7n(r[k])===best&&best!==null?'b7better':''}">${esc(v7disp(r[k]))}</td>`).join('')}${chosen.length===2?`<td>${esc(diff)}</td>`:''}</tr><tr><td>最大并发</td>${chosen.map(r=>`<td>${esc(v7disp(r.c))}</td>`).join('')}${chosen.length===2?'<td>—</td>':''}</tr><tr><td>数据性质</td>${chosen.map(r=>`<td>${esc(r.theory?'理论计算':r.status)}</td>`).join('')}${chosen.length===2?'<td>—</td>':''}</tr></tbody></table></div>${v7chart('cmp-'+k,m[1],m[2],vals)}`;}return result||'<div class="b7empty">请选择至少一个图表指标</div>'}
+function v7compareCharts(chosen){let method=new Set(chosen.map(r=>compareMethod9(r.r)));if(method.has('slo_process'))return '<div class="b7empty">摸高过程仅用于轨迹分析，不进入性能基线排名。请在测试结果工作台查看过程轨迹。</div>';if(method.size>1)return '<div class="b7empty"><strong>测试方法不同，暂不生成混合排名或差值</strong>请按场景筛选同类结果。固定负载、已有摸高基线与自主摸高最终基线分别比较。</div>';if([...method].some(m=>m.startsWith('slo'))&&new Set(chosen.map(r=>r.scene)).size>1)return '<div class="b7empty"><strong>SLO性能目标不同</strong>低时延、高吞吐、纯P及自定义SLO需分别比较，请筛选同一场景。</div>';const details=chosen.map(v7compareChartDetail);let result='';for(let k of B7.metrics){let m=V7METRICS.find(a=>a[0]===k);if(!m)continue;let nums=chosen.map(r=>v7n(r[k])).filter(n=>n!==null),best=nums.length?(m[3]===1?Math.max(...nums):Math.min(...nums)):null;let vals=chosen.map((r,i)=>({label:`#${i+1} ${v7labelRow(r)}`,value:v7n(r[k]),color:v7n(r[k])===best?'#a51f30':'#476bb6',detail:details[i]}));let cols=chosen.map((r,i)=>`<th title="${esc(v7labelRow(r))}">#${i+1} ${esc(r.device)} ${esc(r.version)} · ${esc(v7route(r))}</th>`).join('');let diff=chosen.length===2&&v7n(chosen[0][k])!==null&&v7n(chosen[0][k])!==0&&v7n(chosen[1][k])!==null?(100*(v7n(chosen[1][k])/v7n(chosen[0][k])-1)).toFixed(1)+'%':'—';result+=`<div style="margin:18px 0 8px;font-weight:600">${m[1]}对比 (${m[2]})</div><div class="b7scroll"><table class="b7table"><thead><tr><th>指标</th>${cols}${chosen.length===2?'<th>#2 相对 #1</th>':''}</tr></thead><tbody><tr><td>${m[1]}</td>${chosen.map(r=>`<td class="${v7n(r[k])===best&&best!==null?'b7better':''}">${esc(v7disp(r[k]))}</td>`).join('')}${chosen.length===2?`<td>${esc(diff)}</td>`:''}</tr><tr><td>最大并发</td>${chosen.map(r=>`<td>${esc(v7disp(r.c))}</td>`).join('')}${chosen.length===2?'<td>—</td>':''}</tr><tr><td>数据性质</td>${chosen.map(r=>`<td>${esc(r.theory?'理论计算':r.status)}</td>`).join('')}${chosen.length===2?'<td>—</td>':''}</tr></tbody></table></div>${v7chart('cmp-'+k,m[1],m[2],vals)}`;}return result||'<div class="b7empty">请选择至少一个图表指标</div>'}
 function v7reportRows(type){let rs=v7rows();return rs.filter(r=>(type==='version'?String(r.version)===B7.version:r.device===B7.hw)&&(!B7.reportPath||r.path===B7.reportPath)&&(!B7.reportModel||r.model===B7.reportModel)&&(!B7.reportScene||r.scene===B7.reportScene)&&(B7.showTheory||!r.theory))}
 function v7chartModels(rs,prefix,scene,k='perout'){let m=V7METRICS.find(a=>a[0]===k)||V7METRICS[0];let ms=v7opts(rs,'model');return ms.map((model,i)=>{let a=rs.filter(r=>r.model===model&&v7n(r[k])!==null&&(!scene||r.scene===scene));if(!a.length)return '';a.sort((a,b)=>m[3]*(v7n(b[k])-v7n(a[k])));let devs=v7opts(a,'device');return `<section class="b7card"><div class="b7title"><strong>${esc(model)}</strong><span class="b7mut">${a.length} 个 case · ${esc(m[1])}（${m[2]}）· 由优至劣</span></div><div class="b7legend">${devs.map(d=>`<span><i style="background:${v7color(d)}"></i>${esc(d)}</span>`).join('')}</div>${v7chart(prefix+'-'+i,`${model} · ${scene||'全部场景'} · ${m[1]}`,m[2],a.map(r=>({label:v7scenario(r),value:v7n(r[k]),color:v7color(r.device)})),'h')}</section>`}).join('')}
 function v7detailGroups(rs,prefix){let ms=v7opts(rs,'model'),m=V7METRICS.find(x=>x[0]===B7.reportMetric)||V7METRICS[0];return ms.map((model,i)=>{let a=rs.filter(r=>r.model===model),devs=v7opts(a,'device');return `<details class="b7accordion" data-b7accordion="${esc(model)}" ${B7.openModels.has(model)?'open':''}><summary><span>${esc(model)} <span class="b7mut">${devs.length} 种设备 · ${a.length} 条记录</span></span><span class="b7mut">${esc(devs.join(' / '))}</span></summary><div>${devs.map((d,j)=>{let x=a.filter(r=>r.device===d),n=x.filter(r=>v7n(r[m[0]])!==null);return `<div class="b7subhead">${esc(d)} <span class="b7mut">${x.length} 条</span></div>${v7chart(prefix+'-det-'+i+'-'+j,`${d} · ${m[1]}`,m[2],n.map(r=>({label:v7scenario(r),value:v7n(r[m[0]]),color:v7color(d)})))}<div class="b7mut" style="margin:10px 0">详细数据（${x.length} 条）</div>${v7table(x,V7CMP.filter(c=>c[0]!=='model'),{max:'250px'})}`}).join('')}</div></details>`}).join('')}
@@ -267,10 +525,10 @@ function v7features(){let rs=v7rows().filter(r=>r.config||r.parallel);return `<s
 const V7OLD_RENDER=render;
 const V7OLD_REVIEW=renderReview6;
 renderReview6=function(){return V7OLD_REVIEW().replace('未取得，V0.5查询框架暂保留','已核对原平台参考图片，覆盖5个主体页面及配置浮窗')+`<section class="panel">${titlePanel('V1.0.9 · 界面覆盖与数据边界')}<div class="panelbody"><table><thead><tr><th>功能</th><th>来源图片序号</th><th>本版状态</th></tr></thead><tbody>${[['数据总览','01–02','版本明细、硬件卡片、标签跳转'],['性能数据查询','03–11, 33–37','宽表、查询筛选、排序分页、CSV、配置明细'],['对比工作台','12–24','多选筛选、勾选图表、横纵缩放、PNG导出'],['按版本总结','25–30','按模型/设备展开、性能图表、明细'],['按硬件总结','31–32','按硬件分组、高吞吐和低时延分析'],['数据规模','01、33','原平台1794条总览、LLM 1376条；本地626条源事实，非完整原平台库']].map(row=>'<tr>'+row.map(x=>`<td>${esc(x)}</td>`).join('')+'</tr>').join('')}</tbody></table><p class="desc">特性浮窗复刻已知配置字段与明细交互；各记录具体开关数据未完整提供，显示未采集。其他V0.6工作台保留原实现。无真实AISBench请求或后端数据库。</p></div></section>`};
-render=function(){V7_CACHE=null;V7_DEVICES=null;if(!V7BASE.includes(S.view)){V7OLD_RENDER();return}document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.view===S.view||S.view==='caseCompare'&&b.dataset.view==='compare'));$('crumb').innerHTML='模型性能基线 <span style="padding:0 7px;color:#a2afbd">/</span> <strong>'+esc(labels[S.view][1])+'</strong>';B7.chartDefs={};let f={overview:v7overview,history:v7history,compare:v7compare,versions:()=>v7reports('version'),hardware:()=>v7reports('hardware'),features:v7features,caseCompare:()=>typeof renderDualPath==='function'?renderDualPath():''};$('content').innerHTML=`<div class="baseline7">${baselineHeader()}${f[S.view]()}</div>`;};
+render=function(){v7hideChartTip();V7_CACHE=null;V7_DEVICES=null;if(!V7BASE.includes(S.view)){V7OLD_RENDER();return}document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.view===S.view||S.view==='caseCompare'&&b.dataset.view==='compare'));$('crumb').innerHTML='模型性能基线 <span style="padding:0 7px;color:#a2afbd">/</span> <strong>'+esc(labels[S.view][1])+'</strong>';B7.chartDefs={};let f={overview:v7overview,history:v7history,compare:v7compare,versions:()=>v7reports('version'),hardware:()=>v7reports('hardware'),features:v7features,caseCompare:()=>typeof renderDualPath==='function'?renderDualPath():''};$('content').innerHTML=`<div class="baseline7">${baselineHeader()}${f[S.view]()}</div>`;};
 function v7refresh(openMenu=null,keepScroll=true){if(typeof ui104Refresh==='function'){ui104Refresh(openMenu,keepScroll);return;}render();if(openMenu){let el=[...document.querySelectorAll('[data-b7menu]')].find(e=>e.dataset.b7menu===openMenu);if(el)el.open=true;}}
 document.addEventListener('change',e=>{let el=e.target;if(el.dataset.b7sel){let s=el.dataset.b7sel,k=el.dataset.k;if(s==='h'){B7.h[k]=el.value;return}if(s==='pagesize'){B7.size=+el.value;B7.page=1;v7refresh();return}if(s==='report'){B7[k]=el.value;v7refresh();return}}if(el.dataset.b7check){let s=el.dataset.b7check,k=el.dataset.k,v=el.dataset.value;if(s==='multi'){let a=new Set(B7.compare[k]||[]);el.checked?a.add(v):a.delete(v);B7.compare[k]=[...a];B7.cmpPage=1;v7refresh(k)}else if(s==='pick'){el.checked?B7.picked.add(el.dataset.key):B7.picked.delete(el.dataset.key);v7refresh()}else if(s==='metric'){let a=new Set(B7.metrics);el.checked?a.add(v):a.delete(v);B7.metrics=[...a];v7refresh()}else if(s==='theory'){B7.showTheory=el.checked;v7refresh()}}});
-document.addEventListener('input',e=>{let el=e.target;if(el.dataset.b7input==='q')B7.h.q=el.value;if(el.dataset.b7zoom){let id=el.dataset.chart,k=el.dataset.b7zoom;B7.zoom[id]??={x:100,y:100};B7.zoom[id][k]=+el.value;let lab=$('z'+k+'-'+id);if(lab)lab.textContent=el.value+'%';let v=$('chart-'+id);if(v)v.innerHTML=v7svg(id)}});
+document.addEventListener('input',e=>{let el=e.target;if(el.dataset.b7input==='q')B7.h.q=el.value;if(el.dataset.b7zoom){let id=el.dataset.chart,k=el.dataset.b7zoom;B7.zoom[id]??={x:100,y:100};B7.zoom[id][k]=+el.value;let lab=$('z'+k+'-'+id);if(lab)lab.textContent=el.value+'%';let v=$('chart-'+id);if(v){v7hideChartTip();v.innerHTML=v7svg(id)}}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.b7input==='q'){B7.applied={...B7.h};B7.page=1;v7refresh();e.preventDefault()}});
 document.addEventListener('toggle',e=>{let el=e.target;if(el.dataset.b7accordion){el.open?B7.openModels.add(el.dataset.b7accordion):B7.openModels.delete(el.dataset.b7accordion)}},true);
 document.addEventListener('click',e=>{let el=e.target.closest('button[data-b7]');if(!el||el.disabled)return;let a=el.dataset.b7,k=el.dataset.k,v=el.dataset.value,id=el.dataset.key;switch(a){case'jump':{let ex={};if(el.dataset.version)ex.version=el.dataset.version;if(el.dataset.device)ex.device=el.dataset.device;v7jump(k,v,ex);break}case'query':B7.applied={...B7.h};B7.page=1;v7refresh();break;case'reset':Object.keys(B7.h).forEach(k=>B7.h[k]='');B7.applied={...B7.h};B7.page=1;B7.sort='';v7refresh();break;case'export':exportRows(v7queryRows().map(r=>Object.fromEntries(V7FIELDS.filter(([k])=>k!=='features').map(([k,l])=>[l,baselineCsvValue(r,k)]))),'模型性能基线_查询结果.csv');break;case'prev':B7.page--;v7refresh();break;case'next':B7.page++;v7refresh();break;case'sort':if(B7.sort===k)B7.dir*=-1;else{B7.sort=k;B7.dir=1}B7.page=1;v7refresh();break;case'detail':showHist6(id);break;case'config':v7feature(id,true);break;case'feature':v7feature(id);break;case'multi-all':B7.compare[k]=v7cmpOptions(k).map(o=>String(Array.isArray(o)?o[0]:o));B7.cmpPage=1;v7refresh(k);break;case'multi-clear':B7.compare[k]=[];B7.cmpPage=1;v7refresh(k);break;case'compare-reset':B7.compare={};B7.picked.clear();B7.cmpPage=1;v7refresh();break;case'cmp-select-page':v7cmpRows().slice((B7.cmpPage-1)*50,B7.cmpPage*50).forEach(r=>B7.picked.add(r.key));v7refresh();break;case'cmp-clear':B7.picked.clear();v7refresh();break;case'cmp-prev':B7.cmpPage--;v7refresh();break;case'cmp-next':B7.cmpPage++;v7refresh();break;case'unpick':B7.picked.delete(id);v7refresh();break;case'png':v7exportPNG(id);break;case'zoom-reset':delete B7.zoom[id];v7refresh();break;case'case-compare':go('caseCompare');break;case'goto-compare':go('compare');break;case'goto-history':go('history');break}});

@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from shared_store import WorkspaceStore, empty_workspace
 from test_baseline_governance import EVIDENCE, fixture_run, fixture_suite, scan_fixture
@@ -31,6 +31,7 @@ FIELDS = (
 TABLE = 'table[data-t108-id="baseline-query"]'
 COMPARE = 'table[data-t108-id="baseline-compare"]'
 RATE, COUNT = "请求速率(req/s)", "前缀数量"
+TIP = ".b7-point-tooltip"
 
 
 def fixture_pair(name, count, *, rate=0, raw=None, binding=None, phase="完整PD", total=800, route="MA_SERVICE"):
@@ -55,7 +56,7 @@ def old_fixture():
         fixture_pair("COUNT-32", 32, rate=1.125, raw={"请求频率(req/s)":"1.125", "计划请求速率(req/s)":2}),
         fixture_pair("COUNT-320", 320, raw={"Request-rate":0, "请求速率（req/s）":"0"}),
         fixture_pair("GROUPED-NUMBER", 1, rate=1125.5, raw={"Request-rate":"1,125.5"}),
-        fixture_pair("PLAN", None, rate=None, raw={"计划请求速率(req/s)":2}),
+        fixture_pair("PLAN", None, rate=None, total=863, raw={"计划请求速率(req/s)":2}),
         fixture_pair("BOUND", 1, rate=None, binding={"request_rate":2.5, "prefix_num":None}),
         fixture_pair("DIFFER", 1, rate=1.8, raw={"请求速率":1.8}, binding={"request_rate":2, "prefix_num":1}),
         fixture_pair("ALIASES", 1, rate=1.8, raw={"请求速率":1.8, "Request-rate":2}),
@@ -64,9 +65,22 @@ def old_fixture():
         fixture_pair("D-NA", "不适用", phase="纯D", rate=None, raw={"请求速率":"N/A"}),
         fixture_pair("D-EMPTY", None, phase="纯D"),
         fixture_pair("D-RECORDED", 1, phase="纯D"),
+        fixture_pair("MISSING-N", 1),
         fixture_pair("NORMAL", 1),
     ]
     pairs[-1][0]["rows"][0].update(dataset_type="normal", prefix_ratio=0)
+    by_id = {run["id"]: (suite, run) for suite, run in pairs}
+    first = by_id["BASE-00"][1]["values"]
+    first.update(total_req=700, max_concurrency=70, output_tps_per_card=15.75, output_tps=2126.1,
+                 total_tps=2301.25, e2e_tps_per_card=22, ttft_avg=2126.1, tpot_avg=8.7, e2e=20.1,
+                 input_token_throughput_avg=25, output_token_throughput_avg=30,
+                 prefill_token_throughput=2050, input_tps_per_card=18.4)
+    long_suite, long_run = by_id["BASE-02"]
+    long_suite["profile"]["device"] = "设备甲" + ' <span data-qa="unsafe">' + "加长设备名" * 32
+    long_run["values"]["ttft_avg"] = 3196.6
+    by_id["BASE-60"][1]["values"]["ttft_avg"] = 0
+    by_id["PLAN"][1]["values"]["max_concurrency"] = None
+    by_id["MISSING-N"][1]["values"].update(total_req=None, max_concurrency=0)
     state = empty_workspace()
     state["suites"] = [suite for suite, _ in pairs]
     state["results"] = [{**run, "published":True} for _, run in pairs]
@@ -153,6 +167,221 @@ def filter_load(page, key, *, state="", lower=None, upper=None):
         menu.get_by_label("上界").fill(str(upper))
     menu.get_by_role("button", name="应用", exact=True).click()
 
+
+
+def tip_fields(page):
+    return page.locator(f"{TIP} dl").evaluate("""list=>Object.fromEntries(Array.from(list.children,
+        field=>[field.querySelector('dt').textContent, field.querySelector('dd').textContent]))""")
+
+
+def chart_label(page, metric, run):
+    return page.locator(f'#chart-cmp-{metric} [data-b7-detail-label][data-b7-point-key="{run}"]')
+
+
+def chart_png(page, chart_id):
+    from test_prefix_ratio import download_bytes
+    button = page.locator(f'button[data-b7="png"][data-key="{chart_id}"]')
+    return download_bytes(page, lambda: button.evaluate("button=>button.click()"))
+
+
+def select_metric(page, metric):
+    page.locator(f'input[data-b7check="metric"][data-value="{metric}"]').check()
+
+
+def pick(page, run):
+    page.locator(f'{COMPARE} tr[data-t108-row="{run}"] input[data-b7check="pick"]').check()
+
+
+def assert_tip_load(page, run, metric):
+    label = chart_label(page, metric, run)
+    label.hover()
+    expect(page.locator(TIP)).to_be_visible()
+    fields = tip_fields(page)
+    for tip_field, table_column in (("请求数 / 最大并发", "requestConcurrency"), (RATE, "rate"),
+                                    (COUNT, "prefixCount"), ("公共前缀比例(0-1)", "prefixRatio")):
+        assert fields[tip_field] == read_column(page, COMPARE, table_column, run), (run, fields)
+    return fields
+
+
+def verify_chart_states(page):
+    select_metric(page, "qps")
+    page.locator('button[data-b7="cmp-clear"]').click()
+    page.locator('button[data-b7="cmp-next"]').click()
+    fixed = ["PLAN", "ALIASES", "COUNT-CONFLICT", "INVALID", "D-NA", "D-EMPTY", "D-RECORDED",
+             "COUNT-32", "MISSING-N"]
+    for key in fixed:
+        pick(page, key)
+    expected = {
+        "PLAN": ("未知", "未知", "863 / 未知"),
+        "ALIASES": ("未知 · 证据冲突", "1", "800 / 64"),
+        "COUNT-CONFLICT": ("0", "未知 · 证据冲突", "800 / 64"),
+        "INVALID": ("未知 · 值无效", "未知 · 值无效", "800 / 64"),
+        "D-NA": ("不适用", "不适用", "800 / 64"),
+        "D-EMPTY": ("0", "未知", "800 / 64"),
+        "D-RECORDED": ("0", "1", "800 / 64"),
+        "COUNT-32": ("1.125", "32", "800 / 64"),
+        "MISSING-N": ("0", "1", "未知 / 0"),
+    }
+    for key, values in expected.items():
+        fields = assert_tip_load(page, key, "qps")
+        assert (fields[RATE], fields[COUNT], fields["请求数 / 最大并发"]) == values, (key, fields)
+    pick(page, "DIFFER")
+    expect(page.get_by_text("测试方法不同，暂不生成混合排名或差值")).to_be_visible()
+    assert not page.locator("svg[data-b7-detail-chart]").count()
+    page.locator('button[data-b7="cmp-clear"]').click()
+    for key in ("BOUND", "DIFFER"):
+        pick(page, key)
+    assert assert_tip_load(page, "DIFFER", "qps")[RATE] == "1.8 · 证据冲突"
+    assert assert_tip_load(page, "BOUND", "qps")[RATE] == "2.5"
+    assert not page.locator("#chart-cmp-qps title").count()
+
+
+def pick_chart_rows(page):
+    page.locator('button[data-b7="cmp-clear"]').click()
+    page.locator('button[data-b7="cmp-next"]').click()
+    pick(page, "BASE-60")
+    page.locator('button[data-b7="cmp-prev"]').click()
+    for key in ("BASE-02", "BASE-01", "BASE-00"):
+        pick(page, key)
+
+
+def verify_report_charts(page):
+    contents = {}
+    for view in ("versions", "hardware"):
+        page.locator(f'button[data-view="{view}"]').click()
+        ids = page.evaluate("""()=>Object.fromEntries(Object.entries(B7.chartDefs)
+            .filter(([,chart])=>chart.data.length).map(([id,chart])=>[chart.orientation,id]))""")
+        assert sorted(ids) == ["h", "v"], ids
+        for direction, chart_id in ids.items():
+            chart = page.locator(f"#chart-{chart_id} svg")
+            assert chart.get_attribute("role") == "img"
+            assert chart.locator("title").count() and not chart.locator("[data-b7-point]").count()
+            contents[view, direction] = chart_png(page, chart_id)
+    return contents
+
+
+def verify_chart_interactions(page, previous_png):
+    tip = page.locator(TIP)
+    pick_chart_rows(page)
+    chart = page.locator('#chart-cmp-ttft svg')
+    baseline_png = chart_png(page, "cmp-ttft")
+    if previous_png is not None:
+        assert baseline_png == previous_png
+    assert baseline_png.startswith(bytes.fromhex("89504e470d0a1a0a"))
+    bars = chart.locator("rect[data-b7-point]")
+    assert bars.evaluate_all("nodes=>nodes.map(n=>[n.dataset.b7PointKey,n.getAttribute('fill')])") == [
+        ["BASE-00", "#476bb6"], ["BASE-02", "#476bb6"], ["BASE-60", "#a51f30"]]
+    assert chart.get_attribute("role") == "group"
+    assert not chart.locator("title").count()
+    assert tip.is_hidden()
+    assert bars.nth(2).get_attribute("height") == "0"
+    bars.first.hover()
+    expect(tip).to_contain_text("700 / 70")
+    bar_text = tip.inner_text()
+    first = chart_label(page, "ttft", "BASE-00")
+    first.hover()
+    assert tip.inner_text() == bar_text
+    fields = tip_fields(page)
+    assert fields["TTFT平均"] == "2,126.1 ms" and fields[RATE] == fields[COUNT] == "0"
+    assert chart_png(page, "cmp-ttft") == baseline_png
+    assert page.locator(TIP).count() == 1
+    assert first.get_attribute("aria-label").endswith("TTFT平均 2,126.1 ms")
+    page.mouse.move(0, 0)
+    expect(tip).to_be_hidden()
+    first.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    expect(first).to_be_focused()
+    expect(tip).to_contain_text("700 / 70")
+    assert chart_png(page, "cmp-ttft") == baseline_png
+    page.keyboard.press("Tab")
+    long_label = chart_label(page, "ttft", "BASE-02")
+    expect(long_label).to_be_focused()
+    expect(tip).to_contain_text('<span data-qa="unsafe">')
+    assert not tip.locator("[data-qa]").count()
+    page.keyboard.press("Tab")
+    zero = chart_label(page, "ttft", "BASE-60")
+    expect(zero).to_be_focused()
+    assert tip_fields(page)["TTFT平均"] == "0 ms"
+    first.hover()
+    expect(tip).to_contain_text("700 / 70")
+    page.mouse.move(0, 0)
+    expect(tip).to_contain_text("0 ms")
+    page.keyboard.press("Escape")
+    expect(tip).to_be_hidden()
+    expect(zero).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("#overlay")).to_have_class("overlay open")
+    expect(page.locator("#drawerbody")).to_contain_text("0 ms")
+    page.keyboard.press("Escape")
+    expect(page.locator("#overlay")).to_be_hidden()
+    expect(zero).to_be_focused()
+    for axis in ("x", "y"):
+        first.hover()
+        expect(tip).to_be_visible()
+        slider = page.locator(f'input[data-chart="cmp-ttft"][data-b7zoom="{axis}"]')
+        cleared = slider.evaluate("""input=>{
+            const chart = document.querySelector('#chart-cmp-ttft svg');
+            input.value='130';
+            input.dispatchEvent(new Event('input',{bubbles:true}));
+            return !chart.isConnected && document.querySelector('.b7-point-tooltip').hidden;
+        }""")
+        assert cleared
+        first.hover()
+        expect(tip).to_contain_text("700 / 70")
+    assert chart_png(page, "cmp-ttft") != baseline_png
+    page.locator('button[data-b7="zoom-reset"][data-key="cmp-ttft"]').click()
+    assert chart_png(page, "cmp-ttft") == baseline_png
+
+    for size in ((390, 844), (520, 240)):
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        first.hover()
+        expect(tip).to_contain_text("700 / 70")
+        expect(tip).to_be_visible()
+        rect = tip.bounding_box()
+        assert rect["x"] >= 0 and rect["y"] >= 0
+        assert rect["x"] + rect["width"] <= size[0] and rect["y"] + rect["height"] <= size[1]
+    page.set_viewport_size({"width": 520, "height": 150})
+    long_label.hover()
+    expect(tip).to_have_text("点击坐标标签或按 Enter 查看完整详情")
+    long_label.click()
+    expect(page.locator("#drawerhead")).to_contain_text("基线对比详情")
+    drawer = page.locator("#drawerbody")
+    expect(drawer).to_contain_text('<span data-qa="unsafe">')
+    expect(drawer).to_contain_text("前缀数量")
+    assert drawer.evaluate("node=>node.scrollHeight>node.clientHeight && node.clientHeight>0")
+    drawer.get_by_text("3,196.6 ms", exact=True).scroll_into_view_if_needed()
+    assert drawer.evaluate("node=>node.scrollTop>0")
+    page.keyboard.press("Escape")
+    expect(page.locator("#overlay")).to_be_hidden()
+    page.set_viewport_size({"width": 1440, "height": 940})
+    selected = page.evaluate("V7METRICS.map(([key])=>key)")
+    for metric in selected:
+        select_metric(page, metric)
+        label = chart_label(page, metric, "BASE-00")
+        label.hover()
+        expect(tip).to_contain_text("700 / 70")
+        name, unit, value = page.evaluate("""metric=>{
+          const def=B7.chartDefs['cmp-'+metric];
+          return [def.title,def.unit,def.data[0].value];
+        }""", metric)
+        assert tip_fields(page)[name] == f"{value:,.2f}".rstrip("0").rstrip(".") + " " + unit
+    assert len(selected) == 12
+    page.locator('button[data-b7="compare-reset"]').evaluate("button=>button.click()")
+    expect(tip).to_be_hidden()
+    expect(page.locator("svg[data-b7-detail-chart]")).to_have_count(0)
+    print("PASS chart hover, filtered identities, all metrics, keyboard, positioning, zoom and unchanged PNG", flush=True)
+
+
+def verify_shared_chart(page, base):
+    assert page.goto(base+"/?view=compare").ok
+    for key in ("SHARED-ALT", "SHARED"):
+        pick(page, key)
+    select_metric(page, "qps")
+    assert assert_tip_load(page, "SHARED", "qps")[COUNT] == "1"
+    assert assert_tip_load(page, "SHARED-ALT", "qps")[COUNT] == "0"
+    assert chart_png(page, "cmp-qps").startswith(bytes.fromhex("89504e470d0a1a0a"))
+    page.locator('button[data-b7="case-compare"]').evaluate("button=>button.click()")
+    expect(page.locator(TIP)).to_be_hidden()
 
 def test_offline(browser, stack, previous):
     served = [previous or ROOT/"dist"]
@@ -245,8 +474,27 @@ def test_offline(browser, stack, previous):
     page.locator('button[data-b7="cmp-next"]').click()
     assert read_column(page,COMPARE,"prefixCount","BOUND")=="未知"
     assert read_column(page,COMPARE,"rate","DIFFER")=="1.8 · 证据冲突"
-    page.locator('button[data-b7="case-compare"]').click()
+    page.locator('button[data-b7="cmp-prev"]').click()
+    previous_png = None
+    previous_reports = None
+    if previous:
+        served[0] = previous
+        old_page = ctx.new_page()
+        try:
+            assert old_page.goto(base+"/?view=compare").ok
+            pick_chart_rows(old_page)
+            previous_png = chart_png(old_page, "cmp-ttft")
+            previous_reports = verify_report_charts(old_page)
+        finally:
+            old_page.close()
+            served[0] = ROOT/"dist"
+    verify_chart_interactions(page, previous_png)
+    verify_chart_states(page)
+    page.locator('button[data-b7="case-compare"]').evaluate("button=>button.click()")
+    expect(page.locator(TIP)).to_be_hidden()
     assert page.evaluate("S.view")=="caseCompare"
+    reports = verify_report_charts(page)
+    assert previous_reports is None or reports == previous_reports
     assert page.evaluate("()=>localStorage.getItem(STORAGE)") == original
     assert not errors, errors
     print("PASS AT-14/15 read-only drawers, comparison, pagination and original workspace", flush=True)
@@ -264,6 +512,7 @@ def publish(store, operation, ids, **extra):
 
 def test_shared(browser, stack, folder):
     fixed, run = fixture_pair("SHARED",1)
+    alt, alt_run = fixture_pair("SHARED-ALT",0,total=801)
     external, old = fixture_pair("EXTERNAL",1, binding={"request_rate":0,"prefix_num":None},route="ASCEND_NATIVE")
     scan, repeats = scan_fixture("QA-FINAL",64)
     scan.update(standard="Unified",created="2026-12-09T00:00:00Z")
@@ -271,11 +520,11 @@ def test_shared(browser, stack, folder):
     for r in repeats:
         r["configVersion"]="1.0"
     state=empty_workspace()
-    state.update(suites=[fixed,external,scan],results=[run,old,*repeats])
+    state.update(suites=[fixed,alt,external,scan],results=[run,alt_run,old,*repeats])
     database=folder/"query.sqlite"
     store=WorkspaceStore(database)
     store.save(0,state,admin=True,seed=True)
-    publish(store,"publish",["SHARED","EXTERNAL"])
+    publish(store,"publish",["SHARED","SHARED-ALT","EXTERNAL"])
     publish(store,"final",[repeats[1]["id"]],evidence=EVIDENCE)
     before=store.get(admin=True)
     with actual_service(folder,database) as (public, local, admin, _):
@@ -294,13 +543,14 @@ def test_shared(browser, stack, folder):
             assert page.goto(base+"/?view=history").ok
             assert page.evaluate("LAB_SHARED.mode")==mode
             rows=load_rows(page)
-            assert set(rows)=={"SHARED","EXTERNAL",repeats[1]["id"]},rows
+            assert set(rows)=={"SHARED","SHARED-ALT","EXTERNAL",repeats[1]["id"]},rows
             assert rows["SHARED"]["prefix"]==1 and rows["EXTERNAL"]["prefix"] is None
             assert rows[repeats[1]["id"]]["prefix"]==32
             assert len({item["dataType"] for item in rows.values()})==3
+            verify_shared_chart(page, base)
         assert page.goto(admin+"/admin.html").ok
         assert page.evaluate("LC_ADMIN && LAB_SHARED.mode==='admin'")
-        assert len(page.evaluate("v7rows()"))==3
+        assert len(page.evaluate("v7rows()"))==4
         assert not attempted and not errors,(attempted,errors)
         current=request_ok(ctx,admin)
         assert {key:current[key] for key in ("revision","workspace")}==before

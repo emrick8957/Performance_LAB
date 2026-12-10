@@ -131,3 +131,34 @@ body[data-shared-lab="public"] :is(button[data-v6="publish"], button[data-v6="pu
 .dual-track{height:10px;background:#edf1f5;border-radius:3px;overflow:hidden}
 .dual-bar{height:100%;background:var(--dual-bar);border-radius:3px}
 @media(max-width:850px){.dual-results{grid-template-columns:minmax(0,1fr)}.dual-panes{gap:6px}.dual-side{padding:4px}}
+
+.b7chart [data-b7-detail-label]{cursor:pointer;outline:none}
+.b7chart [data-b7-detail-label]:focus-visible > rect{stroke:#526d8b;stroke-width:1.5}
+.b7-point-tooltip{
+  position:fixed;z-index:90;box-sizing:border-box;width:332px;max-width:calc(100% - 16px);
+  padding:12px 14px;background:#252b34;color:#f5f7f9;border:1px solid #414953;
+  border-radius:7px;box-shadow:0 6px 18px #18243232;pointer-events:none;
+  overflow-wrap:anywhere;font-size:13px;line-height:1.4;font-variant-numeric:tabular-nums;
+}
+.b7-point-tooltip[hidden]{display:none}
+.b7-point-title{font-size:14px;font-weight:650}
+.b7-point-meta{display:flex;justify-content:space-between;align-items:start;gap:8px;margin:4px 0;color:var(--mut);font-size:12px}
+.b7-point-path{background:#3d4855;color:#eef3f7;border-radius:3px;padding:2px 7px;text-align:right}
+.b7-point-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin:0;overflow-wrap:anywhere}
+.b7-point-fields .b7-point-wide{grid-column:1/-1}
+.b7-point-fields dt{font-size:11px;color:var(--mut)}
+.b7-point-fields dd{margin:2px 0 0;font-weight:650;font-variant-numeric:tabular-nums}
+.b7-point-details{overflow-wrap:anywhere}
+.b7-point-details .b7-point-fields{margin-top:12px}
+.b7-point-tooltip .b7-point-meta{color:#c0c9d3}
+.b7-point-tooltip .b7-point-fields{border-top:1px solid #46505b;margin-top:8px;padding-top:8px}
+.b7-point-tooltip .b7-point-fields dt{color:#b3bfcb}
+.b7-point-tooltip .b7-point-wide{display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
+.b7-point-tooltip .b7-point-wide:nth-child(3){background:#303944;border-radius:4px;padding:5px 7px}
+.b7-point-tooltip .b7-point-wide:last-child{border-top:1px solid #46505b;padding-top:6px}
+@media(max-height:430px){
+  .b7-point-tooltip{width:300px;padding:7px 10px;line-height:1.25}
+  .b7-point-tooltip .b7-point-fields{margin-top:4px;padding-top:4px;gap:3px 10px}
+  .b7-point-tooltip .b7-point-wide:nth-child(3){padding:3px 5px}
+  .b7-point-tooltip .b7-point-wide:last-child{padding-top:3px}
+}
