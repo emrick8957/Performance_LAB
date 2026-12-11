@@ -291,13 +291,14 @@ def check(browser, htmls):
             page.locator("#clearMetrics").click();expect(page.locator("#execute")).to_be_disabled()
             page.keyboard.press("Escape")
             page.locator("#resetAnalysis").click()
-            waiting=[];cancelled=[]
+            waiting=[];cancelled=[];held=[]
             def pending(route):
                 data=route.request.post_data_json
                 if "cancel" in data:
                     cancelled.append(data["cancel"]);fake.route(route)
                 else:
                     waiting.append(data["requestId"])
+                    held.append(route)
             page.route("**/api/ops/query",pending)
             page.locator("#execute").click()
             expect(page.locator("#cancel")).to_be_visible()
@@ -305,6 +306,7 @@ def check(browser, htmls):
                 page.locator("[data-recent='7']").click()
             assert cancelled==waiting and len(waiting)==1
             assert page.evaluate("analysis.executed===null && analysis.request===null")
+            held.pop().abort()
         assert not errors,errors
         evidence.append(role+"：指标选择、草稿、统计卡、轴、联动、导出权限、快照及窄屏")
         ctx.close()

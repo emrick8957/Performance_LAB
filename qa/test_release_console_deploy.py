@@ -5,6 +5,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import socket
 import subprocess
@@ -90,7 +91,10 @@ def make_install(install, runtime_source, repo, data, work):
     input_dir = work / "inputs"
     extract_inputs(data, input_dir)
     command([python, "-X", "utf8", repo / "build.py", "--data-dir", input_dir], work / "build-initial.log")
-    supplemental = ("config_catalog.py", "src/config_catalog_seed.json", "baseline_governance.py", "baseline_key.py")
+    supplemental = ("config_catalog.py", "src/config_catalog_seed.json", "baseline_governance.py", "baseline_key.py",
+                    "dual_path_projection.py", "dist/analysis.html", "dist/analysis-guest.html", "dist/operations-admin.html")
+    if (repo / "operations").is_dir():
+        shutil.copytree(repo / "operations", install / "app/operations", dirs_exist_ok=True)
     for rel in APP_FILES + tuple(item for item in supplemental if (repo / item).is_file()):
         destination = install / "app" / rel
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -102,6 +106,34 @@ def make_install(install, runtime_source, repo, data, work):
     seed.write_text(json.dumps(initial), encoding="utf-8")
     command([python, "-X", "utf8", install / "app/serve_shared.py", "--db", private / "workspace.sqlite",
              "seed", seed], work / "seed.log")
+
+
+def prepare_ops(install, source, args):
+    if not (source / "operations").is_dir():
+        return
+    sys.path.insert(0, str(source))
+    from test_ops_store import StoreTest
+
+    private = install / "private"
+    acceptance = args.runtime_source / "private/ops-acceptance.json"
+    inputs = json.loads(acceptance.read_text(encoding="utf-8-sig"))
+    ops_root = private / "qa-ops"
+    # The switch verifies an active snapshot. Reuse the small, synthetic OPS fixture.
+    fixture = StoreTest()
+    fixture.setUp()
+    try:
+        fixture.publish(fixture.candidate())
+        shutil.copytree(fixture.store.root, ops_root)
+    finally:
+        fixture.doCleanups()
+    config = {"root": str(ops_root), "package": inputs["package"], "node": str(args.node),
+              "browser": str(args.browser), "python": sys.executable}
+    for name in ("gatewayTokenFile", "writeTokenFile"):
+        key = private / (name + ".key")
+        key.write_text(secrets.token_hex(32), encoding="ascii")
+        config[name] = str(key)
+    (private / "ops-runtime.json").write_text(json.dumps(config), encoding="utf8")
+    shutil.copyfile(acceptance, private / "ops-acceptance.json")
 
 
 def stop_fixture(install, work):
@@ -246,6 +278,7 @@ def check_catalog_upgrade(args):
         revision = command(["git", "-c", f"safe.directory={args.source.as_posix()}",
                             "-C", args.source, "rev-parse", "HEAD"], work / "revision.log").strip()
         make_install(install, args.runtime_source, repo, args.data, work)
+        prepare_ops(install, candidate, args)
         python = install / "runtime/python/python.exe"
         command([python, "-X", "utf8", candidate / "build.py", "--data-dir", work / "inputs"], work / "build-new.log")
         initial = switch_arguments(install, repo, baseline, gateway, editor, admin, site)
@@ -308,6 +341,7 @@ def main():
         repo, install = work / "source", work / "install"
         baseline = init_repo(args.source.resolve(), repo, work)
         make_install(install, args.runtime_source, repo, args.data, work)
+        prepare_ops(install, repo, args)
         try:
             command(switch_arguments(install, repo, baseline, gateway, editor, admin, site) +
                     ["-CatalogPort", catalog], work / "start.log")
