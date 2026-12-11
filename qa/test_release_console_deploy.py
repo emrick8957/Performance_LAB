@@ -5,6 +5,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import socket
 import subprocess
@@ -90,7 +91,10 @@ def make_install(install, runtime_source, repo, data, work):
     input_dir = work / "inputs"
     extract_inputs(data, input_dir)
     command([python, "-X", "utf8", repo / "build.py", "--data-dir", input_dir], work / "build-initial.log")
-    supplemental = ("config_catalog.py", "src/config_catalog_seed.json", "baseline_governance.py", "baseline_key.py")
+    supplemental = ("config_catalog.py", "src/config_catalog_seed.json", "baseline_governance.py", "baseline_key.py",
+                    "dual_path_projection.py", "dist/analysis.html", "dist/analysis-guest.html", "dist/operations-admin.html")
+    if (repo / "operations").is_dir():
+        shutil.copytree(repo / "operations", install / "app/operations", dirs_exist_ok=True)
     for rel in APP_FILES + tuple(item for item in supplemental if (repo / item).is_file()):
         destination = install / "app" / rel
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -102,6 +106,34 @@ def make_install(install, runtime_source, repo, data, work):
     seed.write_text(json.dumps(initial), encoding="utf-8")
     command([python, "-X", "utf8", install / "app/serve_shared.py", "--db", private / "workspace.sqlite",
              "seed", seed], work / "seed.log")
+
+
+def prepare_ops(install, source, args):
+    if not (source / "operations").is_dir():
+        return
+    sys.path.insert(0, str(source))
+    from test_ops_store import StoreTest
+
+    private = install / "private"
+    acceptance = args.runtime_source / "private/ops-acceptance.json"
+    inputs = json.loads(acceptance.read_text(encoding="utf-8-sig"))
+    ops_root = private / "qa-ops"
+    # The switch verifies an active snapshot. Reuse the small, synthetic OPS fixture.
+    fixture = StoreTest()
+    fixture.setUp()
+    try:
+        fixture.publish(fixture.candidate())
+        shutil.copytree(fixture.store.root, ops_root)
+    finally:
+        fixture.doCleanups()
+    config = {"root": str(ops_root), "package": inputs["package"], "node": str(args.node),
+              "browser": str(args.browser), "python": sys.executable}
+    for name in ("gatewayTokenFile", "writeTokenFile"):
+        key = private / (name + ".key")
+        key.write_text(secrets.token_hex(32), encoding="ascii")
+        config[name] = str(key)
+    (private / "ops-runtime.json").write_text(json.dumps(config), encoding="utf8")
+    shutil.copyfile(acceptance, private / "ops-acceptance.json")
 
 
 def stop_fixture(install, work):
@@ -154,8 +186,14 @@ def expect_action(jobs, page, identity, outcome="passed"):
     raise AssertionError(f"Still running: {jobs.get(identity)}")
 
 
-def finish(page, outcome):
-    expect(page.locator("#logbar b")).to_contain_text(outcome, timeout=200_000)
+def finish_pipeline(page, jobs, identity, state):
+    # The real LAB and OPS suites run sequentially and have individual time limits.
+    # Join the job before inspecting the page or tearing down its temporary install.
+    jobs.worker.join(timeout=30 * 60)
+    result = jobs.get(identity)
+    assert result["state"] == state, result["output"]
+    label = {"passed": "通过", "failed": "失败"}[state]
+    expect(page.locator("#logbar b")).to_contain_text(label, timeout=20_000)
 
 
 def browser_checks(page, install, repo, admin, gateway, baseline, jobs, work, profile):
@@ -194,16 +232,17 @@ def browser_checks(page, install, repo, admin, gateway, baseline, jobs, work, pr
     page.locator("#refresh").click()
     expect(page.locator("#head")).to_have_text(target[:10])
     page.locator('input[name="profile"][value="' + profile + '"]').check()
-    action(page, "verify")
+    verification = action(page, "verify")
     expect(page.locator("#output")).to_contain_text("构建", timeout=10000)
     page.reload()
-    finish(page, "通过")
+    finish_pipeline(page, jobs, verification, "passed")
     assert jobs.history()[0]["revision"] == target
     assert jobs.history()[0]["profile"] == profile
     page.locator('input[name="profile"][value="core"]').check()
 
-    action(page, "deploy", confirm=True)
-    expect(page.locator("#production")).to_have_text(target[:10], timeout=200_000)
+    deployment = action(page, "deploy", confirm=True)
+    finish_pipeline(page, jobs, deployment, "passed")
+    expect(page.locator("#production")).to_have_text(target[:10], timeout=20_000)
     current = live(install)
     assert current["Commit"] == target
     actual_page = (install / "app/dist/index.html").read_bytes()
@@ -224,8 +263,8 @@ def browser_checks(page, install, repo, admin, gateway, baseline, jobs, work, pr
     git(repo, "add", "build.py")
     git(repo, "commit", "-m", "QA pre-cutover failure")
     git(repo, "push", "origin", "main")
-    action(page, "deploy", confirm=True)
-    finish(page, "失败")
+    failure = action(page, "deploy", confirm=True)
+    finish_pipeline(page, jobs, failure, "failed")
     assert jobs.history()[0]["phase"] == "构建"
     assert live(install)["ApiPid"] == current["ApiPid"]
     assert (install / "app/dist/index.html").read_bytes() == actual_page
@@ -246,6 +285,7 @@ def check_catalog_upgrade(args):
         revision = command(["git", "-c", f"safe.directory={args.source.as_posix()}",
                             "-C", args.source, "rev-parse", "HEAD"], work / "revision.log").strip()
         make_install(install, args.runtime_source, repo, args.data, work)
+        prepare_ops(install, candidate, args)
         python = install / "runtime/python/python.exe"
         command([python, "-X", "utf8", candidate / "build.py", "--data-dir", work / "inputs"], work / "build-new.log")
         initial = switch_arguments(install, repo, baseline, gateway, editor, admin, site)
@@ -308,6 +348,7 @@ def main():
         repo, install = work / "source", work / "install"
         baseline = init_repo(args.source.resolve(), repo, work)
         make_install(install, args.runtime_source, repo, args.data, work)
+        prepare_ops(install, repo, args)
         try:
             command(switch_arguments(install, repo, baseline, gateway, editor, admin, site) +
                     ["-CatalogPort", catalog], work / "start.log")
