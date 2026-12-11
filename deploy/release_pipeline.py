@@ -125,7 +125,7 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
         build = tree / "build.py"
         run_command([sys.executable, "-X", "utf8", build, "--data-dir", data], log, cwd=tree)
         run_command([sys.executable, "-X", "utf8", build, "--check", "--data-dir", data], log, cwd=tree)
-        for source in sorted((tree / "src").glob("*.js")):
+        for source in sorted((tree / "src").rglob("*.js")):
             run_command([config.node, "--check", source], log, cwd=tree, timeout=25)
 
         stage("测试", revision)
@@ -135,7 +135,7 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
             if unit.is_file() or script == "test_shared_store.py":
                 run_command([config.qa_python, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, unit],
                             log, cwd=tree, env=env)
-        if profile == "e2e":
+        if profile == "e2e" or deploy and (tree / "src/ops").is_dir():
             if not config.browser or not config.browser.is_file():
                 raise ReleaseError("端到端测试需要可用的 Edge 或 Chromium 路径")
             interpreter = browser_python(config.qa_python, tree, work)
@@ -148,6 +148,22 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                 if path.is_file() or script == "test_shared_web.py":
                     run_command([interpreter, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, path],
                                 log, cwd=tree, env=env, timeout=160)
+        if (tree / "src/ops").is_dir() and (deploy or profile == "e2e"):
+            import json
+            if not config.browser:
+                raise ReleaseError("OPS 端到端验收需要浏览器")
+            inputs = config.install / "private" / "ops-acceptance.json"
+            if not inputs.is_file():
+                raise ReleaseError("请配置私有验收快照副本和固定计算引擎的路径 ops-acceptance.json")
+            ops = json.loads(inputs.read_text(encoding="utf-8-sig"))
+            run_command([config.qa_python,"-B","-X","utf8",tree/"qa/test_ops_store.py"],log,cwd=tree,timeout=120)
+            run_command([config.qa_python,"-B","-X","utf8",tree/"qa/test_ops_gateway.py",
+                         "--caddy",config.install/"runtime/caddy.exe"],log,cwd=tree,timeout=90)
+            run_command([config.qa_python, "-B", "-X", "utf8", tree / "qa/test_ops_migration.py",
+                         "--browser", config.browser], log, cwd=tree, timeout=180)
+            run_command([config.qa_python, "-B", "-X", "utf8", tree / "qa/test_ops_integration.py",
+                         "--fixture", ops["fixture"], "--package", ops["package"], "--node", config.node,
+                         "--browser", config.browser, "--temp", work], log, cwd=tree, timeout=600)
         if deploy:
             shell = shutil.which("pwsh")
             if not shell:

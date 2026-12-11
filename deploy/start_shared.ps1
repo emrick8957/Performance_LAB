@@ -32,7 +32,26 @@ $guestAuth = Join-Path (Split-Path -Parent $dbPath) 'guest-account.caddy'
 $env:LAB_GUEST_AUTH_IMPORT = if (Test-Path -LiteralPath $guestAuth -PathType Leaf) { $guestAuth } else { 'guest-account-disabled-*.caddy' }
 $env:LAB_EDITOR_PORT = [string] $EditorPort
 $env:XDG_CONFIG_HOME = Join-Path $logs 'caddy-config'
-$env:XDG_DATA_HOME = Join-Path $logs 'caddy-data'
+$privateDirectory = Split-Path -Parent $dbPath
+$env:XDG_DATA_HOME = Join-Path $privateDirectory 'caddy-data'
+$opsArguments = ''
+if (Test-Path -LiteralPath (Join-Path $appRoot 'dist\operations-admin.html')) {
+    $configuration = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $privateDirectory 'ops-runtime.json') | ConvertFrom-Json
+    $paths = @{}
+    foreach ($field in @('root','package','python','node','browser','gatewayTokenFile','writeTokenFile')) {
+        $paths[$field] = (Resolve-Path -LiteralPath $configuration.$field -ErrorAction Stop).Path
+    }
+    foreach ($field in @('root','package','gatewayTokenFile','writeTokenFile')) {
+        if ($paths[$field].StartsWith($appRoot + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'OPS private assets must be outside the application.' }
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $paths.root 'ops.sqlite') -PathType Leaf)) { throw 'OPS database not provisioned.' }
+    $env:OPS_GATEWAY_TOKEN = [IO.File]::ReadAllText($paths.gatewayTokenFile).Trim()
+    $env:OPS_WRITE_TOKEN = [IO.File]::ReadAllText($paths.writeTokenFile).Trim()
+    if ($env:OPS_GATEWAY_TOKEN -notmatch '^[A-Za-z0-9_-]{32,128}$' -or $env:OPS_WRITE_TOKEN -notmatch '^[A-Za-z0-9_-]{32,128}$' -or $env:OPS_GATEWAY_TOKEN -ceq $env:OPS_WRITE_TOKEN) { throw 'OPS requires distinct private gateway and CSRF secrets.' }
+    $opsArguments = ' --ops-root "{0}" --ops-package "{1}" --ops-python "{2}" --ops-node "{3}" --ops-browser "{4}"' -f $paths.root,$paths.package,$paths.python,$paths.node,$paths.browser
+}
+$tlsFile = Join-Path $privateDirectory 'ops-tls.caddy'
+$env:LAB_TLS_CONFIG_IMPORT = if (Test-Path -LiteralPath $tlsFile -PathType Leaf) {$tlsFile} else {'tls-not-configured-*.caddy'}
 
 & $caddyPath validate --config $configPath --adapter caddyfile
 if ($LASTEXITCODE) { throw 'Caddy configuration validation failed.' }
@@ -41,9 +60,10 @@ $api = $null
 $gateway = $null
 try {
     $apiArgs = '"{0}" --db "{1}" serve --editor-port {2} --admin-port {3} --catalog-port {4}' -f (Join-Path $appRoot 'serve_shared.py'), $dbPath, $EditorPort, $AdminPort, $CatalogPort
+    $apiArgs += $opsArguments
     $api = Start-Process -FilePath $pythonPath -ArgumentList $apiArgs -WorkingDirectory $appRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'api.log') -RedirectStandardError (Join-Path $logs 'api-error.log')
     $ready = $false
-    foreach ($attempt in 1..40) {
+    foreach ($attempt in 1..180) {
         if ($api.HasExited) { break }
         try {
             $ready = (Invoke-RestMethod -Uri "http://127.0.0.1:$CatalogPort/healthz" -TimeoutSec 1).status -eq 'ok'
@@ -68,6 +88,7 @@ try {
     if ($api -and -not $api.HasExited) { $api.Kill() }
     throw
 } finally {
+    Remove-Item Env:\OPS_GATEWAY_TOKEN,Env:\OPS_WRITE_TOKEN,Env:\LAB_TLS_CONFIG_IMPORT -ErrorAction SilentlyContinue
     Remove-Item Env:\LAB_GATEWAY_HASH -ErrorAction SilentlyContinue
     Remove-Item Env:\LAB_GUEST_AUTH_IMPORT -ErrorAction SilentlyContinue
 }

@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import ssl
+from functools import partial
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -23,20 +25,20 @@ from shared_store import WorkspaceStore
 from waitress import create_server
 
 
-def check(url, path, status, credentials=None, data=None, extra=None):
+def request_check(url, path, status, credentials=None, data=None, extra=None, context=None):
     headers = {"Content-Type":"application/json", **(extra or {})}
     if credentials:
         headers["Authorization"] = "Basic " + base64.b64encode(credentials.encode()).decode()
     req = Request(url + path, data=data, headers=headers)
     try:
-        with urlopen(req,timeout=4) as response:
+        with urlopen(req,timeout=4,context=context) as response:
             assert response.status == status, (path,response.status,status)
             return json.load(response)
     except HTTPError as exc:
         assert exc.code == status, (path,exc.code,status)
 
 
-def run(caddy):
+def run(caddy,openssl=None):
     with TemporaryDirectory() as work:
         root=Path(work)
         ops=Store(root/"ops")
@@ -54,10 +56,27 @@ def run(caddy):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0))
             port=sock.getsockname()[1]
-        url=f"http://127.0.0.1:{port}"
-        env={**os.environ,"LAB_SITE":url,"LAB_GATEWAY_HASH":hashes["lab"],"LAB_GUEST_AUTH_IMPORT":str(guest),
+        scheme="https" if openssl else "http"
+        url=f"{scheme}://127.0.0.1:{port}"
+        config=ROOT/"deploy/Caddyfile"
+        tlsenv={}
+        context=None
+        if openssl:
+            cert=root/"localhost.pem";key=root/"localhost.key"
+            subprocess.run([openssl,"req","-x509","-newkey","rsa:2048","-nodes","-days","1",
+                "-subj","/CN=127.0.0.1","-addext","subjectAltName=IP:127.0.0.1",
+                "-keyout",key,"-out",cert],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            directive=root/"tls.caddy"
+            directive.write_text('tls "'+cert.as_posix()+'" "'+key.as_posix()+'"',encoding="utf8")
+            tlsenv={"LAB_TLS_CONFIG_IMPORT":str(directive),"XDG_DATA_HOME":str(root/"tls-data")}
+            isolated=root/"Caddyfile"
+            isolated.write_text(config.read_text(encoding="utf8").replace("admin off","admin off\n\tauto_https disable_redirects"),encoding="utf8")
+            config=isolated
+            context=ssl.create_default_context(cafile=str(cert))
+        check=partial(request_check,context=context)
+        env={**os.environ,**tlsenv,"LAB_SITE":url,"LAB_GATEWAY_HASH":hashes["lab"],"LAB_GUEST_AUTH_IMPORT":str(guest),
              "LAB_EDITOR_PORT":str(upstream.effective_port),"OPS_GATEWAY_TOKEN":gateway_token}
-        proc=subprocess.Popen([caddy,"run","--config",str(ROOT/"deploy/Caddyfile"),"--adapter","caddyfile"],
+        proc=subprocess.Popen([caddy,"run","--config",str(config),"--adapter","caddyfile"],
                               cwd=work,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                               creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         try:
@@ -90,4 +109,6 @@ def run(caddy):
 if __name__ == "__main__":
     cli=argparse.ArgumentParser()
     cli.add_argument("--caddy",required=True)
-    run(cli.parse_args().caddy)
+    cli.add_argument("--openssl",help="验证受临时 CA 信任的隔离 HTTPS 网关")
+    args=cli.parse_args()
+    run(args.caddy,args.openssl)

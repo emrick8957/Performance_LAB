@@ -4,6 +4,7 @@
 }
 
 {$LAB_SITE:http://:8080} {
+	import "{$LAB_TLS_CONFIG_IMPORT:tls-not-configured-*.caddy}"
 	header X-Performance-LAB shared-single-operator
 	route {
 		basic_auth {
@@ -16,11 +17,11 @@
 			route {
 				@opsRead {
 					method GET HEAD
-					path /api/ops/session /api/ops/snapshot /api/ops/catalog /api/ops/analysis-templates
+					path /ops/analysis /api/ops/session /api/ops/snapshot /api/ops/catalog /api/ops/analysis-templates
 				}
 				@opsQuery {
 					method POST
-					path /api/ops/query /api/ops/lineage
+					path /api/ops/query /api/ops/lineage /api/ops/visibility
 				}
 				reverse_proxy @opsRead 127.0.0.1:{$LAB_EDITOR_PORT:8766} {
 					header_up -Authorization

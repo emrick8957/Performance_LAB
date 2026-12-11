@@ -44,7 +44,10 @@ if ($oldHasCatalog -or $newHasCatalog) { $ports += $CatalogPort }
 if (@($ports | Select-Object -Unique).Count -ne $ports.Count) {
     throw 'The gateway, editor, and local listener ports must be distinct.'
 }
-if ($run -and $run.Site -and $run.Site -ne $Site) { throw 'The configured Caddy site differs from the active release.' }
+$oldSite = if ($run -and $run.Site) { $run.Site } else { $Site }
+$oldAddress = if ($oldSite -match '^http://:(\d+)/?$') { 'http://127.0.0.1:'+$Matches[1] } else { $oldSite }
+# An explicit HTTPS site may replace the old HTTP gateway. Rollback uses its original binding.
+if ($oldSite -ne $Site -and ([uri]$localSite).Scheme -ne 'https') { throw 'A changed gateway binding requires an explicitly configured HTTPS site.' }
 $oldAdminPort = if ($oldHasCatalog) { $CatalogPort } else { $AdminPort }
 if ($run.Administrator -and ([uri]$run.Administrator).Port -ne $oldAdminPort) {
     throw 'The configured admin port differs from the active release.'
@@ -57,8 +60,32 @@ $files = @('serve_shared.py','shared_store.py','requirements-shared.txt','dist\i
            $launcherFile,'deploy\Caddyfile')
 $catalogFiles = @('config_catalog.py', 'src\config_catalog_seed.json')
 $baselineFiles = @('baseline_governance.py', 'baseline_key.py', 'dual_path_projection.py')
+$opsFiles = @('dist\analysis.html','dist\analysis-guest.html','dist\operations-admin.html') +
+    @('__init__.py','access.py','backup.py','engine.py','governance.py','http.py','import_worker.py','kernel.js','presence.py','presence_worker.py','presentation.py','process.py','runtime.py','service.py','store.py','worker.cjs','migrate_workspace.py') |
+    ForEach-Object {if ($_ -like 'dist\*') {$_} else {'operations\'+$_}}
+$previousOps = Test-Path -LiteralPath (Join-Path $app 'dist\operations-admin.html')
+$candidateOps = Test-Path -LiteralPath (Join-Path $source 'dist\operations-admin.html')
+if ($candidateOps -or $previousOps) {
+    $opsProfile = Get-Content -Encoding UTF8 -Raw -LiteralPath (Join-Path $private 'ops-runtime.json') | ConvertFrom-Json
+    if (-not (Test-Path -LiteralPath (Join-Path $opsProfile.root 'ops.sqlite') -PathType Leaf)) { throw 'OPS database missing.' }
+    $isolated = ([uri]$PublicUrl).IsLoopback -and $Site -match '^https?://(127\.0\.0\.1|localhost|\[::1\])([:/]|$)'
+    if (-not $isolated -and ([uri]$PublicUrl).Scheme -ne 'https') { throw 'Public OPS acceptance requires HTTPS.' }
+    if (-not $isolated -and $candidateOps) {
+        $receipt = Get-Content -Encoding UTF8 -Raw -LiteralPath (Join-Path $private 'ops-release-acceptance.json') | ConvertFrom-Json
+        if ($receipt.commit -cne $Commit -or $receipt.publicUrl.TrimEnd('/') -cne $PublicUrl) { throw 'The acceptance evidence is for another commit or public endpoint.' }
+        foreach ($gate in 1..8) {
+            $key = 'GATE-{0:D2}' -f $gate
+            $entry = $receipt.gates.$key
+            $requiredState = if ($gate -eq 7) { @('PRE_CUTOVER_VERIFIED','PASS') } else { @('PASS') }
+            if ($entry.status -cnotin $requiredState -or -not (Test-Path -LiteralPath $entry.evidence -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $entry.evidence -Algorithm SHA256).Hash -ine $entry.sha256) { throw "Missing verified release evidence for $key." }
+        }
+    }
+}
 $previousFiles = $files
 $candidateFiles = $files
+if ($previousOps) { $previousFiles += $opsFiles }
+if ($candidateOps) { $candidateFiles += $opsFiles }
 if ($oldHasCatalog) { $previousFiles += $catalogFiles }
 if ($newHasCatalog) { $candidateFiles += $catalogFiles }
 foreach ($file in $baselineFiles) {
@@ -80,7 +107,7 @@ function Copy-ReleaseFiles($folder, $destination, $paths) {
 
 function Install-ReleaseFiles($folder, $paths) {
     Copy-ReleaseFiles $folder $app $paths
-    foreach ($file in ($catalogFiles + $baselineFiles)) {
+    foreach ($file in ($catalogFiles + $baselineFiles + $opsFiles)) {
         $target = Join-Path $app $file
         if ($file -notin $paths -and (Test-Path -LiteralPath $target -PathType Leaf)) {
             Remove-Item -LiteralPath $target -Force
@@ -176,6 +203,13 @@ $originalWorkspace = if ($oldApi) {
     Invoke-RestMethod -Uri "http://127.0.0.1:$oldAdminPort/api/workspace" -NoProxy -TimeoutSec 8
 }
 
+if ($candidateOps -or $previousOps) {
+    $backupCode = 'import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);from operations.backup import backup;backup(*map(Path,sys.argv[2:]))'
+    $backupSource = if ($candidateOps) { $prepared } else { $previous }
+    & $python -B -X utf8 -c $backupCode $backupSource $db $opsProfile.root (Join-Path $jobRoot 'lab-ops-recovery')
+    if ($LASTEXITCODE) { throw 'Consistent LAB/OPS/files backup or integrity verification failed.' }
+}
+
 function Stop-Managed($process) {
     if ($process -and -not $process.HasExited) {
         Stop-Process -InputObject $process -Force
@@ -183,11 +217,11 @@ function Stop-Managed($process) {
     }
 }
 
-function Start-Release([bool] $hasCatalog) {
+function Start-Release([bool] $hasCatalog,[string] $binding) {
     $launcher = Join-Path $app $launcherFile
     $ports = @{EditorPort=$EditorPort; AdminPort=$AdminPort}
     if ($hasCatalog) { $ports.CatalogPort = $CatalogPort }
-    $output = & $launcher -PythonExe $python -CaddyExe $caddy -Database $db -GatewayHashFile $hashPath -Site $Site @ports
+    $output = & $launcher -PythonExe $python -CaddyExe $caddy -Database $db -GatewayHashFile $hashPath -Site $binding @ports
     $live = $output | Where-Object {$_.PSObject.Properties['ApiPid'] -and $_.PSObject.Properties['GatewayPid']} | Select-Object -Last 1
     if (-not $live) { throw 'The shared launcher did not return process IDs.' }
     $live
@@ -204,6 +238,14 @@ function Test-Release([string] $Address, $live, [bool] $hasCatalog) {
     $guest = Invoke-WebRequest -Uri "$Address/" -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
     if ($guest.StatusCode -ne 401 -or ($guest.Headers['X-Performance-LAB'] -join '') -ne 'shared-single-operator') {
         throw "The endpoint does not identify the Performance LAB gateway."
+    }
+    $hasOps = Test-Path -LiteralPath (Join-Path $app 'dist\operations-admin.html')
+    if ($hasOps) {
+        $expectedPage = $expectedPage.Replace('<body data-shared-lab="public">','<body data-ops-enabled data-shared-lab="public">')
+        $ordinary = Invoke-WebRequest -Uri "$Address/ops/analysis" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 10
+        $restricted = Invoke-WebRequest -Uri "$Address/ops/admin" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 10
+        $status = Invoke-RestMethod -Uri "$admin/api/ops/admin/status" -NoProxy -TimeoutSec 10
+        if ($ordinary.StatusCode -ne 200 -or $restricted.StatusCode -ne 404 -or -not $status.snapshot) { throw 'OPS route or active snapshot health check failed.' }
     }
     $editor = Invoke-WebRequest -Uri "$Address/" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
     $denied = Invoke-WebRequest -Uri "$Address/admin.html" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
@@ -256,7 +298,7 @@ try {
     Stop-Managed $oldApi
     "切换应用 $Commit"
     Install-ReleaseFiles $prepared $candidateFiles
-    $newRun = Start-Release $newHasCatalog
+    $newRun = Start-Release $newHasCatalog $Site
     Test-Release $PublicUrl $newRun $newHasCatalog
     Save-Release $newRun $Commit
     "已部署 $Commit"
@@ -270,8 +312,8 @@ try {
         Stop-Managed $oldGateway
         Stop-Managed $oldApi
         Install-ReleaseFiles $previous $previousFiles
-        $restored = Start-Release $oldHasCatalog
-        Test-Release $loopback $restored $oldHasCatalog
+        $restored = Start-Release $oldHasCatalog $oldSite
+        Test-Release $oldAddress $restored $oldHasCatalog
         Save-Release $restored $run.Commit
         "应用回退成功，SQLite 保持原工作区"
     }

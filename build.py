@@ -13,7 +13,7 @@ INCLUDE_PATTERN = rb'@@INCLUDE:([A-Za-z0-9_./-]+)@@'
 DATA_FILES = {'data/dataset.json', 'data/legacy_cases.json'}
 SOURCE_FILES = {
     'src/baseline_key.js', 'src/baseline_governance.js', 'src/dual_path_compare.js',
-    'src/guest.js',
+    'src/guest.js', 'src/ops_navigation.js',
     'src/styles.css', 'src/core.js', 'src/workflow.js', 'src/model_baseline.js',
     'src/config_catalog.js', 'src/config_catalog_seed.json', 'src/scan.js', 'src/lifecycle.js', 'src/ui104.js', 'src/revision105.js',
     'src/max106_helpers.js', 'src/max106.js', 'src/release107.js', 'src/table108.js', 'src/shared.js', 'src/workload_catalog.js', 'src/prefix_ratio.js',
@@ -42,7 +42,18 @@ def render(data_dir):
     html = re.sub(INCLUDE_PATTERN, lambda match: contents[match[1].decode('ascii')], template)
     admin_html = html.replace(b'<title>Performance LAB', b'<title>Admin | Performance LAB', 1)
     admin_html = admin_html.replace(b'<body>', b'<body data-admin-entry="true">', 1)
-    return {'index.html': html, 'admin.html': admin_html}
+    outputs = {'index.html': html, 'admin.html': admin_html}
+    folder = ROOT / 'src/ops'
+    shell = (folder / 'document.html').read_bytes().replace(b'@@STYLE@@', (folder / 'ops.css').read_bytes())
+    shell = shell.replace(b'@@COMMON@@', (folder / 'common.js').read_bytes())
+    for name, title, scripts in (
+        ('analysis', '指标分析工作台', ('charts', 'analysis', 'downloads', 'member', 'start_analysis')),
+        ('analysis-guest', '指标分析工作台', ('charts', 'analysis', 'start_analysis')),
+        ('operations-admin', '运营报告工作台', ('downloads', 'admin')),
+    ):
+        code = b'\n'.join((folder / (script + '.js')).read_bytes() for script in scripts)
+        outputs[name + '.html'] = shell.replace(b'@@TITLE@@', title.encode()).replace(b'@@APP@@', code)
+    return outputs
 
 
 def main():

@@ -21,6 +21,8 @@ class Service:
         self.cache_lock=Lock()
         self.query_slots=BoundedSemaphore(2)
         self.requests={}
+        from .presence import Inspector
+        self.presence=Inspector(self)
 
     def visible(self,db,role,sid=None):
         live=db.execute("SELECT * FROM active").fetchone()
@@ -255,6 +257,6 @@ class Service:
                     db.execute("UPDATE reports SET confirmed=1 WHERE id=?",(row["id"],))
                     db.execute("INSERT INTO audit(action,subject) VALUES('confirm',?)",(row["id"],))
             return {"id":row["id"],"snapshot":row["snapshot"],"templateRef":json.loads(row["template"])["templateRef"],
-                    "confirmed":bool(row["confirmed"] or confirm),
+                    "source":json.loads(row["template"])["source"],"confirmed":bool(row["confirmed"] or confirm),
                     "fingerprint":row["fingerprint"],"presentation":json.loads(row["template"])["template"].get("presentation"),
                     "result":result}

@@ -63,6 +63,22 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         pages = {"/": page, "/index.html": page}
     guest_page = page.replace(b'<body data-shared-lab="public">', b'<body data-shared-lab="public" data-guest="true">', 1)
 
+    docs = {}
+    admin_drawing = None
+    if ops is not None:
+        pages = {k: v.replace(b'<body ', b'<body data-ops-enabled ', 1) for k, v in pages.items()}
+        guest_page = guest_page.replace(b'<body ', b'<body data-ops-enabled ', 1)
+        for name in (('operations-admin',) if admin else ('analysis', 'analysis-guest')):
+            doc = (dist / (name + '.html')).read_bytes()
+            if admin and normal_url:
+                from html import escape
+                doc = doc.replace(b'<body>', ('<body data-normal-url="' + escape(normal_url, quote=True) + '">').encode(), 1)
+            if admin:
+                from operations.presentation import renderer
+                admin_drawing = renderer(ops.engine.rt)
+                doc = doc.replace(b'</head>', b'<script src="/ops/report-renderer.js"></script></head>', 1)
+            docs[name] = doc
+
     def redirect(start, target, query):
         suffix = "?" + query if query and all(32 < ord(char) < 127 for char in query) else ""
         start("302 Found", [("Location", target + suffix), ("Cache-Control", "no-store"), ("Content-Length", "0")])
@@ -76,6 +92,21 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         if ops is not None and path.startswith("/api/ops/"):
             from operations.http import dispatch
             return dispatch(ops, mode, env, start, reply)
+        if admin_drawing is not None and path == "/ops/report-renderer.js" and method in {"GET", "HEAD"}:
+            return reply(start, "200 OK", admin_drawing, method, "text/javascript; charset=utf-8")
+        if ops is not None and path in ("/ops/analysis", "/ops/admin"):
+            from operations.http import request
+            from operations.store import Problem
+            if admin != (path == "/ops/admin"):
+                return reply(start, "404 Not Found", {"error": "地址不可用"}, method)
+            if method not in {"GET", "HEAD"}:
+                return reply(start, "405 Method Not Allowed", {"error": "方法无效"}, method)
+            try:
+                role = request(ops, mode, {**env, "PATH_INFO": "/api/ops/session"})["role"]
+            except Problem:
+                return reply(start, "403 Forbidden", {"error": "需要网关身份"}, method)
+            name = "operations-admin" if admin else "analysis-guest" if role == "guest" else "analysis"
+            return reply(start, "200 OK", docs[name], method, "text/html; charset=utf-8")
         guest = mode == "public" and env.get("HTTP_X_PERFORMANCE_LAB_ACCESS") == "guest"
         if guest and (method not in {"GET", "HEAD"} or path not in {"/", "/index.html", "/api/workspace"}):
             return reply(start, "403 Forbidden", {"error": "游客账号仅可浏览"}, method)

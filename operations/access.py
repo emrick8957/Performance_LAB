@@ -49,7 +49,10 @@ def policy(db,role,sid=None):
         sid=db.execute("SELECT snapshot FROM active").fetchone()[0]
     row=db.execute("SELECT policy FROM grants WHERE role=?",(role,)).fetchone()
     now = datetime.now(timezone.utc)
-    return [g for g in json.loads(row[0]) if g.get("snapshot")==sid and (not expires(g) or expires(g)>now)] if row else []
+    grants = [g for g in json.loads(row[0]) if g.get("snapshot")==sid and (not expires(g) or expires(g)>now)] if row else []
+    if role in ("lab", "guest"):
+        return [{**g, "raw": False, "fields": [f for f in g["fields"] if f != "rawModel"]} for g in grants]
+    return grants
 
 
 def configure(store,body):

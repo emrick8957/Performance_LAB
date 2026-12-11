@@ -9,12 +9,15 @@ from .runtime import encode
 from .store import Problem, require
 
 READ = {"catalog","snapshot","session","analysis-templates"}
-PUBLIC_POST = {"query","lineage","export","analysis-templates"}
-ADMIN = {"upload","candidates","validate","inspect","publish","access","report-templates","public-templates",
+PUBLIC_POST = {"query","lineage","export","visibility","analysis-templates"}
+ADMIN = {"reconcile","integrity","review-gaps","report-preset","upload","candidates","validate","inspect","publish","access","report-templates","public-templates",
          "reports/calculate","reports/read","reports/confirm","status","deferred","reactivate","history"}
 # Accepted envelopes at the API boundary. Member schemas are checked by the domain functions.
 ENVELOPES = {
     "analysis-templates":{"name","revision","value"},
+    "admin/reconcile":{"id"},
+    "admin/integrity":{"snapshot","source","start","end","metric","filter","offset"},
+    "admin/review-gaps":{"snapshot","source","start","end","metric","filter","author","keys","revision"},
     "admin/candidates":{"files","config","revision"}, "admin/validate":{"id"},
     "admin/inspect":{"id","compareTo"}, "admin/deferred":{"id","dictionaryRow","offset"},
     "admin/publish":{"id","manifest","revision"}, "admin/reactivate":{"id","manifest","revision"},
@@ -23,7 +26,7 @@ ENVELOPES = {
     "admin/reports/calculate":{"snapshot","source","templateRef"}, "admin/reports/read":{"id"},
     "admin/reports/confirm":{"id","fingerprint","confirmed"}
 }
-ADMIN_READ = {"status","public-templates","report-templates","access"}
+ADMIN_READ = {"report-preset","status","public-templates","report-templates","access"}
 
 
 def token(service,role):
@@ -52,12 +55,12 @@ def request(service,mode,env):
         if admin:
             require(path=="session","请使用管理入口",403)
         if role=="guest":
-            require(safe or path in {"query","lineage"},"游客无权执行该操作",403)
+            require(safe or path in {"query","lineage","visibility"},"游客无权执行该操作",403)
     if method=="POST":
         origin=env.get("HTTP_ORIGIN")
         require((not origin or urlsplit(origin).netloc.lower()==env.get("HTTP_HOST","").lower())
                 and env.get("HTTP_SEC_FETCH_SITE")!="cross-site","来源无效",403)
-        if path not in ("query","lineage","export"):
+        if path not in ("query","lineage","visibility","export"):
             supplied=env.get("HTTP_X_OPS_CSRF","")
             require(hmac.compare_digest(supplied.encode(),token(service,role).encode()),"写入令牌无效",403)
         length=int(env.get("CONTENT_LENGTH") or "0")
@@ -78,17 +81,36 @@ def request(service,mode,env):
         if path=="snapshot":
             result.pop("items")
         return result
+    if path=="visibility":
+        require(set(body)=={"snapshot","query"} and isinstance(body["snapshot"],str),"查询结构无效")
+        q,lo,hi=access.query_scope(body["query"])
+        with service.store.transaction() as db:
+            access.permissions(access.policy(db,role,body["snapshot"]),q,lo,hi,"query")
+            active=db.execute("SELECT snapshot FROM active").fetchone()[0]
+            return {"stale":body["snapshot"]!=active}
     if path in ("query","lineage","export"):
         return service.calculate(role,body,path)
     include_deleted=parse_qs(env.get("QUERY_STRING","")).get("includeDeleted")==["1"]
     if path=="analysis-templates":
         return service.templates(role,"lab",body,include_deleted)
+    if route in ("integrity","review-gaps"):
+        return service.presence.run(body,write=route=="review-gaps")
+    if route=="report-preset":
+        require(safe,"方法无效",405)
+        return json.loads(service.engine.rt.config["businessPreset"])
     if route=="status":
         with service.store.transaction() as db:
             return dict(db.execute("SELECT snapshot,revision,acl_rev FROM active").fetchone())
     if route=="candidates":
         return service.store.create(body["files"],body.get("config",{}),body["revision"],service.engine.id)
-    if route=="validate":
+    if route in ("validate","reconcile"):
+        row,manifest,retired=service.presence.reconcile(body["id"])
+        if route=="reconcile":
+            if retired:
+                replacement=service.store.create(manifest["files"],manifest["config"],row["base"],service.engine.id)
+                return {"id":replacement["id"],"retired":retired}
+            return {"id":row["id"],"retired":0}
+        require(retired==0,"来源变化，需要先核对已修复的缺口",409)
         return service.engine.validate(body["id"])
     if route=="inspect":
         return service.inspect(body["id"],body.get("compareTo"))

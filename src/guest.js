@@ -17,7 +17,7 @@ if (LAB_SHARED.guest) {
   function keepReadingControl(element) {
     const {view} = element.dataset;
     if (view) return views.has(view);
-    if (element.matches(readingFields)) return true;
+    if (element.matches("a[data-ops-link]") || element.matches(readingFields)) return true;
     if (element.closest('.dual-path-scope,.dual-panel') && element.matches('[data-dual-action],[data-dual-quick],[data-dual-size],[data-dual-work],[data-dual-run],[data-dual-metric],[data-t108-filter],[data-t108-remove]')) return true;
     return Object.entries(readingActions).some(([attribute, values]) =>
       values.includes(element.dataset[attribute]));
