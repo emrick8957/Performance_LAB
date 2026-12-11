@@ -1,4 +1,4 @@
-# OPS 指标分析工作台交互还原（候选 V1.1.2）
+# OPS 指标分析工作台交互还原（V1.1.2）
 
 基线：735cbfc28ebaeca8160020a40276057baf4d98c2（V1.1.1）。源参考：OPS v0.7.3 的 analysisControls、anCardStats、anPlot、analysisCard、analysisChart。保留 LAB 已有性能分析、公共设计系统、角色隔离和服务端原核。不得提交原包、真实模型名、Excel、客户截图或验收原件。
 
@@ -8,7 +8,7 @@
 - 单图 PNG 与全图 PNG 使用同一 chartSvg、chartStats、可视轴；包含完整统计、口径、覆盖、来源、执行周期、快照。导出前仍校验整个已执行 queryId 与当前授权；游客无导出脚本。不能为单个图绕开整次查询的服务端授权。
 - 不修改 OPS 数据库、指标计算核、ACL、报告输出及 API。仅新增一项发布必测：qa/test_ops_analysis_ui.py（实际构建文档、合成 API），并增量扩展既有真实数据 test_ops_integration.py。
 
-正式验收：在本机从精确候选提交构建及 --check、Node 语法检查，运行 qa/test_ops_analysis_ui.py --browser <Edge/Chromium>，再跑原有真实数据及 LAB 全部回归；用同一快照、模型、指标键、日期和日历比较 v0.7.3 与候选的统计/趋势/明细/PNG，分别保留 1440、1280、980、390 视口的真实浏览器证据。真实客户数据和截图仅在私有目录留存。此分支仅为候选，不升级生产版本号，版本号及正式发布在验收之后决定。
+正式验收：在本机从精确候选提交构建及 --check、Node 语法检查，运行 qa/test_ops_analysis_ui.py --browser <Edge/Chromium>，再跑原有真实数据及 LAB 全部回归；用同一快照、模型、指标键、日期和日历比较 v0.7.3 与候选的统计/趋势/明细/PNG，分别保留 1440、1280、980、390 视口的真实浏览器证据。真实客户数据和截图仅在私有目录留存。V1.1.2 通过统一发布台完成构建、验收与切换。
 
 ## 逐项验收索引
 
