@@ -73,6 +73,7 @@ class Store:
                 require(not db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone(),
                         "需要空白运营数据库",503)
             db.executescript(SCHEMA)
+        self.reconcile_objects()
 
     def connect(self):
         db=sqlite3.connect(self.db,timeout=8)
@@ -122,14 +123,25 @@ class Store:
             sha=h.hexdigest()
             with self.transaction(True) as db:
                 target=self.object_path(sha)
+                db.execute("INSERT OR IGNORE INTO objects VALUES(?,?)",(sha,length))
                 if target.exists():
                     self.verify(sha,length)
                 else:
                     os.replace(path,target)
-                db.execute("INSERT OR IGNORE INTO objects VALUES(?,?)",(sha,length))
             return {"hash":sha,"bytes":length}
         finally:
             path.unlink(missing_ok=True)
+
+    def reconcile_objects(self):
+        """Remove only unregistered digest files left between rename and database commit."""
+        removed=0
+        with self.transaction(True) as db:
+            for path in self.objects.iterdir():
+                if (path.is_file() and not path.is_symlink() and re.fullmatch("[0-9a-f]{64}",path.name)
+                    and not db.execute("SELECT 1 FROM objects WHERE hash=?",(path.name,)).fetchone()):
+                    path.unlink()
+                    removed+=1
+        return removed
 
     def verify(self,sha,size):
         p=self.object_path(sha)

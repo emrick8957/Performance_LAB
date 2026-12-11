@@ -134,6 +134,7 @@ class Service:
                         while len(self.cache)>8:
                             self.cache.popitem(last=False)
             return {"snapshot":sid,"queryId":cache_key[-1],"stale":current["snapshot"]!=sid,
+                    "calculationPolicy":"仅计算当前快照的合格 S 事实。暂缓记录保留原始血缘，缺口保持为空。",
                     "result":access.project(series,action,rights,target)}
 
     def inspect(self,sid,compare_to=None):
@@ -226,6 +227,11 @@ class Service:
             require(row and row["revision"]==ref["revision"] and row["body"]!="null","报告模板修订已变化",409)
             template=json.loads(row["body"])
         result,budget=self.engine.report(sid,body["source"],template)
+        with self.store.transaction() as db:
+            excluded=[{"dictionaryRow":r[0],"observations":r[1]} for r in db.execute(
+                "SELECT dictionary_row,count(*) FROM deferred WHERE snapshot=? AND kind=? GROUP BY dictionary_row",
+                (sid,body["source"]))]
+        result["dependencies"]={"source":body["source"],"excludedDeferred":excluded}
         rid=identity();packet=encode(result);sha=digest(packet.encode())
         with self.store.transaction(True) as db:
             db.execute("INSERT INTO reports VALUES(?,?,?,?,?,0)",(rid,sid,encode({**body,"template":template}),packet,sha))

@@ -12,6 +12,17 @@ READ = {"catalog","snapshot","session","analysis-templates"}
 PUBLIC_POST = {"query","lineage","export","analysis-templates"}
 ADMIN = {"upload","candidates","validate","inspect","publish","access","report-templates","public-templates",
          "reports/calculate","reports/read","reports/confirm","status","deferred","reactivate","history"}
+# Accepted envelopes at the API boundary. Member schemas are checked by the domain functions.
+ENVELOPES = {
+    "analysis-templates":{"name","revision","value"},
+    "admin/candidates":{"files","config","revision"}, "admin/validate":{"id"},
+    "admin/inspect":{"id","compareTo"}, "admin/deferred":{"id","dictionaryRow","offset"},
+    "admin/publish":{"id","manifest","revision"}, "admin/reactivate":{"id","manifest","revision"},
+    "admin/access":{"role","grants","revision"}, "admin/public-templates":{"name","revision","value"},
+    "admin/report-templates":{"name","revision","value"}, "admin/history":{"type","offset"},
+    "admin/reports/calculate":{"snapshot","source","templateRef"}, "admin/reports/read":{"id"},
+    "admin/reports/confirm":{"id","fingerprint","confirmed"}
+}
 ADMIN_READ = {"status","public-templates","report-templates","access"}
 
 
@@ -57,6 +68,7 @@ def request(service,mode,env):
         require(0<length<=2*1024**2,"请求超过预算",413)
         body=json.loads(env["wsgi.input"].read(length))
         require(isinstance(body,dict),"请求需要对象")
+        require(path not in ENVELOPES or set(body)<=ENVELOPES[path],"请求包含未知字段")
     else:
         body=None
     if path=="session":

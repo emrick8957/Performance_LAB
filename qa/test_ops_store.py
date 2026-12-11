@@ -99,6 +99,15 @@ class StoreTest(unittest.TestCase):
             self.publish(other)
         self.assertEqual(self.active(),(first["id"],1))
 
+    def test_reopen_recovers_unregistered_object_after_interruption(self):
+        import hashlib
+        payload=b"fixture for interrupted rename"
+        path=self.store.object_path(hashlib.sha256(payload).hexdigest())
+        path.write_bytes(payload)
+        reopened=Store(self.store.root)
+        self.assertFalse(path.exists())
+        self.assertEqual(reopened.object_path(self.sha).read_bytes(),self.bytes)
+
     def test_grants_are_pinned_and_revocation_applies_to_retired_versions(self):
         first=self.candidate()
         self.publish(first)

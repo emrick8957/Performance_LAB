@@ -8,7 +8,7 @@
 |---|---|---|
 | GET session | 无 | role、csrf。guest 的 csrf 为 null |
 | GET snapshot / catalog | 无 | 可见活动快照及 revision。catalog 另返回授权模型、原名、源、可见日期及完整指标键。无授权时身份为 null，目录为空 |
-| POST query | snapshot 可省略；query 必填；requestId 可选 32 位小写十六进制 | snapshot、queryId、stale、result。每个指标返回 spec、a/b 的 points、summary 和 comparison。点含 date、eligible、status、value；上期为零时保留差额和零基标志 |
+| POST query | snapshot 可省略；query 必填；requestId 可选 32 位小写十六进制 | snapshot、queryId、stale、result。每个指标返回 spec、a/b 的 points、summary 和 comparison。calculationPolicy 提示暂缓与缺口规则。点含 date、eligible、status、value；上期为零时保留差额和零基标志 |
 | POST query | 单独传 cancel，值为 requestId | 返回 cancelled 布尔值。仅发起主体可以取消自己的执行 |
 | POST lineage | 相同 snapshot、query，加 point 含 key、date、period（a 或 b） | 返回本点可见血缘行，按当前字段白名单投影；原名另受 raw 权限控制 |
 | POST export | 与已执行查询相同的 snapshot 和 query | 仅向有导出授权的普通用户返回可导出值，列和数值使用同一授权投影。R4 将其渲染为 CSV/PNG |
@@ -34,7 +34,7 @@ R4 在用户执行时保存完整请求和响应快照。重新打开血缘及�
 | POST publish / reactivate | id、revision、manifest | 首次发布或回切已退休版本，校验输入、当前引擎和基准。成功返回新活动 id、revision、manifest |
 | GET access / POST access | GET 读当前授权；POST 含 role、grants、当前 ACL revision | 按主体整组替换，成功增加 revision。grants 为空撤销该主体全部授权 |
 | GET/POST public-templates、report-templates | 写入同模板 CAS；可读墓碑 | 公共分析模板与管理员报告模板独立。报告模板沿用原核模板格式，报告计算时验证布局及输入 |
-| POST reports/calculate | snapshot、source、templateRef（name、revision） | 服务端按原件与已保存模板复算；返回 id、snapshot、fingerprint、result、budget。result 含 calculation、audit |
+| POST reports/calculate | snapshot、source、templateRef（name、revision） | 服务端按原件与已保存模板复算；返回 id、snapshot、fingerprint、result、budget。result 含 calculation、audit 及 dependencies；后者列出该事实源因暂缓排除的字典行和观测数 |
 | POST reports/read、reports/confirm | 读取用 id；确认另加 fingerprint、confirmed=true | 返回确认状态、快照、模板修订、版式和原结果。确认前需审核无阻断、模板与活动版本仍匹配 |
 | POST history | type 为 snapshots 或 reports，可选 offset | 按新到旧分页返回 100 个条目，next 可继续 |
 
