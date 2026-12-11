@@ -14,6 +14,12 @@ const context = vm.createContext({
 for (const name of ['max106_helpers.js','performance_analysis_data.js']) {
   vm.runInContext(fs.readFileSync(path.join(root,name),'utf8'),context);
 }
+const topo=(pc,dc,pi,di)=>context.paTopology({pc,dc,pi,di,parallel:'test'});
+assert.equal(topo(2,0,1,0),topo(4,0,2,0));
+assert.equal(topo(0,2,0,1),topo(0,4,0,2));
+assert.notEqual(topo(4,4,1,1),topo(4,4,2,2));
+assert.equal(topo(0,4,null,1),null);
+assert.equal(topo(4,4,0,1),null);
 const snapshot={standardVersion:'archived-v1'};
 const row={phase:'完整PD',input_len:2048,output_len:64,prefix_ratio:0,case_id:'case-a',source_id:'case-a',
   ref_ttft:3,ref_tpot:50,evaluationTargets:[{case_id:'case-a',ttft:3,tpot:50}]};

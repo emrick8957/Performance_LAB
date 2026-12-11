@@ -75,7 +75,7 @@ const PerformanceAnalysis = (() => {
   const sampleFields=['采样策略','测试套来源','原始文件','seed','repeat','预热'];
   function sample(p,axis) {
     const strategy=axis==='c' && p.c>0 && p.n>0?p.n/p.c:axis==='rate'&&p.durationPolicy?p.durationPolicy:p.n;
-    return [strategy,p.suiteId??p.file,p.file,p.seed,p.repeat,p.warmup];
+    return [strategy,p.suiteId??p.sampleSource??p.file,p.sampleSource??p.file,p.seed,p.repeat,p.warmup];
   }
   function describe(p,axis,strict) {
     const key=[],problems=[...p.issues],notes=[];
@@ -91,7 +91,7 @@ const PerformanceAnalysis = (() => {
     const zero=axis==='prefix' && p.prefix===0;
     if(axis==='prefix' && (zero?p.g!==0:!(p.g>0)))problems.push('前缀比例与组数不匹配');
     const labels=['权重标识','数据集类型','数据并行','前缀测试设置','思考模式',...environment];
-    const optional=[p.weights,zero?null:p.dataset,p.dp,zero?null:p.prefixTest,p.think,...environment.map((_,i)=>p.env?.[i])];
+    const optional=[p.weights,p.phase==='纯D'?'不适用':zero?null:p.dataset,p.dp,p.phase==='纯D'?'不适用':zero?null:p.prefixTest,p.think,...environment.map((_,i)=>p.env?.[i])];
     if(axis==='prefix'){labels.push('正前缀组数');optional.push(zero?null:p.g);}
     const sampling=sample(p,axis);
     if(strict)for(let i=0;i<5;i++)required(sampleFields[i],sampling[i]);

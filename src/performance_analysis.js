@@ -243,8 +243,8 @@ function paSvg(metric) {
     const v=a.sharedTarget?.[metric==='ttft90'?'ttft':'tpot'];
     return v>0?[{v,color:paColor(i),name:paGroupName(a.group)}]:[];
   }):[];
-  const lo=Math.min(...xs),hi=Math.max(...xs);
-  const top=Math.max(...vals,...refs.map(r=>r.v),0)*1.1||1;
+  const lo=xs.reduce((n,x)=>Math.min(n,x),Infinity),hi=xs.reduce((n,x)=>Math.max(n,x),-Infinity);
+  const top=vals.concat(refs.map(r=>r.v)).reduce((n,v)=>Math.max(n,v),0)*1.1||1;
   const X=x=>hi===lo?238:54+370*(x-lo)/(hi-lo),Y=y=>159-133*y/top;
   const ticks=[...new Set(xs)].sort((a,b)=>a-b);
   const shown=ticks.length<=6?ticks:[...new Set(Array.from({length:6},(_,i)=>ticks[Math.round((ticks.length-1)*i/5)]))];

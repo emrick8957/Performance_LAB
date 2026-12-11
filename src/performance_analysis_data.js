@@ -48,6 +48,11 @@ function paApprovedCap(point) {
     a.approval && Date.parse(a.expires)>Date.now() && Number.isSafeInteger(a.max) && a.max>0);
   return matches.length===1?matches[0]:null;
 }
+function paTopology(p) {
+  if(![p.pc,p.dc,p.pi,p.di].every(v=>Number.isSafeInteger(v)&&v>=0) || p.pc+p.dc===0 ||
+      (p.pc>0)!==(p.pi>0) || (p.dc>0)!==(p.di>0))return null;
+  return JSON.stringify([p.pc?p.pc/p.pi:0,p.dc?p.dc/p.di:0,p.pc/(p.pc+p.dc),p.parallel]);
+}
 function paCollect(source) {
   if (source==='trajectory' && !paCapabilities().trajectory) return [];
   const pa=PerformanceAnalysis, num=pa.num, out=[];
@@ -91,10 +96,12 @@ function paCollect(source) {
       scopes:{},raw:{}};
     point.approval=paApprovedCap(point);
     point.cap=point.approval?.max??null;
-    if (pureD && point.pc===null) point.pc=0;
-    if (phase==='纯P' && point.dc===null) point.dc=0;
-    point.topology=point.pc!==null && point.dc!==null && point.pc+point.dc>0 &&
-      point.pi!==null && point.di!==null && (!point.pc || point.pi>0) && (!point.dc || point.di>0)?JSON.stringify([point.pc?point.pc/point.pi:0,point.dc?point.dc/point.di:0,point.pc/(point.pc+point.dc),point.parallel]):null;
+    if(pureD && point.pc===null)point.pc=0;
+    if(pureD && point.pc===0 && point.pi===null)point.pi=0;
+    if(phase==='纯P' && point.dc===null)point.dc=0;
+    if(phase==='纯P' && point.dc===0 && point.di===null)point.di=0;
+    point.topology=paTopology(point);
+    point.sampleSource=point.file?stableHash(point.file):null;
     if (point.prefix!=='不适用' && !(point.prefix!==null && point.prefix<=1)) point.prefix=null;
     for (const item of [load.rate,load.prefixCount]) if (item.status==='conflict') issues.push(paCapabilities().export?item.detail:'负载证据冲突');
     if (entry && (entry.c.scanAxis==='concurrency'?point.c!==entry.level:point.rate!==entry.level)) issues.push('计划与执行档位不符');
