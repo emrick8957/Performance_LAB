@@ -265,31 +265,6 @@ function dualMetric(record,key) {
   return {status:'known',value:n,meta};
 }
 
-function dualMetricScope(record,key,item) {
-  const raw=record.run.raw||{}, meta=item.meta||{};
-  const declared=raw[key+'_definition']??raw[key+'_scope']??null;
-  if (typeof declared==='string'&&declared.trim()) return 'declared:'+declared.trim();
-  const field=normHeader8(meta.field||'');
-  if (key.endsWith('_per_card')) {
-    const phase=record.load.phase.value;
-    const expected=phase==='纯P'?'P卡':phase==='纯D'?'D卡':'总卡';
-    const declaredCards=raw[key+'_denominator_type']??meta.denominatorType;
-    if (declaredCards) return ['总卡','P卡','D卡'].includes(declaredCards)?'cards:'+declaredCards:null;
-    const dictionary=M8[key];
-    if (dictionary&&[dictionary.header,dictionary.label,dictionary.source].some(n=>normHeader8(n)===field)) return 'cards:'+expected;
-    return null;
-  }
-  if (['prefill_token_throughput','input_token_throughput_avg','output_token_throughput_avg','e2e','success_rate','joint_slo_rate'].includes(key)) {
-    const dictionary=M8[key];
-    if (dictionary&&[dictionary.header,dictionary.label,dictionary.source,key].some(n=>normHeader8(n)===field)) {
-      if (record.run.sourceKey&&['prefill_token_throughput','input_token_throughput_avg','e2e'].includes(key)) return null;
-      return 'metric:'+key;
-    }
-    return null;
-  }
-  return 'metric:'+key;
-}
-
 function dualMetricResult(ma,native,metric) {
   const key=metric.key, a=dualMetric(ma,key), b=dualMetric(native,key);
   let reason='';
@@ -301,7 +276,7 @@ function dualMetricResult(ma,native,metric) {
     if (!known||m.mode!=='slo'||n.mode!=='slo') reason='评价门限、规则或外部策略口径待核';
   }
   if (!reason&&key!=='goodput') {
-    const [as,bs]=[dualMetricScope(ma,key,a),dualMetricScope(native,key,b)];
+    const [as,bs]=[baselineMetricScope(ma,key,a),baselineMetricScope(native,key,b)];
     if (as===null||as!==bs) reason='指标统计口径待核';
   }
   const value=!reason&&b.value!==0?100*((a.value-b.value)/b.value):null;

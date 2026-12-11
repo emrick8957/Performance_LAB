@@ -23,6 +23,7 @@ def fixture():
                                 seed=0,repeat=1,concurrency=level)
         run.update(published=True,values={**run['values'],'max_concurrency':level,'qps':rate,'ttft_p90':ttft,
                    'tpot_p90':8,'total_tps':level*9,'e2e_tps_per_card':level*2})
+        run['metricProvenance']={key:{'type':'原始导入','field':key} for key in run['values']}
         data['suites'].append(suite);data['results'].append(run)
     return data
 
@@ -37,19 +38,32 @@ def main():
         initialized=p.evaluate('localStorage.getItem(STORAGE)')
         p.locator('[data-view=performanceAnalysis]').click()
         p.locator('#pa-summary table').wait_for()
+        scope_check=p.evaluate("""()=>{const calc=(key,raw)=>paScope({values:{[key]:1},raw,
+          metricProvenance:{[key]:{field:M8[key].header}}},M8[key],'完整PD');
+          const per='e2e_tps_per_card',by=type=>calc(per,{[per+'_denominator_type']:type});
+          return ['unknown','待核','未指定','未核验'].every(v=>calc('qps',{qps_scope:v})===null) &&
+            calc(per,{})===by('总卡') && by('总卡')!==by('P卡')}""")
+        assert scope_check
         assert p.evaluate('S.view')=='performanceAnalysis'
         assert p.evaluate('paActive[0].levels.length')==3,p.evaluate('paAll.map(g=>g.issues)')
         assert p.evaluate('paActive[0].yieldAt.y')==20
+        assert '收益递减' in p.locator('#pa-intervals').text_content()
+        assert p.locator('.pa-chart').count()==4 and p.locator('.pa-advanced').get_attribute('open') is None
         p.locator('#pa-intervals').locator('..').locator('summary').click()
         gain=p.locator('[data-pa=gain]');gain.fill('50')
         assert p.evaluate('!paActive[0].yieldAt && document.activeElement.dataset.pa==="gain"')
+        counts=p.locator('#pa-plot-count').inner_text()
+        assert '2 有效代表 / 1 待选' in counts and '4 实测' in counts,counts
         select=p.locator('[data-pa-rep]').first;select.select_option(index=1)
+        assert '3 有效代表 / 0 待选' in p.locator('#pa-plot-count').inner_text()
         assert p.evaluate('paActive[0].yieldAt.y')==30
         gain.fill('60');assert p.evaluate('paActive[0].yieldAt.y')==20
         assert p.locator('#pa-intervals').is_visible()
         dot=p.locator('[data-pa-dot]').first;dot.focus();dot.press('Enter');assert p.locator('#overlay.open').is_visible()
         p.keyboard.press('Escape');assert dot.evaluate('e=>document.activeElement===e')
         p.locator('[data-pa=table]').click();assert p.locator('#pa-plots table').is_visible()
+        assert p.locator('#pa-plots th').first.inner_text()=='工况'
+        assert p.locator('#pa-plots tbody tr td:first-child').first.inner_text()
         p.locator('[data-pa=chart]').click()
         for width in (1440,1280,980,420,390):
             p.set_viewport_size({'width':width,'height':900})
@@ -80,9 +94,10 @@ def main():
           return {draw:performance.now()-t,count:paActive.reduce((n,a)=>n+a.levels.length,0),nodes:document.querySelectorAll('.pa-workbench *').length};}""")
         assert ms['count']==360,ms
         timings=[]
-        for v in ['48','50','55','60','65']:
+        for v in ['48','50','55','60','65']*4:
             start=perf_counter();gain.fill(v);p.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
             timings.append(round(1000*(perf_counter()-start)))
+        assert len(timings)==20 and ms['count']==360
         print('PA browser benchmark',ms,'input-to-frame wall ms',timings,flush=True)
         assert not errors,errors
         ctx.close();br.close()
