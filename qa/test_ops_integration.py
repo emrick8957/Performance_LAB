@@ -212,6 +212,14 @@ def check(args):
                     page.locator(".topright a").click()
                     assert page.url==urls["local"]+"/index.html"
                 else:
+                    page.locator('.side a[href*="view=performanceAnalysis"]').click()
+                    page.locator("#pa-summary table").wait_for()
+                    assert page.evaluate("S.view")=="performanceAnalysis"
+                    assert page.locator("[data-pa-export]").count()==(4 if role=="local" else 0)
+                    for width in widths:
+                        page.set_viewport_size({"width":width,"height":1000})
+                        assert shell_signature(page)==lab_shell[width], (role,"PA",width)
+                    page.locator("[data-ops-link]").first.click()
                     page.locator('.side a[href*="view=history"]').click()
                     page.wait_for_url(endpoint+"/index.html?view=history",wait_until="load")
                     assert page.evaluate("S.view")=="history", (role,page.url,page.evaluate("S.view"))

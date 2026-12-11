@@ -130,6 +130,9 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
 
         stage("测试", revision)
         env = {**os.environ, "LAB_QA_NODE": str(config.node)}
+        has_pa = (tree / "src/performance_analysis_core.js").is_file()
+        if has_pa:
+            run_command([config.node, tree / "qa/test_pa_algorithm.js"], log, cwd=tree)
         for script in ("test_shared_store.py", "test_baseline_governance.py"):
             unit = tree / "qa" / script
             if unit.is_file() or script == "test_shared_store.py":
@@ -148,6 +151,10 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                 if path.is_file() or script == "test_shared_web.py":
                     run_command([interpreter, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, path],
                                 log, cwd=tree, env=env, timeout=160)
+            if has_pa:
+                for script in ("test_pa_projection.py", "test_pa_browser.py"):
+                    run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, tree / "qa" / script],
+                                log, cwd=tree, env=env, timeout=180)
         if (tree / "src/ops").is_dir() and (deploy or profile == "e2e"):
             import json
             if not config.browser:

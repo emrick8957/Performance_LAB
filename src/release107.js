@@ -12,15 +12,24 @@ go=function(v){
   if(!LC_ADMIN){navigate107(true,v,v==='matrix'&&S.q?{case:S.q}:{});return;}
   lcAdminTab=v;S.view=v;lcSelected.clear();ui104Reset=true;render();window.scrollTo(0,0);return;
  }
- if(LC_ADMIN){navigate107(false,['overview','cases','design','suites','results','history','compare','versions','hardware','features','caseCompare'].includes(v)?v:'overview',v==='caseCompare'?{model:S.compareModel,case:S.compareCase}:{});return;}
+ if(LC_ADMIN){navigate107(false,['overview','cases','design','suites','results','history','compare','performanceAnalysis','versions','hardware','features','caseCompare'].includes(v)?v:'overview',v==='caseCompare'?{model:S.compareModel,case:S.compareCase}:{});return;}
  if(v==='design'&&!DB.draft&&!edit105)saveDraft();
+ if (v!==S.view && (v==='performanceAnalysis' || S.view==='performanceAnalysis')) {
+  const target=new URL(location.href);
+  target.searchParams.set('view',v);
+  if (S.view!=='performanceAnalysis') {
+   const current=new URL(location.href);current.searchParams.set('view',S.view);
+   history.replaceState(history.state,'',current);
+  }
+  location.assign(target);return;
+ }
  go107Before(v);
 };
 const shell107Before=lcAdminShell;
 lcAdminShell=function(){
  shell107Before();const side=document.querySelector('.side'),foot=side.querySelector('.sidefoot');
  foot.insertAdjacentHTML('beforebegin',labMenuGroups(LAB_NAVIGATION.adminManaged,([k,t,icon])=>'<button class="nav '+(lcAdminTab===k?'active':'')+'" data-lc="admin-tab" data-key="'+labNavEsc(k)+'">'+labNavIcon(icon)+labNavEsc(t)+'</button>'));
- foot.innerHTML='V1.1.0 · 管理员控制台<br>'+(LAB_SHARED.mode?'仅本机回环入口':'仅本地前端隔离，未实现身份认证')+'<br><a class="entry107" href="'+esc(normalEntry107())+'">返回正常工作台 ↗</a>';
+ foot.innerHTML='V1.1.1 · 管理员控制台<br>'+(LAB_SHARED.mode?'仅本机回环入口':'仅本地前端隔离，未实现身份认证')+'<br><a class="entry107" href="'+esc(normalEntry107())+'">返回正常工作台 ↗</a>';
  document.querySelector('.topright').innerHTML='<span>'+(LAB_SHARED.mode?'本机管理员控制台':'本地管理员入口（未鉴权）')+'</span><a class="entry107" href="'+esc(normalEntry107())+'">正常工作台 ↗</a>';
 };
 const adminRender107Before=lcAdminRender;
@@ -54,7 +63,7 @@ document.addEventListener('click',e=>{
 function exportWorkspaceBackup(){
  try{
   const workspace=LAB_SHARED.mode==='admin' ? LAB_SHARED.backup() : DB;
-  download('Performance_LAB_V1.1.0_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
+  download('Performance_LAB_V1.1.1_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
  }catch(error){toast('备份失败：'+error.message);}
 }
 
@@ -99,7 +108,7 @@ function receiveMatrixDraft107(params){
 function applyRoute107(search){const params107=new URLSearchParams(search),view107=params107.get('view');
 if(LAB_SHARED.guest&&view107==='design'){S.view='overview';return;}
 if(LC_ADMIN){if(isManaged107(view107)||['published','suites','trash','audit'].includes(view107))lcAdminTab=view107;if(lcAdminTab==='matrix'&&params107.has('case'))S.q=params107.get('case');}
-else if(['overview','cases','design','suites','results','history','compare','versions','hardware','features','caseCompare'].includes(view107)){S.view=view107;if(view107==='design'){receiveMatrixDraft107(params107);if(!DB.draft)saveDraft();}if(view107==='caseCompare'){if(params107.has('model'))S.compareModel=params107.get('model');if(catalogCase(params107.get('case')))S.compareCase=params107.get('case');}}
+else if(['overview','cases','design','suites','results','history','compare','performanceAnalysis','versions','hardware','features','caseCompare'].includes(view107)){S.view=view107;if(view107==='design'){receiveMatrixDraft107(params107);if(!DB.draft)saveDraft();}if(view107==='caseCompare'){if(params107.has('model'))S.compareModel=params107.get('model');if(catalogCase(params107.get('case')))S.compareCase=params107.get('case');}}
 }
 applyRoute107(location.search);
 // Avoid leaving an uncommitted revision silently through the separate admin link.

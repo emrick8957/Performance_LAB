@@ -1,0 +1,39 @@
+'use strict';
+const assert=require('node:assert/strict');
+const A=require('../src/performance_analysis_core.js');
+const rules={gain:60,delay:50},slo={mode:'custom',ttft:12,tpot:5};
+const point=(c,qps,ttft90=10,extra={})=>({id:String(c),source:'baseline',method:'fixed',phase:'完整PD',scene:'固定负载',
+  model:'QA',weights:'QA-weights',version:'1',device:'QA',path:'local',deploy:'shared',quant:'QA',parallel:'1',context:500,
+  input:64,output:8,prefix:0,g:0,c,rate:0,cards:2,dataset:'normal',dp:1,prefixTest:false,think:false,pc:1,dc:1,
+  pi:1,di:1,topology:'1:1',env:['QA'],scanGroup:null,issues:[],qps,ttft90,tpot90:2,scopes:{},targets:[],n:128,repeat:1,seed:0,file:'test',ain:64,aout:8,...extra});
+const calc=(ps,axis='c',reps=new Map(),r=rules,s=slo)=>A.analyze(A.groups(ps,axis)[0],axis,reps,r,s);
+const z=calc([point(10,.07),point(20,.112,15)]).intervals[0];
+assert.equal(z.yieldFlag,false);assert.equal(z.delayFlag,false);
+assert.equal(calc([point(10,.07),point(20,.1119999,15.01)]).intervals[0].yieldFlag,true);
+for(const v of [null,'',' ','unknown',NaN,Infinity,-1,false])assert.equal(A.num(v),null);
+assert.equal(A.num('0'),0);
+for(const [q,expect] of [[0,-100],[2,0]])assert.equal(calc([point(1,2),point(2,q)]).intervals[0].gain,expect);
+assert.equal(calc([point(1,0),point(2,3)]).intervals[0].gain,null);
+const ps=[point(32,4),point(70,5),point(96,5),point(70,9,10,{id:'repeat'})],a=calc([...ps,ps[0]]);
+assert.deepEqual(a.levels.map(l=>l.x),[32,70,96]);assert.equal(a.group.points.length,4);
+assert(a.intervals.every(i=>i.gain===null));assert.equal(a.peaks.length,1);
+const b=calc(ps,'c',new Map([[a.levels[1].key,'70']]));
+assert.deepEqual(b.peaks.map(p=>p.x),[70,96]);assert.equal(b.intervals[0].slope,0);
+assert.equal(calc([point(1,1),point(2,.5)]).drop.x,1);
+assert.equal(A.groups([point(2,1,{},{weights:null}),point(3,2,{},{weights:null})],'c').length,2);
+assert.equal(A.groups([point(2,1),point(3,1,10,{path:'other'})],'c').length,2);
+assert.equal(A.groups([point(2,1),point(3,2)],'c',true).length,2);
+assert.equal(A.groups([point(1,1)],'rate')[0].buckets.size,0);
+for(const axis of ['input','output','prefix'])assert.equal(A.pressure.has(axis),false);
+assert.equal(A.reference(point(1,1,null,{phase:'纯D',tpot90:6}),slo).state,'超限');
+assert.equal(A.reference(point(1,1,11,{output:1,tpot90:null}),slo).state,'达标');
+assert.equal(A.reference(point(1,1,13,{tpot90:null}),slo).state,'超限');
+assert.equal(A.reference(point(1,1,null),slo).state,'待核');
+assert.equal(calc([point(1,1,13),point(2,2,11)]).boundary,'非单调，需复测');
+assert.equal(calc([point(1,1,10),point(2,2,null),point(3,3,14)]).boundary,'更高档证据不足');
+assert.equal(calc([point(1,1,13),point(2,2,15)]).boundary,'无已测达标档');
+assert.equal(calc([point(1,1),point(2,2)]).boundary,'上界未测');
+const levels=calc([point(16,2,13),point(32,4,14)]);
+const plans=A.suggestions(levels,'c',32,(_,c)=>Math.max(128,10*c));assert.deepEqual(plans.map(p=>p.c),[1,4,8,24]);
+assert.deepEqual(A.suggestions(levels,'input',32,()=>0),[]);
+console.log('PASS PA-ALG-1 boundaries, grouping, representatives, SLO and sampling');

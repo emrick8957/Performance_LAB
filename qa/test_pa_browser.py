@@ -1,0 +1,90 @@
+"""Exercise the built PA route with an isolated, deliberately constructed LAB workspace."""
+import csv
+import io
+import json
+import os
+from functools import partial
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from time import perf_counter
+
+from playwright.sync_api import sync_playwright
+from test_baseline_query_fields import STORAGE, fixture_pair
+from test_workload_catalog import QuietFiles, running
+
+ROOT=Path(__file__).resolve().parents[1]
+
+def fixture():
+    data=dict(version=6,seq=0,suites=[],results=[],imports=[],draft=None,trash=[],audit=[])
+    for number,(level,rate,ttft) in enumerate([(10,1,100),(20,1.55,151),(30,1.8,160),(30,2.0,180)]):
+        suite,run=fixture_pair('PA-QA-'+str(number),0)
+        suite['profile'].update(weights='qa-weights',parallel='qa-tp2',tokenizer='qa')
+        suite['rows'][0].update(dataset_type='normal',prefix_ratio=0,dp=1,prefix_test=False,enable_think=False,
+                                seed=0,repeat=1,concurrency=level)
+        run.update(published=True,values={**run['values'],'max_concurrency':level,'qps':rate,'ttft_p90':ttft,
+                   'tpot_p90':8,'total_tps':level*9,'e2e_tps_per_card':level*2})
+        data['suites'].append(suite);data['results'].append(run)
+    return data
+
+def main():
+    with running(ThreadingHTTPServer(('127.0.0.1',0),partial(QuietFiles,directory=str(ROOT/'dist')))) as base, sync_playwright() as pw:
+        br=pw.chromium.launch(executable_path=os.environ.get('PLAYWRIGHT_CHROMIUM_EXECUTABLE'))
+        ctx=br.new_context(accept_downloads=True,viewport={'width':1440,'height':1000})
+        state=json.dumps(fixture(),ensure_ascii=False)
+        ctx.add_init_script('if(!localStorage.getItem('+json.dumps(STORAGE)+'))localStorage.setItem('+json.dumps(STORAGE)+','+json.dumps(state)+');')
+        p=ctx.new_page();errors=[];p.on('pageerror',lambda exc:errors.append(str(exc)));p.set_default_timeout(6000)
+        p.goto(base+'/index.html?view=history')
+        initialized=p.evaluate('localStorage.getItem(STORAGE)')
+        p.locator('[data-view=performanceAnalysis]').click()
+        p.locator('#pa-summary table').wait_for()
+        assert p.evaluate('S.view')=='performanceAnalysis'
+        assert p.evaluate('paActive[0].levels.length')==3,p.evaluate('paAll.map(g=>g.issues)')
+        assert p.evaluate('paActive[0].yieldAt.y')==20
+        p.locator('#pa-intervals').locator('..').locator('summary').click()
+        gain=p.locator('[data-pa=gain]');gain.fill('50')
+        assert p.evaluate('!paActive[0].yieldAt && document.activeElement.dataset.pa==="gain"')
+        select=p.locator('[data-pa-rep]').first;select.select_option(index=1)
+        assert p.evaluate('paActive[0].yieldAt.y')==30
+        gain.fill('60');assert p.evaluate('paActive[0].yieldAt.y')==20
+        assert p.locator('#pa-intervals').is_visible()
+        dot=p.locator('[data-pa-dot]').first;dot.focus();dot.press('Enter');assert p.locator('#overlay.open').is_visible()
+        p.keyboard.press('Escape');assert dot.evaluate('e=>document.activeElement===e')
+        p.locator('[data-pa=table]').click();assert p.locator('#pa-plots table').is_visible()
+        p.locator('[data-pa=chart]').click()
+        for width in (1440,1280,980,420,390):
+            p.set_viewport_size({'width':width,'height':900})
+            assert p.evaluate('document.documentElement.scrollWidth<=innerWidth'),width
+        p.set_viewport_size({'width':1440,'height':900})
+        for name in ('summary','intervals','raw','plans'):
+            if name=='raw':p.locator('#pa-raw-title').click()
+            if name=='plans':p.locator('[data-pa-plan]').first.check()
+            with p.expect_download() as dl:p.locator('[data-pa-export='+name+']').click()
+            raw=dl.value.path().read_bytes();assert raw.startswith(b'\xef\xbb\xbf')
+            rows=list(csv.DictReader(io.StringIO(raw.decode('utf-8-sig'))))
+            assert rows and all(r['算法']=='PA-ALG-1' and r['收益阈值']=='60' for r in rows)
+        menu=p.locator('.pa-menu').first;menu.locator('summary').click();menu.locator('input').first.check()
+        assert menu.get_attribute('open') is not None
+        p.keyboard.press('Escape');assert menu.get_attribute('open') is None
+        p.locator('[data-pa=none]').click();assert p.evaluate('paActive.length')==0
+        p.locator('[data-pa=reset]').click();p.select_option('[data-pa=axis]','input')
+        assert gain.is_disabled()
+        p.select_option('[data-pa=slo]','off',force=True)
+        assert '参考边界' not in p.locator('#pa-summary').inner_text()
+        p.go_back();assert p.evaluate('S.view')=='history'
+        p.go_forward();assert p.evaluate('S.view')=='performanceAnalysis'
+        assert p.evaluate('localStorage.getItem(STORAGE)')==initialized
+        # Exercise full algorithm and rendered controls with a larger QA-only in-memory read projection.
+        ms=p.evaluate("""()=>{const seed=paSnapshot().points[0];paCache.points=Array.from({length:360},(_,i)=>({...seed,
+          id:'qa-large-'+i,runId:'qa-large-'+i,model:'QA-'+Math.floor(i/120),c:i%120+1,qps:1+i%120,
+          ttft90:10+i%120,tpot90:2}));paState.chosen=null;const t=performance.now();paRefreshGroups();
+          return {draw:performance.now()-t,count:paActive.reduce((n,a)=>n+a.levels.length,0),nodes:document.querySelectorAll('.pa-workbench *').length};}""")
+        assert ms['count']==360,ms
+        timings=[]
+        for v in ['48','50','55','60','65']:
+            start=perf_counter();gain.fill(v);p.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+            timings.append(round(1000*(perf_counter()-start)))
+        print('PA browser benchmark',ms,'input-to-frame wall ms',timings,flush=True)
+        assert not errors,errors
+        ctx.close();br.close()
+
+if __name__=='__main__':main()

@@ -1,0 +1,105 @@
+// Build one role-scoped in-memory projection. Never send the profile or original import to the UI.
+function paCapabilities() {
+  const trusted=!LC_ADMIN && !LAB_SHARED.publicEntry;
+  return {trajectory:trusted, export:trusted, plans:trusted};
+}
+function paFrozenTargets(snapshot,row) {
+  if (!snapshot?.standardVersion || !row) return [];
+  const raw=row.evaluationTargets?.length?row.evaluationTargets:
+    [{case_id:row.case_id,ttft:row.ref_ttft,tpot:row.ref_tpot}];
+  const choices=[];
+  for (const t of raw) {
+    // A derived case can keep its original execution limit after its load changed.
+    const definition=D.cases.find(c=>c['Case ID']===t.case_id);
+    if (!definition || definition['测试方式']!==row.phase ||
+        Number(definition['输入Token'])!==row.input_len || Number(definition['实际输出目标'])!==row.output_len) continue;
+    if (row.phase!=='纯D' && (row.prefix_ratio==null || legacyPrefixPercent(definition['目标缓存条件(%)'])!==row.prefix_ratio)) continue;
+    const ttft=PerformanceAnalysis.num(t.ttft), tpot=PerformanceAnalysis.num(t.tpot);
+    if (ttft>0 || tpot>0) choices.push({id:t.case_id,version:snapshot.standardVersion,ttft:ttft>0?ttft*1000:null,tpot:tpot>0?tpot:null});
+  }
+  return choices;
+}
+function paCollect(source) {
+  if (source==='trajectory' && !paCapabilities().trajectory) return [];
+  const pa=PerformanceAnalysis, num=pa.num, out=[];
+  const suites=new Map(DB.suites.map(s=>[s.id,s])), runs=new Map(DB.results.map(r=>[r.id,r]));
+  const sourceRuns=new Map(), fingerprints=new Map();
+  for (const run of DB.results) if (run.sourceKey && isBaselinePublished103(run))
+    sourceRuns.set(run.sourceKey,sourceRuns.has(run.sourceKey)?null:run);
+  function adapt(run,fact,entry,scanStatus) {
+    const suite=suites.get(run?.suiteId), snapshots=suite?[suite,...(suite.revisions||[]).map(v=>v.snapshot)]:[];
+    const cfg=suite && run?baselineReadConfig(suite,run,snapshots,fingerprints):{};
+    const snapshot=cfg.snapshot, p=snapshot?.profile||{}, row=cfg.row||{}, v=run?.values||{};
+    const issues=[];
+    if (!snapshot) issues.push('冻结配置待核');
+    const load=fact?.loadEvidence || baselineLoadEvidence({r:{},path:suite?.route},run,suite,snapshots,fingerprints,null);
+    const phase=row.phase??fact?.phase, pureD=phase==='纯D';
+    const status=run?baselinePublicationState103(run):'HISTORICAL';
+    const release=run && baselineEntry103(run);
+    const targets=paFrozenTargets(snapshot,row);
+    const point={source,id:JSON.stringify([source,run?.id??fact?.key,snapshot?.version??null,release?.releaseId??null]),
+      runId:run?.id??fact?.key, suiteId:suite?.id, caseId:row.case_id??fact?.caseid, executionId:row.ecid,
+      versionId:snapshot?.version, fingerprint:run?.configFingerprint, releaseId:release?.releaseId, status,
+      certificate:release?.kind==='final', scanGroup:entry?.key??null,scanStatus,issues,
+      method:p.mode, phase, scene:snapshot?scene9(p,row):fact?.scene,
+      model:p.model??fact?.model, weights:p.weights, quant:p.quant??fact?.quant, path:snapshot?.route??fact?.path,
+      version:p.version??fact?.version, device:p.device??fact?.device, deploy:p.deploy??fact?.deploy,
+      parallel:p.parallel??fact?.parallel,context:num(p.context??fact?.context),
+      cards:num(p.cards??fact?.cards),pi:num(p.p??fact?.pi),di:num(p.d??fact?.di),pc:num(p.pcards??fact?.pc),dc:num(p.dcards??fact?.dc),
+      env:[p.build,p.tokenizer,p.cann,p.driver,p.firmware,p.product_combination,p.features,p.cacheMethod,p.dMechanism],
+      n:num(fact?.n??v.total_req),c:num(fact?.c??v.max_concurrency),
+      rate:load.rate.status==='known'?num(load.rate.value):null,g:pureD?'不适用':load.prefixCount.status==='known'?num(load.prefixCount.value):null,
+      prefix:pureD?'不适用':num(fact?.prefixRatio??(run && resultPrefixRatio(snapshot||suite,run))),
+      input:num(row.input_len??fact?.input),output:num(row.output_len??fact?.output),
+      dataset:row.dataset_type, dp:row.dp,seed:row.seed,repeat:row.repeat,prefixTest:row.prefix_test,think:row.enable_think,
+      ain:num(v.actual_input??fact?.ain),aout:num(v.actual_output??fact?.aout),
+      file:run?.file??fact?.source,external:run?.externalRun, load,targets,
+      executed:{ttft:num(row.ttft??row.ref_ttft),tpot:num(row.tpot??row.ref_tpot)},
+      sampleProfile:{scanMinN:p.scanMinN,scanFactor:p.scanFactor,maxSequenceMinN:p.maxSequenceMinN,maxSequenceFactor:p.maxSequenceFactor},
+      // Only a frozen explicit test plan can supply an upper limit.
+      cap:entry?.c?.scanAxis==='concurrency'?num(entry.c.scanPlan?.max??p.scanOverrides?.concurrency?.[row.case_id]?.max??p.searchMax):null,
+      scopes:{},raw:{}};
+    if (pureD && point.pc===null) point.pc=0;
+    if (phase==='纯P' && point.dc===null) point.dc=0;
+    point.topology=point.pc!==null && point.dc!==null && point.pc+point.dc>0 &&
+      point.pi!==null && point.di!==null?JSON.stringify([point.pc/(point.pc+point.dc),point.pi,point.di]):null;
+    if (point.prefix!=='不适用' && !(point.prefix!==null && point.prefix<=1)) point.prefix=null;
+    for (const item of [load.rate,load.prefixCount]) if (item.status==='conflict') issues.push(paCapabilities().export?item.detail:'负载证据冲突');
+    if (entry && (entry.c.scanAxis==='concurrency'?point.c!==entry.level:point.rate!==entry.level)) issues.push('计划与执行档位不符');
+    if (!['纯P','纯D','完整PD'].includes(phase)) issues.push('执行阶段待核');
+    if (run?.prefixConflict) issues.push('公共前缀证据冲突');
+    for (const key of Object.keys(pa.metrics)) {
+      const m=METRICS8.find(metric=>metric.baseKey===key);
+      point[key]=num(fact?.[key]??v[m?.key]);
+      if (m && (!applicable8({phase},m.key) || (point.output===1 && ['tpot','tpot90'].includes(key)))) point[key]=null;
+      const prov=run?.metricProvenance?.[m?.key];
+      point.scopes[key]=JSON.stringify([prov?.scope??null,prov?.denominator??null]);
+    }
+    const privateColumns=new Set(['config','features','source','baselineSource','baselineEvidence']);
+    const allowRaw=paCapabilities().export;
+    if (!allowRaw) {
+      point.fingerprint=null;
+      point.file=null;
+      point.load={rate:{status:load.rate.status,detail:load.rate.status},prefixCount:{status:load.prefixCount.status,detail:load.prefixCount.status}};
+    }
+    if (fact) point.raw=Object.fromEntries(V7FIELDS.filter(([k])=>k!=='features' && (allowRaw || !privateColumns.has(k))).map(([k,label])=>[label,baselineCsvValue(fact,k)]));
+    else point.raw=Object.fromEntries(METRICS8.map(m=>[m.header,v[m.key]??'']));
+    return point;
+  }
+  if (source==='baseline') {
+    for (const f of v7rows()) if (!f.theory) out.push(adapt(runs.get(f.r.__result)||sourceRuns.get(f.key),f,null,null));
+  } else if (source==='trajectory') {
+    for (const key of new Set(scanEntries().map(e=>e.key))) for (const level of scanAnalysis(key).groups)
+      for (const x of level.runs) if (baselinePublicationState103(x.r)!=='HISTORICAL' && !x.r.publicationDeleted &&
+          (isBaselinePublished103(x.r) || !(x.r.historicalPublication || x.r.releaseId ||
+            DB.baselineGovernance?.events?.some(event=>event.previousRunId===x.r.id))))
+        out.push(adapt(x.r,null,x.e,x.state));
+  }
+  return out;
+}
+function paSample(point,c) {
+  let n=null;
+  if (point.method==='fixed') n=Math.max(128,10*c);
+  if (point.method==='slo' && point.versionId) n=scanSample106(point.sampleProfile,point.caseId,c,'concurrency').n;
+  return Number.isSafeInteger(n) && n>=c && !(Number.isFinite(point.g) && point.g>n)?n:null;
+}

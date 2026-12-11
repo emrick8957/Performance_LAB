@@ -1,5 +1,5 @@
 if (LAB_SHARED.guest) {
-  const views = new Set(['overview', 'cases', 'suites', 'results', 'resultDetail', 'history', 'compare',
+  const views = new Set(['overview', 'cases', 'suites', 'results', 'resultDetail', 'history', 'compare', 'performanceAnalysis',
     'versions', 'hardware', 'features', 'caseCompare']);
   const readingActions = {
     action: ['case-detail', 'close-drawer', 'compare-row', 'history-detail',
@@ -17,6 +17,7 @@ if (LAB_SHARED.guest) {
   function keepReadingControl(element) {
     const {view} = element.dataset;
     if (view) return views.has(view);
+    if (element.closest(".pa-workbench,#drawerbody .pa-read") && element.hasAttribute("data-pa-read")) return true;
     if (element.matches("a[data-ops-link]") || element.matches(readingFields)) return true;
     if (element.closest('.dual-path-scope,.dual-panel') && element.matches('[data-dual-action],[data-dual-quick],[data-dual-size],[data-dual-work],[data-dual-run],[data-dual-metric],[data-t108-filter],[data-t108-remove]')) return true;
     return Object.entries(readingActions).some(([attribute, values]) =>
