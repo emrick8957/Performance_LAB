@@ -168,6 +168,8 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                          "--caddy",config.install/"runtime/caddy.exe"],log,cwd=tree,timeout=90)
             run_command([config.qa_python, "-B", "-X", "utf8", tree / "qa/test_ops_migration.py",
                          "--browser", config.browser], log, cwd=tree, timeout=180)
+            run_command([config.qa_python, "-B", "-X", "utf8", tree / "qa/test_ops_analysis_ui.py",
+                         "--browser", config.browser], log, cwd=tree, timeout=180)
             run_command([config.qa_python, "-B", "-X", "utf8", tree / "qa/test_ops_integration.py",
                          "--fixture", ops["fixture"], "--package", ops["package"], "--node", config.node,
                          "--browser", config.browser, "--temp", work], log, cwd=tree, timeout=600)

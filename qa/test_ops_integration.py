@@ -170,6 +170,10 @@ def check(args):
                     assert page.locator("svg.chart").count()
                     assert page.locator('[data-chart]').first.locator('.ops-stat').count()==4
                     assert page.locator('[data-chart]').first.locator('.ops-chart-foot').count()==1
+                    page.locator('[data-expand]').first.click()
+                    page.locator('#dialog[open] .ops-stat-grid').wait_for()
+                    page.keyboard.press('Escape')
+                    assert not page.locator('#dialog[open]').count()
                     assert page.locator("svg.chart").first.evaluate('''svg=>{
                         const dates=[...svg.querySelectorAll('[data-axis-date]')];
                         return dates.length>0 && dates.every(n=>{const r=n.getBBox();return r.x>=0 && r.x+r.width<=svg.viewBox.baseVal.width;});

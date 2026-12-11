@@ -73,6 +73,10 @@ function setupGroups(changeModel=true,initialize=false){
   if(oldRaw&&!raw.includes(oldRaw))selectionNotice([$('selectionNotice').textContent,'原始模型选择已失效，已切换为全部获准原名。'].filter(Boolean).join(' '));
   presetDates();
 }
+function applyDefaultMetrics(){
+  const index=analysis.templates.findIndex(t=>t.owner==='preset'&&t.name==='综合运营观察'&&!t.deleted&&t.value.keys.every(k=>analysis.specs.has(k)));
+  if(index>=0){$('templates').value=String(index);setKeys(analysis.templates[index].value.keys,{warn:false});}
+}
 async function refreshTemplates(){
   const selected=analysis.templates[$('templates').value];
   analysis.templates=await api('analysis-templates'+(memberControls?'?includeDeleted=1':''));
@@ -109,7 +113,7 @@ function resetConditions(){
   $('source').selectedIndex=0;$('model').selectedIndex=0;$('raw').value='';
   $('range').value='14';$('calendar').value='cn_workday';$('customB').value='0';
   $('bStart').value='';$('bEnd').value='';$('metricSearch').value='';$('metricGroup').value='';$('templates').value='';
-  analysis.keys=[];setupGroups(true,true);syncB();draftChanged();memberTemplateState?.();
+  analysis.keys=[];setupGroups(true,true);applyDefaultMetrics();syncB();draftChanged();memberTemplateState?.();
 }
 async function cancelQuery(){
   ++analysis.serial;const req=analysis.request;analysis.request=null;$('cancel').disabled=true;$('cancel').hidden=true;
@@ -151,7 +155,7 @@ function renderResults(){
   for(const t of document.querySelectorAll('[data-tab]'))t.setAttribute('aria-selected',String(t.dataset.tab===analysis.tab));
   if($('csv'))$('csv').textContent=analysis.tab==='compare'?'周期对比 CSV':'明细 CSV';
   if(!e){host.innerHTML='<div class="empty"><h3>尚未执行分析</h3><p>选择模型、指标和期间后开始分析。</p></div>';return;}
-  if(analysis.tab==='trend'){host.innerHTML='<div class="charts" style="--cols:'+layout.cols+'">'+e.result.map(chartCard).join('')+'</div>';linkCharts(host,e.result);}
+  if(analysis.tab==='trend'){host.innerHTML='<div class="charts" style="--cols:'+layout.cols+'">'+e.result.map((item,i)=>chartCard(item,i)).join('')+'</div>';linkCharts(host,e.result);}
   else if(analysis.tab==='compare'){host.innerHTML=table(['指标','窗口','A 期','B 期','差值','变化率','覆盖 A / B','说明'],e.result.map(s=>[s.spec.name,s.spec.window,fmt(s.a.summary.value),fmt(s.b.summary.value),fmt(s.comparison.delta)+' '+(s.comparison.deltaUnit||''),s.comparison.rate==null?'—':fmt(s.comparison.rate)+'%',s.a.summary.observed+'/'+s.a.summary.expected+' · '+s.b.summary.observed+'/'+s.b.summary.expected,(s.comparison.reasons||[]).join('、')].map(esc)));}
   else {
     const rows=detailRows(),last=Math.max(0,Math.ceil(rows.length/40)-1);analysis.page=Math.min(last,analysis.page);const start=analysis.page*40;
@@ -186,12 +190,17 @@ function filterForm(){
 async function loadCatalog(){
   const incoming=await api('catalog'),previous=analysis.catalog,oldSource=$('source').value;
   analysis.catalog=incoming;
-  if(previous&&(previous.snapshot!==incoming.snapshot||previous.aclRevision!==incoming.aclRevision)&&analysis.request)await cancelQuery();
+  if(previous&&(previous.snapshot!==incoming.snapshot||previous.aclRevision!==incoming.aclRevision)&&analysis.request)await cancelQuery().catch(error=>notice(error.message));
   setOptions($('source'),distinct(groups().map(g=>g.source)),oldSource,v=>sourceNames[v]||v);
   const first=!analysis.initialized;
   setupGroups(true,first);if(analysis.specs.size)analysis.initialized=true;
   if(oldSource&&oldSource!==$('source').value)selectionNotice([$('selectionNotice').textContent,'原数据来源不可用，请核对当前分析条件。'].filter(Boolean).join(' '));
-  memberDownloads?.(incoming.canExport);syncB();await refreshTemplates();
+  memberDownloads?.(incoming.canExport);syncB();await refreshTemplates();if(first)applyDefaultMetrics();
+  // Re-check a retained result when access changed during the catalog read.
+  if(previous&&previous.aclRevision!==incoming.aclRevision&&analysis.executed){
+    const e=analysis.executed;
+    try{await api('visibility',{snapshot:e.snapshot,query:e.query});}catch(error){if(analysis.executed===e){analysis.executed=null;notice('当前结果的授权已失效，请重新分析。');}}
+  }
   $('meta').textContent=incoming.snapshot?'活动快照 '+incoming.snapshot+' · 修订 '+incoming.revision:'当前账号没有可用的已发布数据。';
   // Re-render permissions and per-card download controls after each catalog revision.
   $('dialog').close();$('detail').replaceChildren();renderResults();
