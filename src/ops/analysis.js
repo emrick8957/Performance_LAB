@@ -1,46 +1,133 @@
-const analysis={catalog:null,templates:[],executed:null,serial:0,request:null,tab:'trend',page:0,filter:'',period:'a'};
-let memberControls=null,memberDownloads=null;
+const analysis={catalog:null,templates:[],executed:null,serial:0,request:null,tab:'trend',page:0,filter:'',period:'a',keys:[],specs:new Map(),initialized:false};
+let memberControls=null,memberDownloads=null,memberExportSingle=null,memberTemplateState=null;
 const groups=()=>analysis.catalog?.items||[];
 const activeGroups=()=>groups().filter(g=>g.source===$('source').value&&g.model===$('model').value);
 const distinct=list=>[...new Set(list)];
-function selectedKeys(){return [...document.querySelectorAll('#metrics input:checked')].map(n=>n.value);}
+const metricGroups={load:'业务负载',experience:'推理体验',efficiency:'算力效率',resource:'资源规模'};
+const selectedKeys=()=>analysis.keys.slice();
+const metricName=s=>[s.name,s.window,s.agg,s.unit].filter(Boolean).join(' · ');
+function setOptions(node,values,preferred,label=v=>v){
+  node.innerHTML=values.map(v=>opt(v,label(v))).join('');
+  if(values.includes(preferred))node.value=preferred;
+}
+function selectionNotice(message=''){$('selectionNotice').textContent=message;}
+function setKeys(keys,{warn=true}={}){
+  const wanted=distinct(keys),kept=wanted.filter(key=>analysis.specs.has(key));
+  analysis.keys=kept.slice(0,32);
+  const missing=wanted.length-kept.length,over=kept.length-analysis.keys.length;
+  if(warn)selectionNotice([missing?missing+' 项原选指标在当前模型、来源或授权范围内不可用，已移除。':'',over?'单次最多选择 32 项指标。':''].filter(Boolean).join(' '));
+  renderSelection();
+}
+function renderSelection(){
+  const checked=new Set(analysis.keys);
+  for(const input of $('metrics').querySelectorAll('input[type=checkbox]'))input.checked=checked.has(input.value);
+  $('selectedCount').textContent=String(analysis.keys.length);
+  $('metricChips').innerHTML=analysis.keys.map((key,i)=>{
+    const s=analysis.specs.get(key);
+    const label=s.name+' · '+(s.window||'未标注窗口');
+    // Keep the complete configuration visible when names/windows alone collide.
+    const duplicate=analysis.keys.some(k=>k!==key&&analysis.specs.get(k)?.name===s.name&&analysis.specs.get(k)?.window===s.window);
+    const title=metricName(s);
+    return '<button type="button" class="ops-chip" data-remove-metric="'+i+'" title="'+esc(title)+'" aria-label="移除 '+esc(title)+'">'+esc(duplicate?title:label)+' <span aria-hidden="true">×</span></button>';
+  }).join('')||'<span class="muted">尚未选择指标</span>';
+  $('execute').disabled=!analysis.catalog?.snapshot||!analysis.keys.length||!$('model').value;
+  memberTemplateState?.();
+}
+function filterMetrics(){
+  const q=$('metricSearch').value.trim().toLowerCase(),group=$('metricGroup').value;
+  let shown=0;
+  for(const row of $('metrics').children){
+    const spec=analysis.specs.get(row.querySelector('input').value);
+    row.hidden=!!(group&&spec.group!==group)||![spec.id,metricName(spec),metricGroups[spec.group]||spec.group].join(' ').toLowerCase().includes(q);
+    if(!row.hidden)shown++;
+  }
+  $('metricEmpty').hidden=shown>0;
+}
+function renderMetricPicker(){
+  const current=$('metricGroup').value;
+  const available=distinct([...analysis.specs.values()].map(s=>s.group||'')).filter(Boolean);
+  setOptions($('metricGroup'),['',...available],current,v=>v?(metricGroups[v]||v):'全部分类');
+  $('metrics').innerHTML=[...analysis.specs.values()].map(s=>'<label><input type="checkbox" value="'+esc(s.key)+'"> <span>'+esc(metricName(s))+'</span></label>').join('');
+  filterMetrics();
+}
+function syncQuick(){
+  for(const b of document.querySelectorAll('[data-recent]'))b.setAttribute('aria-pressed',String(b.dataset.recent===$('range').value));
+}
 function presetDates(){
-  if($('range').value==='custom')return;
-  const ranges=activeGroups(),end=ranges.map(g=>g.to).sort().at(-1);if(!end)return;
-  const n=+$('range').value;$('end').value=end;$('start').value=addDays(end,1-n);
+  if($('range').value!=='custom'){
+    const end=activeGroups().map(g=>g.to).sort().at(-1),n=+$('range').value;
+    $('end').value=end||'';$('start').value=end?addDays(end,1-n):'';
+  }
+  syncQuick();
 }
-function setupGroups(changeModel=true){
-  if(changeModel){const models=distinct(groups().filter(g=>g.source===$('source').value).map(g=>g.model));$('model').innerHTML=models.map(m=>opt(m)).join('');}
-  const list=activeGroups(),specs=new Map(list.flatMap(g=>g.keys).map(s=>[s.key,s]));
-  $('raw').innerHTML=opt('','全部已归一原名')+distinct(list.flatMap(g=>g.raw)).map(m=>opt(m)).join('');
-  $('metrics').innerHTML=[...specs.values()].map((s,i)=>'<label><input type="checkbox" value="'+esc(s.key)+'" '+(i===0?'checked':'')+'> '+esc([s.name,s.window,s.unit].filter(Boolean).join(' · '))+'</label>').join('');
-  presetDates();filterMetrics();
+function setupGroups(changeModel=true,initialize=false){
+  const oldModel=$('model').value,oldRaw=$('raw').value,oldKeys=selectedKeys();
+  if(changeModel)setOptions($('model'),distinct(groups().filter(g=>g.source===$('source').value).map(g=>g.model)),oldModel);
+  const list=activeGroups();
+  analysis.specs=new Map(list.flatMap(g=>g.keys).map(s=>[s.key,s]));
+  const raw=session.role==='local'?distinct(list.flatMap(g=>g.raw)):[];
+  setOptions($('raw'),['',...raw],oldRaw,v=>v||'全部已归一原名');
+  $('raw').parentElement.hidden=session.role!=='local';
+  renderMetricPicker();
+  setKeys(initialize&&oldKeys.length===0?[...analysis.specs.keys()].slice(0,1):oldKeys);
+  if(oldRaw&&!raw.includes(oldRaw))selectionNotice([$('selectionNotice').textContent,'原始模型选择已失效，已切换为全部获准原名。'].filter(Boolean).join(' '));
+  presetDates();
 }
-function filterMetrics(){const q=$('metricSearch').value.trim().toLowerCase();for(const l of $('metrics').children)l.hidden=!l.textContent.toLowerCase().includes(q);}
 async function refreshTemplates(){
+  const selected=analysis.templates[$('templates').value];
   analysis.templates=await api('analysis-templates'+(memberControls?'?includeDeleted=1':''));
   $('templates').innerHTML=opt('','选择模板')+analysis.templates.map((r,i)=>r.deleted?'':opt(i,r.name)).join('');
+  if(selected){const i=analysis.templates.findIndex(r=>!r.deleted&&r.name===selected.name&&r.owner===selected.owner);if(i>=0)$('templates').value=String(i);}
+  memberTemplateState?.();
 }
-function applyTemplate(){const index=$('templates').value;if(index==='')return;
-  const v=analysis.templates[index].value,available=new Set([...$('metrics').querySelectorAll('input')].map(n=>n.value));
-  for(const n of $('metrics').querySelectorAll('input'))n.checked=v.keys.includes(n.value);
-  if(v.layout){Object.assign(layout,v.layout);syncLayout();renderResults();}
-  if(v.keys.some(k=>!available.has(k)))notice('部分模板指标在当前模型或授权范围内不可用。');
+function applyTemplate(){
+  const index=$('templates').value;if(index==='')return;
+  const t=analysis.templates[index];if(!t||t.deleted)return;
+  setKeys(t.value.keys);
+  if(t.value.layout){Object.assign(layout,t.value.layout);syncLayout();renderResults();}
+  draftChanged();
 }
 function formQuery(){return {source:$('source').value,model:$('model').value,raw:$('raw').value,keys:selectedKeys(),start:$('start').value,end:$('end').value,calendar:$('calendar').value,
-  customB:$('customB').checked,...($('customB').checked?{bStart:$('bStart').value,bEnd:$('bEnd').value}:{})};}
+  customB:$('customB').value==='1',...($('customB').value==='1'?{bStart:$('bStart').value,bEnd:$('bEnd').value}:{})};}
+function updateDraftStatus(){
+  const e=analysis.executed;
+  const dirty=!!e&&(JSON.stringify(formQuery())!==JSON.stringify(e.query));
+  const stale=!!e&&(!!e.stale||e.snapshot!==analysis.catalog?.snapshot);
+  $('draftStatus').textContent=stale?'原快照已过期，请重新分析。':dirty?'条件已修改，以下为上次分析结果。':'';
+}
+function draftChanged(){updateDraftStatus();if(analysis.request)cancelQuery().catch(error=>notice(error.message));else ++analysis.serial;}
+function closePicker(){const n=$('metricPicker');if(n.open)n.open=false;}
+function syncB(){
+  const custom=$('customB').value==='1';$('bDates').hidden=!custom;
+  if(custom&&(!$('bStart').value||!$('bEnd').value)&&$('start').value&&$('end').value){
+    const length=Math.round((Date.parse($('end').value)-Date.parse($('start').value))/86400000)+1;
+    if(length>0){$('bEnd').value=addDays($('start').value,-1);$('bStart').value=addDays($('start').value,-length);}
+  }
+}
+function resetConditions(){
+  closePicker();
+  $('source').selectedIndex=0;$('model').selectedIndex=0;$('raw').value='';
+  $('range').value='14';$('calendar').value='cn_workday';$('customB').value='0';
+  $('bStart').value='';$('bEnd').value='';$('metricSearch').value='';$('metricGroup').value='';$('templates').value='';
+  analysis.keys=[];setupGroups(true,true);syncB();draftChanged();memberTemplateState?.();
+}
 async function cancelQuery(){
-  ++analysis.serial;const req=analysis.request;analysis.request=null;
-  if(req){req.controller.abort();$('cancel').disabled=true;await api('query',{cancel:req.id});}
+  ++analysis.serial;const req=analysis.request;analysis.request=null;$('cancel').disabled=true;$('cancel').hidden=true;
+  if(req){req.controller.abort();await api('query',{cancel:req.id});}
 }
 async function executeQuery(){
-  await cancelQuery();const seq=++analysis.serial,query=formQuery(),catalog=analysis.catalog;
-  if(!catalog.snapshot||!query.keys.length){notice('请选择已授权模型及至少一个指标。');return;}
+  closePicker();
+  const query=formQuery(),catalog=analysis.catalog;
+  const pending=cancelQuery(),seq=analysis.serial;
+  await pending;if(seq!==analysis.serial)return;
+  if(!catalog?.snapshot||!query.model||!query.keys.length){notice('请选择已授权模型及至少一个指标。');return;}
+  if(!query.start||!query.end||query.start>query.end||(query.customB&&(!query.bStart||!query.bEnd||query.bStart>query.bEnd))){notice('请核对 A/B 期起止日期。');return;}
   const bytes=crypto.getRandomValues(new Uint8Array(16)),id=Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join(''),controller=new AbortController();
-  analysis.request={id,controller};$('cancel').disabled=false;notice('正在计算…');
-  try{const r=await api('query',{snapshot:catalog.snapshot,query,requestId:id},controller.signal);if(seq!==analysis.serial)return;
+  analysis.request={id,controller};$('cancel').disabled=false;$('cancel').hidden=false;notice('正在计算…');
+  try{
+    const r=await api('query',{snapshot:catalog.snapshot,query,requestId:id},controller.signal);if(seq!==analysis.serial)return;
     $('dialog').close();$('detail').replaceChildren();analysis.executed={...r,query};analysis.page=0;notice(r.stale?'已发布新版本，可重新分析。':'');renderResults();
-  }finally{if(seq===analysis.serial){analysis.request=null;$('cancel').disabled=true;}}
+  }finally{if(seq===analysis.serial){analysis.request=null;$('cancel').disabled=true;$('cancel').hidden=true;}}
 }
 function syncLayout(){$('columns').value=layout.cols;$('zoom').value=layout.zoom;$('hide').checked=layout.hideAxisGaps;}
 function detailRows(){
@@ -60,6 +147,7 @@ async function showLineage(key,date,period){
 }
 function renderResults(){
   const e=analysis.executed,host=$('results');$('executed').textContent=e?'已执行　'+sourceNames[e.query.source]+' · '+e.query.model+'　'+e.query.start+' 至 '+e.query.end+'　快照 '+e.snapshot:'尚未执行分析';
+  updateDraftStatus();
   for(const t of document.querySelectorAll('[data-tab]'))t.setAttribute('aria-selected',String(t.dataset.tab===analysis.tab));
   if($('csv'))$('csv').textContent=analysis.tab==='compare'?'周期对比 CSV':'明细 CSV';
   if(!e){host.innerHTML='<div class="empty"><h3>尚未执行分析</h3><p>选择模型、指标和期间后开始分析。</p></div>';return;}
@@ -73,19 +161,46 @@ function renderResults(){
   }
 }
 function filterForm(){
-  const field=(label,id,inner)=>'<label>'+label+'<select id="'+id+'">'+inner+'</select></label>';
-  const date=(label,id)=>'<label>'+label+'<input type="date" id="'+id+'"></label>';
-  return '<section class="panel"><div class="panelhead"><h2>分析条件</h2></div><div class="panelbody"><div class="fields">'+field('事实源','source','')+field('登记模型','model','')+field('原始模型','raw','')+field('分析模板','templates','')+'</div><div class="tools"><label>搜索指标 <input id="metricSearch" type="search"></label></div><div class="metrics" id="metrics"></div><div class="fields">'+field('分析期间','range',[7,14,30,90].map(n=>opt(n,'最近 '+n+' 天')).join('')+opt('custom','自定义'))+date('A 期开始','start')+date('A 期结束','end')+field('统计日历','calendar',opt('natural','自然日')+opt('cn_workday','中国工作日'))+'</div><div class="tools"><label><input type="checkbox" id="customB"> 自定义 B 期</label><span id="bDates" hidden>'+date('B 开始','bStart')+date('B 结束','bEnd')+'</span></div><div class="tools">'+btn('execute','开始分析',true)+btn('cancel','取消计算')+'<span id="memberTemplate"></span></div></div></section>';
+  const field=(label,id,inner,cls='')=>'<label class="'+cls+'">'+label+'<select id="'+id+'">'+inner+'</select></label>';
+  const date=(label,id)=>'<input type="date" aria-label="'+label+'" id="'+id+'">';
+  const dates=(p)=>'<div class="ops-date-pair">'+date(p+' 期开始',p==='A'?'start':'bStart')+'<span>至</span>'+date(p+' 期结束',p==='A'?'end':'bEnd')+'</div>';
+  return '<section class="panel ops-analysis-condition"><div class="panelhead"><h2>分析条件</h2><div class="row"><span id="memberTemplate"></span>'+btn('resetAnalysis','重置')+'</div></div><div class="panelbody">'+
+    '<div class="ops-analysis-fields">'+
+      '<div class="ops-model-field">'+field('分析模型','model','')+field('原始模型','raw','')+'</div>'+
+      '<div class="ops-period-field"><span class="ops-field-label">分析周期 · A 期</span>'+dates('A')+
+        '<div class="ops-quick"><span class="muted">最近</span>'+[7,14,30,90].map(n=>'<button type="button" data-recent="'+n+'" aria-pressed="false">'+n+' 天</button>').join('')+
+        '<select id="range" aria-label="快捷周期" hidden>'+[7,14,30,90].map(n=>'<option value="'+n+'" '+(n===14?'selected':'')+'>'+n+'</option>').join('')+opt('custom','自定义')+'</select></div></div>'+
+      '<div>'+field('统计日历','calendar',opt('cn_workday','中国工作日历')+opt('natural','自然日'))+'</div>'+
+      '<div>'+field('对比周期 · B 期','customB',opt('0','上一等长周期')+opt('1','自定义 B 期'))+'</div>'+
+      '<div>'+field('分析来源','source','')+'</div>'+
+    '</div><div id="bDates" class="ops-b-period" hidden><span class="ops-field-label">自定义 B 期</span>'+dates('B')+'</div>'+
+    '<div class="ops-template-row">'+field('分析模板','templates',opt('','选择模板'))+btn('applyTemplate','套用模板')+'</div>'+
+    '<div class="ops-metric-row"><b class="ops-field-label">分析指标</b><details id="metricPicker" class="ops-picker"><summary>＋ 选择指标 <b id="selectedCount">0</b></summary>'+
+      '<div class="ops-picker-panel"><div class="ops-picker-search">'+
+        '<label>搜索指标<input id="metricSearch" type="search" placeholder="名称、窗口、单位"></label>'+field('指标分类','metricGroup',opt('','全部分类'))+'</div>'+
+        '<div id="metrics" class="metrics ops-metric-options"></div><p id="metricEmpty" class="muted" hidden>当前筛选无指标</p>'+
+        '<div class="row">'+btn('clearMetrics','清空选择')+'<span class="spacer"></span>'+btn('finishMetrics','完成选择',true)+'</div></div></details>'+
+      '<div id="metricChips" class="ops-chips"></div><div class="row ops-run-actions">'+btn('cancel','取消计算')+btn('execute','开始分析',true)+'</div></div>'+
+      '<p id="selectionNotice" class="ops-analysis-warning" role="status"></p></div></section>';
 }
 async function loadCatalog(){
-  analysis.catalog=await api('catalog');$('source').innerHTML=distinct(groups().map(g=>g.source)).map(k=>opt(k,sourceNames[k])).join('');
-  memberDownloads?.(analysis.catalog.canExport);setupGroups();$('raw').parentElement.hidden=session.role!=='local';await refreshTemplates();$('meta').textContent=analysis.catalog.snapshot?'活动快照 '+analysis.catalog.snapshot+' · 修订 '+analysis.catalog.revision:'当前账号没有可用的已发布数据。';
+  const incoming=await api('catalog'),previous=analysis.catalog,oldSource=$('source').value;
+  analysis.catalog=incoming;
+  if(previous&&(previous.snapshot!==incoming.snapshot||previous.aclRevision!==incoming.aclRevision)&&analysis.request)await cancelQuery();
+  setOptions($('source'),distinct(groups().map(g=>g.source)),oldSource,v=>sourceNames[v]||v);
+  const first=!analysis.initialized;
+  setupGroups(true,first);if(analysis.specs.size)analysis.initialized=true;
+  if(oldSource&&oldSource!==$('source').value)selectionNotice([$('selectionNotice').textContent,'原数据来源不可用，请核对当前分析条件。'].filter(Boolean).join(' '));
+  memberDownloads?.(incoming.canExport);syncB();await refreshTemplates();
+  $('meta').textContent=incoming.snapshot?'活动快照 '+incoming.snapshot+' · 修订 '+incoming.revision:'当前账号没有可用的已发布数据。';
+  // Re-render permissions and per-card download controls after each catalog revision.
+  $('dialog').close();$('detail').replaceChildren();renderResults();
 }
 let polling=false;
 async function poll(){
   if(polling||document.hidden)return;polling=true;const e=analysis.executed;
   try{
-    if(e){try{const r=await api('visibility',{snapshot:e.snapshot,query:e.query});if(e===analysis.executed&&r.stale)notice('已有新快照，当前结果仍使用已执行版本。请刷新目录后重新分析。');}
+    if(e){try{const r=await api('visibility',{snapshot:e.snapshot,query:e.query});if(e===analysis.executed&&r.stale){e.stale=true;updateDraftStatus();notice('已有新快照，当前结果仍使用已执行版本。请刷新目录后重新分析。');}}
       catch(error){if(e===analysis.executed){analysis.executed=null;$('dialog').close();$('detail').replaceChildren();renderResults();notice('无法确认当前结果的授权，请重新查询。');}}}
     const current=await api('snapshot');if(current.snapshot!==analysis.catalog?.snapshot||current.aclRevision!==analysis.catalog?.aclRevision){await loadCatalog();notice('目录已更新，请核对条件后执行分析。');}
   }finally{polling=false;}
@@ -96,11 +211,27 @@ function analysisNavigation(){
 }
 async function startAnalysis(){
   analysisNavigation();
-  $('work').innerHTML=filterForm()+'<section class="panel"><div class="panelhead"><h2>分析结果</h2></div><div class="panelbody"><div id="executed" class="muted"></div><div class="tabs seg">'+[['trend','趋势图'],['compare','周期对比'],['detail','数据明细']].map(([k,n])=>'<button data-tab="'+k+'">'+n+'</button>').join('')+'</div><div class="tools"><label>布局 <select id="columns">'+opt(2,'双列')+opt(1,'单列')+'</select></label><label>视图 <select id="zoom">'+opt(0,'完整期间')+opt(7,'最近 7 个日期')+opt(14,'最近 14 个日期')+'</select></label><label><input id="hide" type="checkbox">隐藏非统计日及指标缺失</label><span id="memberOutput"></span></div><div id="detailTools" hidden><select aria-label="明细期间" id="period">'+opt('a','A 期')+opt('b','B 期')+'</select> <input id="filterRows" type="search" placeholder="筛选明细" aria-label="筛选明细"></div><div id="results"></div></div></section>';
-  $('cancel').disabled=true;syncLayout();
-  on('source',()=>setupGroups(),'change');on('model',()=>setupGroups(false),'change');on('metricSearch',filterMetrics,'input');on('range',presetDates,'change');
-  for(const id of ['start','end'])on(id,()=>{$('range').value='custom';},'change');
-  on('customB',()=>{$('bDates').hidden=!$('customB').checked;},'change');on('execute',executeQuery);on('cancel',async()=>{await cancelQuery();notice('已取消计算。');});on('templates',applyTemplate,'change');
+  $('work').innerHTML=filterForm()+'<section class="panel"><div class="panelhead"><h2>分析结果</h2></div><div class="panelbody"><div id="executed" class="muted"></div><p id="draftStatus" class="ops-analysis-warning" role="status"></p><div class="tabs seg">'+[['trend','趋势图'],['compare','周期对比'],['detail','数据明细']].map(([k,n])=>'<button data-tab="'+k+'">'+n+'</button>').join('')+'</div><div class="tools"><label>布局 <select id="columns">'+opt(2,'双列')+opt(1,'单列')+'</select></label><label>视图 <select id="zoom">'+opt(0,'完整期间')+opt(7,'末 7 点')+opt(14,'末 14 点')+'</select></label><label><input id="hide" type="checkbox">隐藏非统计日及指标缺失</label><span id="memberOutput"></span></div><div id="detailTools" hidden><select aria-label="明细期间" id="period">'+opt('a','A 期')+opt('b','B 期')+'</select> <input id="filterRows" type="search" placeholder="筛选明细" aria-label="筛选明细"></div><div id="results"></div></div></section>';
+  $('cancel').disabled=true;$('cancel').hidden=true;$('execute').disabled=true;syncLayout();
+  on('source',()=>{setupGroups();draftChanged();},'change');on('model',()=>{setupGroups(false);draftChanged();},'change');
+  on('raw',draftChanged,'change');on('calendar',draftChanged,'change');
+  on('metricSearch',filterMetrics,'input');on('metricGroup',filterMetrics,'change');
+  on('range',()=>{presetDates();draftChanged();},'change');
+  for(const b of document.querySelectorAll('[data-recent]'))b.onclick=()=>{$('range').value=b.dataset.recent;presetDates();draftChanged();};
+  for(const id of ['start','end'])on(id,()=>{$('range').value='custom';syncQuick();draftChanged();},'change');
+  for(const id of ['bStart','bEnd'])on(id,draftChanged,'change');
+  on('customB',()=>{syncB();draftChanged();},'change');
+  on('metrics',e=>{
+    if(!e.target.matches('input[type=checkbox]'))return;
+    const key=e.target.value;setKeys(e.target.checked?[...analysis.keys,key]:analysis.keys.filter(k=>k!==key));draftChanged();
+  },'change');
+  on('metricChips',e=>{const b=e.target.closest('[data-remove-metric]');if(!b)return;setKeys(analysis.keys.filter((k,i)=>i!==Number(b.dataset.removeMetric)));draftChanged();});
+  on('clearMetrics',()=>{setKeys([]);draftChanged();});
+  on('finishMetrics',()=>{closePicker();$('metricPicker').querySelector('summary').focus();});
+  document.addEventListener('click',e=>{if($('metricPicker').open&&!$('metricPicker').contains(e.target))closePicker();});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('metricPicker').open){e.preventDefault();closePicker();$('metricPicker').querySelector('summary').focus();}});
+  on('execute',executeQuery);on('cancel',async()=>{await cancelQuery();notice('已取消计算。');});
+  on('templates',()=>memberTemplateState?.(),'change');on('applyTemplate',applyTemplate);on('resetAnalysis',resetConditions);
   for(const n of document.querySelectorAll('[data-tab]'))n.onclick=()=>{analysis.tab=n.dataset.tab;$('detailTools').hidden=analysis.tab!=='detail';renderResults();};
   for(const id of ['columns','zoom','hide'])on(id,()=>{layout.cols=+$('columns').value;layout.zoom=+$('zoom').value;layout.hideAxisGaps=$('hide').checked;renderResults();},'change');
   on('filterRows',()=>{analysis.filter=$('filterRows').value;analysis.page=0;renderResults();},'input');on('period',()=>{analysis.period=$('period').value;analysis.page=0;renderResults();},'change');

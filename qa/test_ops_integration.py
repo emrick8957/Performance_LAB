@@ -168,8 +168,10 @@ def check(args):
                     page.locator("#execute").click()
                     page.wait_for_selector("svg.chart",timeout=60000)
                     assert page.locator("svg.chart").count()
+                    assert page.locator('[data-chart]').first.locator('.ops-stat').count()==4
+                    assert page.locator('[data-chart]').first.locator('.ops-chart-foot').count()==1
                     assert page.locator("svg.chart").first.evaluate('''svg=>{
-                        const dates=[...svg.querySelectorAll('text')].filter(n=>/^\\d{4}-\\d{2}-\\d{2}$/.test(n.textContent));
+                        const dates=[...svg.querySelectorAll('[data-axis-date]')];
                         return dates.length>0 && dates.every(n=>{const r=n.getBBox();return r.x>=0 && r.x+r.width<=svg.viewBox.baseVal.width;});
                     }''')
                     page.locator("svg.chart").first.focus()
@@ -180,6 +182,12 @@ def check(args):
                     assert page.locator("#dialog").evaluate("(d)=>Math.abs(d.getBoundingClientRect().right-innerWidth)<2")
                     page.keyboard.press("Escape")
                     assert not page.locator("#dialog[open]").count()
+                    if role == 'guest':
+                        assert not page.locator('[data-chart-png]').count()
+                    else:
+                        with page.expect_download(timeout=30000) as dl:
+                            page.locator('[data-chart-png]').first.click()
+                        assert Path(dl.value.path()).read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
                     page.locator("#columns").select_option("1")
                     page.locator("#zoom").select_option("7")
                     page.locator("#hide").check()
