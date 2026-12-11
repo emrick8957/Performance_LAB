@@ -38,6 +38,12 @@ def main():
         initialized=p.evaluate('localStorage.getItem(STORAGE)')
         p.locator('[data-view=performanceAnalysis]').click()
         p.locator('#pa-summary table').wait_for()
+        scope_check=p.evaluate("""()=>{const calc=(key,raw)=>paScope({values:{[key]:1},raw,
+          metricProvenance:{[key]:{field:M8[key].header}}},M8[key],'完整PD');
+          const per='e2e_tps_per_card',by=type=>calc(per,{[per+'_denominator_type']:type});
+          return ['unknown','待核','未指定','未核验'].every(v=>calc('qps',{qps_scope:v})===null) &&
+            calc(per,{})===by('总卡') && by('总卡')!==by('P卡')}""")
+        assert scope_check
         assert p.evaluate('S.view')=='performanceAnalysis'
         assert p.evaluate('paActive[0].levels.length')==3,p.evaluate('paAll.map(g=>g.issues)')
         assert p.evaluate('paActive[0].yieldAt.y')==20
@@ -46,7 +52,10 @@ def main():
         p.locator('#pa-intervals').locator('..').locator('summary').click()
         gain=p.locator('[data-pa=gain]');gain.fill('50')
         assert p.evaluate('!paActive[0].yieldAt && document.activeElement.dataset.pa==="gain"')
+        counts=p.locator('#pa-plot-count').inner_text()
+        assert '2 有效代表 / 1 待选' in counts and '4 实测' in counts,counts
         select=p.locator('[data-pa-rep]').first;select.select_option(index=1)
+        assert '3 有效代表 / 0 待选' in p.locator('#pa-plot-count').inner_text()
         assert p.evaluate('paActive[0].yieldAt.y')==30
         gain.fill('60');assert p.evaluate('paActive[0].yieldAt.y')==20
         assert p.locator('#pa-intervals').is_visible()

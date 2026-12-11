@@ -24,7 +24,7 @@ const PerformanceAnalysis = (() => {
     const min = Math.min(...pairs.map(pair=>pair[1]));
     return pairs.map(([n,e])=>n*10n**BigInt(e-min));
   }
-  const unknown = v => v == null || typeof v==='string' && (!v.trim() || /^(?:未知|待核|未提供|未采集|unknown|—)(?:$|[：:])/i.test(v.trim()));
+  const unknown = v => v == null || typeof v==='string' && (!v.trim() || /^(?:未知|待核|未提供|未采集|未指定|未登记|未记录|未核验|未配置|待确认|不详|unknown|undefined|null|n\/a|—)(?:$|[：:])/i.test(v.trim()));
   const compatibleMetric = (a,b,k) => !unknown(a?.scopes?.[k]) && a.scopes[k]===b?.scopes?.[k];
   function interval(left,right,axis,rules) {
     const x=left.x, y=right.x, a=left.rep, b=right.rep;
@@ -74,7 +74,7 @@ const PerformanceAnalysis = (() => {
   const environment=['镜像','Tokenizer','CANN','驱动','固件','产品组合','特性','缓存构造','D 阶段机制'];
   const sampleFields=['采样策略','测试套来源','原始文件','seed','repeat','预热'];
   function sample(p,axis) {
-    const strategy=axis==='c' && p.c>0 && p.n>0?p.n/p.c:axis==='rate'&&p.durationPolicy?p.durationPolicy:p.n;
+    const strategy=axis==='c' && p.c>0 && p.n>0?p.n/p.c:axis==='rate'?p.durationPolicy:p.n;
     return [strategy,p.suiteId??p.sampleSource??p.file,p.sampleSource??p.file,p.seed,p.repeat,p.warmup];
   }
   function describe(p,axis,strict) {
@@ -82,6 +82,10 @@ const PerformanceAnalysis = (() => {
     function required(label,value) {key.push(value??null);if(unknown(value))problems.push(label+'待核');}
     for (const [field,label] of Object.entries(coreFields)) if(field!==axis)required(label,p[field]);
     if (p.method!=='fixed') required('测试场景',p.scene);
+    if(p.phase==='纯D'){
+      const mechanism=p.env?.[8];
+      if(!['D-REAL-KV','D-SYN-KV'].includes(mechanism))problems.push('纯D隔离执行机制待核');
+    }
     if(p.source==='trajectory')required('扫描组',p.scanGroup);
     if(axis==='cards')required('角色拓扑',p.topology);
     else for(const [i,label] of [['pi','P 实例'],['di','D 实例'],['pc','P 卡'],['dc','D 卡']])required(label,p[i]);
@@ -89,6 +93,7 @@ const PerformanceAnalysis = (() => {
     if(p.maxBudget!==undefined)required('W07 冻结预算',p.maxBudget);
     if(!validAxis(p,axis))problems.push('分析轴值无效');
     const zero=axis==='prefix' && p.prefix===0;
+    if(p.prefix>0 && p.frozenPrefixConfig && (p.prefixTest===false || p.dataset==='normal'))problems.push('正前缀与冻结数据构造冲突');
     if(axis==='prefix' && (zero?p.g!==0:!(p.g>0)))problems.push('前缀比例与组数不匹配');
     const labels=['权重标识','数据集类型','数据并行','前缀测试设置','思考模式',...environment];
     const optional=[p.weights,p.phase==='纯D'?'不适用':zero?null:p.dataset,p.dp,p.phase==='纯D'?'不适用':zero?null:p.prefixTest,p.think,...environment.map((_,i)=>p.env?.[i])];
@@ -188,11 +193,13 @@ const PerformanceAnalysis = (() => {
       delayAt:intervals.find(z=>z.delayFlag),drop:intervals.find(z=>z.q!==null && z.q<0)};
   }
   function suggestions(result,axis,cap,sample) {
-    if (axis!=='c' || !result.levels.length || result.levels.some(l=>!l.rep || l.rep.issues.length) || result.group.key.includes('"unverified"')) return [];
+    if (axis!=='c' || !result.levels.length || result.levels.some(l=>!l.rep || l.rep.issues.length) || result.group.grade==='C' || result.group.points.some(p=>p.simulation)) return [];
     const levels=result.levels, first=levels[0], last=levels.at(-1);
     const seen=new Set(levels.map(l=>l.x)), plans=[];
     function add(c,why,ref) {
-      if (!Number.isSafeInteger(c)||c<1||seen.has(c)||(cap && c>cap)) return;
+      const grant=ref.approval;
+      const limit=grant && Date.parse(grant.expires)>Date.now()?grant.max:null;
+      if (!Number.isSafeInteger(c)||c<1||seen.has(c)||(cap && c>cap)||(limit && c>limit)) return;
       seen.add(c);plans.push({c,why,ref,n:sample(ref,c)});
     }
     if (first.state!=='达标' || levels.length===1) for (const c of [1,Math.round(first.x/4),Math.round(first.x/2)]) if(c<first.x) add(c,'补充低档实测',first.rep);
@@ -204,6 +211,6 @@ const PerformanceAnalysis = (() => {
       add(Math.ceil(last.x*1.35/16)*16,'上界探索，需独立复测',last.rep);
     return plans;
   }
-  return {axes,metrics,pressure,num,compatibleMetric,interval,groups,analyze,target,reference,suggestions};
+  return {axes,metrics,pressure,num,unknown,compatibleMetric,interval,groups,analyze,target,reference,suggestions};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=PerformanceAnalysis;

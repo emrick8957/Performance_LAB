@@ -47,4 +47,17 @@ assert.equal(calc([point(1,1),point(2,2)]).boundary,'上界未测');
 const levels=calc([point(16,2,13),point(32,4,14)]);
 const plans=A.suggestions(levels,'c',32,(_,c)=>Math.max(128,10*c));assert.deepEqual(plans.map(p=>p.c),[1,4,8,24]);
 assert.deepEqual(A.suggestions(levels,'input',32,()=>0),[]);
+for(const blank of ['未指定','未登记','unknown']){
+  const pts=[point(32,1,10,{model:blank}),point(64,2,10,{model:blank})];
+  assert(A.groups(pts,'c').every(g=>g.grade==='C' && g.points.length===1));
+}
+for(const mech of [null,'D-PD-OBS','D-REAL-KV']){
+  const pts=[10,20].map(c=>point(c,1,10,{phase:'纯D',prefix:'不适用',g:'不适用',env:[1,1,1,1,1,1,1,1,mech]}));
+  assert.equal(A.groups(pts,'c').length,mech==='D-REAL-KV'?1:2);
+}
+const pref=(ratio,valid)=>point(10,1,10,{id:'prefix-'+ratio,prefix:ratio,g:2,frozenPrefixConfig:true,dataset:valid?'prefix_cache':'normal',prefixTest:valid});
+assert(A.groups([pref(.3,false),pref(.9,false)],'prefix').every(g=>g.grade==='C'));
+assert.equal(A.groups([pref(.3,true),pref(.9,true)],'prefix')[0].buckets.size,2);
+const mixed=calc([point(32,1,10,{approval:{max:40,expires:'2099-01-01'}}),point(96,2)]);
+assert(!A.suggestions(mixed,'c',null,(_,c)=>c*10).some(plan=>plan.ref.c===32&&plan.c>40));
 console.log('PASS PA-ALG-1 boundaries, grouping, representatives, SLO and sampling');

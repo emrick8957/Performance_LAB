@@ -45,7 +45,7 @@ function paGroupName(g){return g.label;}
 function paNameGroups(groups) {
   const bins=new Map(),axis=paState.axis;
   for(const g of groups){
-    const p=g.points[0],prefix=Number.isFinite(p.prefix)?paAxisValue(p.prefix,'prefix'):'不适用';
+    const p=g.points[0],prefix=Number.isFinite(p.prefix)?paAxisValue(p.prefix,'prefix'):p.phase==='纯D'?'不适用':'待核';
     const parts=[axis==='input'?'变输入':paAxisValue(p.input,'input'),axis==='output'?'变输出':paAxisValue(p.output,'output')];
     g.label=parts.join('/')+' · '+(axis==='prefix'?'变前缀':prefix)+' · '+(axis==='rate'?'C'+p.c:'R'+(p.rate??'—'));
     if(!bins.has(g.label))bins.set(g.label,[]);bins.get(g.label).push(g);
@@ -150,6 +150,13 @@ function paIdentities(){
   return ids;
 }
 function paPointButton(p) {return `<button class="b7plain" data-pa-point="${paAttr(p.id)}" ${paRead}>${esc(p.runId)}</button>`;}
+function paOutcome(a,kind) {
+  if(!PA.pressure.has(paState.axis))return '不适用 · 负载敏感性';
+  if(a.levels.length<2)return '不适用 / 档位不足';
+  if(a[kind])return paRange(a[kind]);
+  const field={yieldAt:'gain',delayAt:'delay',drop:'q'}[kind];
+  return a.intervals.every(z=>Number.isFinite(z[field]))?'未触发':'待核 · 区间证据不足';
+}
 function paRenderResults(rulesOnly=false) {
   if (!$('pa-summary')) return;
   const axis=paState.axis, pressure=PA.pressure.has(axis), ref=paState.slo.mode!=='off';
@@ -157,10 +164,11 @@ function paRenderResults(rulesOnly=false) {
   for (const k of ['gain','delay']) document.querySelector('[data-pa="'+k+'"]').disabled=!pressure;
   const ranges=paActive.flatMap(a=>a.intervals);
   $('pa-rule-summary').textContent=pressure?`生效规则 · 收益 < ${paState.rules.gain}% · 时延 > ${paState.rules.delay}% · 收益递减 ${ranges.filter(z=>z.yieldFlag).length} 个区间，时延劣化 ${ranges.filter(z=>z.delayFlag).length} 个区间`:'当前维度仅用于负载敏感性观察';
-  const chosenCount=paRows().length;
+  const selectedRows=paRows(), levels=paActive.flatMap(a=>a.levels);
   $('pa-count').textContent=paAll.length+' 组 · 已选 '+paActive.length+' 组';
-  const demo=paRows().filter(p=>p.simulation).length;
-  $('pa-plot-count').textContent=chosenCount+' 点'+(demo?' · '+(chosenCount-demo)+' 实测 / '+demo+' 模拟':'');
+  const demo=selectedRows.filter(p=>p.simulation).length, reps=levels.filter(l=>l.rep).length;
+  $('pa-plot-count').textContent=paActive.length+' 组 · '+reps+' 有效代表 / '+(levels.length-reps)+' 待选 · '+
+    (selectedRows.length-demo)+' 实测'+(demo?' / '+demo+' 模拟':'');
   $('pa-scope-note').textContent=axis==='cards'&&paState.filters.deployment?.size?'固定部署配置会限制卡数档位，可清除部署筛选。':'按实际负载归组。A 严格可比，B 探索性可比，C 工况待核。';
   if(demo)$('pa-scope-note').textContent='空心点为隔离模拟数据，含模拟的曲线仅用于演示。';
   if(axis==='cards'&&paState.filters.deployment?.size)$('pa-scope-note').insertAdjacentHTML('beforeend',paButton('clearDeploy','清除部署筛选'));
@@ -168,9 +176,8 @@ function paRenderResults(rulesOnly=false) {
   if (ref) headers.push('参考目标及出处','适用 P90 最高达标档 / 参考边界');
   headers.push('分析限制');
   $('pa-summary').innerHTML=paTable(headers,paActive.map(a=>{
-    const valid=a.levels.length>=2, range=z=>pressure && valid?paRange(z):'不适用 / 档位不足';
-    const row=[esc(paGroupName(a.group)),esc((a.group.points.some(p=>p.simulation)?'含隔离模拟':paState.source==='baseline'?'活动实测':'摸高轨迹')+' · '+a.group.grade+'级'),range(a.yieldAt),range(a.delayAt),
-      a.peaks.length?paFmt(a.peaks[0].rep.qps,4)+' / '+a.peaks.map(p=>p.x).join('、')+(a.peaks.includes(a.levels.at(-1))?' · 上界未测':''):'待核',range(a.drop)];
+    const row=[esc(paGroupName(a.group)),esc((a.group.points.some(p=>p.simulation)?'含隔离模拟':paState.source==='baseline'?'活动实测':'摸高轨迹')+' · '+a.group.grade+'级'),paOutcome(a,'yieldAt'),paOutcome(a,'delayAt'),
+      a.peaks.length?paFmt(a.peaks[0].rep.qps,4)+' / '+a.peaks.map(p=>p.x).join('、')+(a.peaks.includes(a.levels.at(-1))?' · 上界未测':''):'待核',paOutcome(a,'drop')];
     if(ref)row.push(esc(paRefLabel(a.sharedTarget)),(a.lastPass?.x??'—')+' / '+a.boundary);
     const points=a.group.points;
     row.push([a.group.grade+'级',a.levels.length<3?'实测档位不足':'候选待复测',new Set(points.map(p=>p.file)).size>1?'来源不同':'',

@@ -4,42 +4,57 @@ function paCapabilities() {
   return {trajectory:trusted, export:trusted, plans:trusted};
 }
 function paFrozenTargets(snapshot,row) {
-  if (!snapshot?.standardVersion || !row) return [];
-  const choices=[], max=row.maxSequence;
+  if (PerformanceAnalysis.unknown(snapshot?.standardVersion) || !row) return [];
+  const version=snapshot.standardVersion, max=row.maxSequence;
   const raw=row.evaluationTargets?.length?row.evaluationTargets:[{case_id:row.case_id,ttft:row.ref_ttft,tpot:row.ref_tpot}];
+  const scene=row.scene??(snapshot.profile?scene9(snapshot.profile,row):null);
+  function matches(load,template=false) {
+    if(!load || load.phase!==row.phase || load.output!==row.output_len || (row.phase!=='纯D' && load.prefix!==row.prefix_ratio))return false;
+    return (template || load.input===row.input_len) && (load.workloadId==null || load.workloadId===row.workloadId) &&
+      (load.scene==null || load.scene===scene) && (load.workloadRevision==null || load.workloadRevision===row.workloadRevision);
+  }
+  const choices=[];
   for(const t of raw) {
-    const archived=snapshot.referenceCatalog;
-    const definitions=archived?.version===snapshot.standardVersion && Array.isArray(archived.targets)?
-      archived.targets.filter(c=>c.id===t.case_id):[];
-    const bound=t.version===snapshot.standardVersion?t.load:null;
-    const load=bound || (definitions.length===1?definitions[0].load:null);
-    // An ID and two thresholds alone do not identify the versioned reference load.
-    const ordinary=load && load.phase===row.phase &&
-      load.input===row.input_len && load.output===row.output_len && (row.phase==='纯D'||load.prefix===row.prefix_ratio);
-    const longest=max && t.case_id===row.case_id && row.source_id===row.case_id && !row.derived &&
-      max.purpose==='max' && max.effectiveContext>0 && max.outputBudget===row.output_len && max.reserve>=0 &&
-      max.targetInput===row.input_len && row.input_len===max.effectiveContext-max.outputBudget-max.reserve;
-    if (!(max?longest:ordinary)) continue;
+    if(PerformanceAnalysis.unknown(t?.case_id) || (t.version!=null && t.version!==version) ||
+       (t.scene!=null && t.scene!==scene) || (t.workloadId!=null && t.workloadId!==row.workloadId))continue;
+    const catalog=snapshot.referenceCatalog;
+    const archived=catalog?.version===version && Array.isArray(catalog.targets)?catalog.targets.filter(c=>c.id===t.case_id):[];
+    if(archived.length>1 || (t.load && (t.version!==version || !matches(t.load))))continue;
+    if(archived.length && !matches(archived[0].load,!!max))continue;
+    if(max){
+      if(!(row.workloadId==='W07' || isMaxCase106(row.case_id)) ||
+         (row.workloadId!=null && row.workloadId!=='W07') || (max.workloadId!=null && max.workloadId!=='W07') ||
+         t.case_id!==row.case_id || row.source_id!==row.case_id || row.derived || max.purpose!=='max' ||
+         ![max.effectiveContext,max.outputBudget,max.reserve,max.targetInput].every(Number.isSafeInteger) ||
+         max.reserve<0 || max.outputBudget<=0 || max.targetInput<=0 || max.outputBudget!==row.output_len ||
+         max.targetInput!==row.input_len || max.targetInput!==max.effectiveContext-max.outputBudget-max.reserve)continue;
+    }else if(!t.load && !archived.length)continue;
     const ttft=PerformanceAnalysis.num(t.ttft),tpot=PerformanceAnalysis.num(t.tpot);
-    if(ttft>0 || tpot>0)choices.push({id:t.case_id,version:snapshot.standardVersion,ttft:ttft>0?ttft*1000:null,
+    if(ttft>0 || tpot>0)choices.push({id:t.case_id,version,ttft:ttft>0?ttft*1000:null,
       tpot:tpot>0?tpot:null,source:max?'冻结 W07 容量及预留':'冻结目标及负载'});
   }
   return choices;
 }
 function paScope(run,metric,phase) {
-  if(!run || !metric || !Number.isFinite(PerformanceAnalysis.num(run.values?.[metric.key])))return null;
+  if(!run || !metric || PerformanceAnalysis.num(run.values?.[metric.key])===null)return null;
   const key=metric.key,raw=run.raw||{},meta=run.metricProvenance?.[key]||{};
-  const declarations=[raw[key+'_scope'],raw[key+'_definition'],meta.scope,meta.definition].filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim());
-  const denominators=[raw[key+'_denominator_type'],meta.denominatorType].filter(Boolean);
-  if(new Set(declarations).size>1 || new Set(denominators).size>1)return null;
-  if(denominators.length && key.endsWith('_per_card') && !['总卡','P卡','D卡'].includes(denominators[0]))return null;
-  if(declarations.length)return JSON.stringify([key,declarations[0],denominators[0]??null]);
-  const imported=meta.field || [metric.header,metric.label,metric.source,key].find(name=>name && Object.hasOwn(raw,name));
-  if(!imported && !(meta.type==='派生计算' && meta.source && meta.denominatorType))return null;
-  const known=[metric.header,metric.label,metric.source,key,...(alias[key]||[])].filter(Boolean).map(normHeader8);
-  if(imported && !known.includes(normHeader8(imported)))return null;
-  const scope=baselineMetricScope({run,load:{phase:{value:phase}}},key,{meta:{...meta,field:imported}});
-  return scope && JSON.stringify([key,scope,denominators[0]??null]);
+  const declared=[raw[key+'_scope'],raw[key+'_definition'],meta.scope,meta.definition].filter(v=>v!=null && v!=='');
+  const denoms=[raw[key+'_denominator_type'],meta.denominatorType].filter(v=>v!=null && v!=='');
+  if([...declared,...denoms].some(v=>typeof v!=='string'||PerformanceAnalysis.unknown(v)||v.trim()==='不适用'))return null;
+  const definitions=[...new Set(declared.map(v=>v.trim()))], denominators=[...new Set(denoms.map(v=>v.trim()))];
+  const perCard=key.endsWith('_per_card');
+  if(definitions.length>1 || denominators.length>1 || (perCard && denominators.length && !['总卡','P卡','D卡'].includes(denominators[0])))return null;
+  const imported=meta.field||[metric.header,metric.label,metric.source,key].find(name=>name && Object.hasOwn(raw,name));
+  const dictionary=[metric.header,metric.label,metric.source,key,...(alias[key]||[])].filter(Boolean).map(normHeader8);
+  if(imported && !dictionary.includes(normHeader8(imported)))return null;
+  const derived=meta.type==='派生计算' && meta.source && denominators.length;
+  if(!definitions.length && !imported && !derived)return null;
+  const expected={'纯P':'P卡','纯D':'D卡','完整PD':'总卡'}[phase];
+  const denominator=denominators[0]??(perCard && imported?expected:null);
+  if(perCard && !denominator)return null;
+  const normalized=baselineMetricScope({run,load:{phase:{value:phase}}},key,{meta:{...meta,field:imported?metric.header:null}});
+  const scope=definitions[0]??(perCard?'cards:'+denominator:normalized);
+  return scope?JSON.stringify([key,scope,denominator]):null;
 }
 function paApprovedCap(point) {
   if(!paCapabilities().plans || !point.fingerprint)return null;
@@ -85,12 +100,12 @@ function paCollect(source) {
       rate:load.rate.status==='known'?num(load.rate.value):null,g:pureD?'不适用':load.prefixCount.status==='known'?num(load.prefixCount.value):null,
       prefix:pureD?'不适用':num(fact?.prefixRatio??(run && resultPrefixRatio(snapshot||suite,run))),
       input:num(row.input_len??fact?.input),output:num(row.output_len??fact?.output),
-      dataset:row.dataset_type, dp:row.dp,seed:row.seed,repeat:row.repeat,prefixTest:row.prefix_test,think:row.enable_think,
+      frozenPrefixConfig:!!cfg.row, dataset:row.dataset_type, dp:row.dp,seed:row.seed,repeat:row.repeat,prefixTest:row.prefix_test,think:row.enable_think,
       ain:num(v.actual_input??fact?.ain),aout:num(v.actual_output??fact?.aout),
       file:run?.file??fact?.source,external:run?.externalRun, load,targets,
       executed:{ttft:num(row.ttft??row.ref_ttft),tpot:num(row.tpot??row.ref_tpot)},
       sampleProfile:{scanMinN:p.scanMinN,scanFactor:p.scanFactor,maxSequenceMinN:p.maxSequenceMinN,maxSequenceFactor:p.maxSequenceFactor},
-      durationPolicy:p.scanRateSeconds,warmup:row.warmup??p.warmup,
+      durationPolicy:isMaxCase106(row.case_id)?p.maxSequenceRateSeconds:p.scanRateSeconds,warmup:row.warmup??p.warmup,
       maxBudget:isMaxRow106(row)?(row.maxSequence?.effectiveContext>0 && row.maxSequence.outputBudget>0 && row.maxSequence.reserve>=0 && row.maxSequence.purpose?
         JSON.stringify([row.maxSequence.effectiveContext,row.maxSequence.outputBudget,row.maxSequence.reserve,row.maxSequence.purpose]):null):undefined,
       scopes:{},raw:{}};
