@@ -1,1 +1,45 @@
-*{box-sizing:border-box}body{margin:0;background:#f5f6f8;color:#192131;font:14px/1.55 "Microsoft YaHei",Arial,sans-serif;display:grid;grid-template-columns:224px minmax(0,1fr);min-height:100vh}aside{background:#20232b;color:#f5f5f6;padding:22px 14px;display:flex;flex-direction:column;gap:18px}aside small,nav strong{display:block;font-size:12px;color:#afb4c0;font-weight:500}.brand{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:700}.brand i{background:#c72236;color:white;padding:3px 8px;border-radius:5px;font-style:normal}nav strong{margin:16px 10px 4px}nav a{display:block;color:#ebedf2;text-decoration:none;padding:7px 12px;border-radius:5px}nav a:hover,nav a[aria-current=page]{background:#3d414c}footer{margin-top:auto;color:#b9c0cc}main{min-width:0}header{background:white;padding:14px 3%;border-bottom:1px solid #dce1e9;display:flex;justify-content:space-between}a{color:#2856a6}h1{font-size:26px;margin:0}h2{font-size:17px;margin:0 0 12px}h3{font-size:15px;margin:0 0 8px}.work{padding:23px 3%;max-width:1800px}.panel,article{background:white;border:1px solid #dce1e8;border-radius:8px;padding:16px;margin:12px 0}.fields,.tools,.tabs,.stats{display:flex;gap:10px;align-items:end;flex-wrap:wrap}.fields>label{display:grid;gap:4px;min-width:120px}.tools,.tabs{margin:12px 0}.stats{font-size:13px;color:#506077}button,input,select,textarea{font:inherit;color:inherit;border:1px solid #bdc6d2;border-radius:5px;padding:5px 9px;background:white}button{cursor:pointer}button:disabled{opacity:.55;cursor:default}button.primary,button[aria-selected=true]{color:white;background:#bd2133;border-color:#bd2133}select[multiple]{min-height:80px}textarea{width:100%;min-height:120px;font:13px/1.5 Consolas,monospace}#meta,#notice{margin-top:6px;color:#556477;overflow-wrap:anywhere}#notice:not(:empty){padding:8px 11px;background:#fff7e6;border-left:3px solid #cc8f27}.charts{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));gap:12px}.charts article{margin:0;min-width:0}.chart{width:100%;height:auto;display:block;touch-action:pan-y}.hover{min-height:23px;color:#295f9c}.scroll{overflow:auto;max-height:68vh}table{width:100%;border-collapse:collapse}td,th{padding:7px;text-align:left;border-bottom:1px solid #dce2e8}th{background:#f4f6f9;position:sticky;top:0}dialog{max-width:min(900px,94vw);max-height:86vh;border:1px solid #aeb9c7;border-radius:9px}dialog form{text-align:right}pre{white-space:pre-wrap;overflow-wrap:anywhere}.metrics{display:flex;flex-wrap:wrap;max-height:125px;overflow:auto;gap:5px 13px;margin:7px 0}.metrics label{min-width:135px}.preview{width:100%;height:auto}.muted{color:#647185}.block{display:block}.sr{position:absolute;clip-path:inset(50%)}[hidden]{display:none!important}@media(max-width:900px){body{grid-template-columns:158px minmax(0,1fr)}.charts{grid-template-columns:1fr}.brand{font-size:14px}}@media(max-width:640px){body{display:block}aside{padding:8px 12px}aside .brand small,aside footer{display:none}nav{display:flex;gap:5px;overflow:auto}nav strong{display:none}nav a{white-space:nowrap}.work{padding:12px}header{padding:8px 12px}.fields>label{min-width:100px}.panel{padding:10px}}
+/* OPS layout adapters only. Colors, typography, nav, panel, button, table and drawer
+   primitives are inherited from the same src/styles.css used by LAB. */
+.ops-nav{display:contents}
+.ops-layout #work,.ops-layout .main{min-width:0}
+.ops-layout #notice:empty{display:none}
+.ops-layout #meta{overflow-wrap:anywhere}
+:is(.ops-layout,.ops-drawer) .fields{display:flex;flex-wrap:wrap;align-items:flex-end;gap:7px 12px}
+:is(.ops-layout,.ops-drawer) .fields>label{display:flex;flex:1 1 145px;min-width:0;flex-direction:column;gap:3px;color:var(--muted);font-weight:600;font-size:11px}
+:is(.ops-layout,.ops-drawer) .fields>label:has(input[type=file]){flex-basis:260px}
+:is(.ops-layout,.ops-drawer) .fields>label :is(input,select){color:var(--ink);font-weight:400;font-size:13px;min-width:0;width:100%}
+:is(.ops-layout,.ops-drawer) :is(input[type=date],input[type=search],input:not([type])){height:30px;padding:4px 7px;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--ink)}
+:is(.ops-layout,.ops-drawer) input[type=file]{max-width:100%;font:inherit}
+:is(.ops-layout,.ops-drawer) .tools{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:8px 0}
+:is(.ops-layout,.ops-drawer) .tools>label{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
+:is(.ops-layout,.ops-drawer) .tools>span{display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap}
+.ops-layout .tabs.seg{width:max-content;max-width:100%;margin:0 0 9px;overflow:auto}
+.ops-layout .ops-report-steps{grid-template-columns:repeat(5,minmax(0,1fr))}
+:is(.ops-layout,.ops-drawer) .metrics{display:flex;flex-wrap:wrap;gap:5px 13px;max-height:126px;overflow:auto;border:1px solid var(--line);border-radius:5px;padding:7px 9px;margin:7px 0}
+:is(.ops-layout,.ops-drawer) .metrics label{display:inline-flex;align-items:center;gap:5px;min-width:135px;max-width:100%;overflow-wrap:anywhere}
+:is(.ops-layout,.ops-drawer) :is(#cfg,#tplBody,#grantBody,textarea){display:block;width:100%;min-height:120px;resize:vertical;font-family:Consolas,"SFMono-Regular",monospace}
+:is(.ops-layout,.ops-drawer) .block{display:block;margin:7px 0;color:var(--muted)}
+:is(.ops-layout,.ops-drawer) pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:9px}
+:is(.ops-layout,.ops-drawer) .tablewrap{max-width:100%;min-width:0}
+:is(.ops-layout,.ops-drawer) .tablewrap td{max-width:420px;white-space:normal;overflow-wrap:anywhere}
+:is(.ops-layout,.ops-drawer) .tablewrap td button{white-space:nowrap}
+.ops-layout #results{min-width:0}
+.ops-layout .charts{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));gap:8px}
+:is(.ops-layout,.ops-drawer) .charts article{margin:0;min-width:0}
+:is(.ops-layout,.ops-drawer) .chart{display:block;width:100%;height:auto;touch-action:pan-y}
+:is(.ops-layout,.ops-drawer) .chart:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+:is(.ops-layout,.ops-drawer) .stats{font-size:11px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+:is(.ops-layout,.ops-drawer) .hover{min-height:20px;color:var(--blue);font-size:12px}
+.ops-layout .preview{display:block;width:100%;height:auto;border:1px solid var(--line)}
+.ops-layout #bDates{display:inline-flex;gap:7px;flex-wrap:wrap}
+.ops-layout #bDates label{display:inline-flex;align-items:center;gap:5px}
+:is(.ops-layout,.ops-drawer) .sr{position:absolute;clip-path:inset(50%)}
+:is(.ops-layout,.ops-drawer) [hidden]{display:none!important}
+/* Native modal retains showModal/close, Esc and focus trapping, but shares LAB drawer geometry. */
+.ops-drawer:not([open]){display:none}
+.ops-drawer[open]{position:fixed;inset:0 0 0 auto;margin:0;height:100dvh;max-height:100dvh;max-width:100vw;border:0;border-radius:0;padding:0;color:var(--ink)}
+.ops-drawer::backdrop{background:#0b1b2c70}
+.ops-drawer .drawerhead{flex:none}
+.ops-drawer .drawerbody{overflow:auto;min-height:0}
+@media(max-width:900px){.ops-layout .charts{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:680px){.ops-layout .ops-report-steps{grid-template-columns:repeat(3,minmax(0,1fr))}.ops-layout .fields>label{flex-basis:120px}.ops-layout .metrics{max-height:160px}}

@@ -62,7 +62,7 @@ function renderResults(){
   const e=analysis.executed,host=$('results');$('executed').textContent=e?'已执行　'+sourceNames[e.query.source]+' · '+e.query.model+'　'+e.query.start+' 至 '+e.query.end+'　快照 '+e.snapshot:'尚未执行分析';
   for(const t of document.querySelectorAll('[data-tab]'))t.setAttribute('aria-selected',String(t.dataset.tab===analysis.tab));
   if($('csv'))$('csv').textContent=analysis.tab==='compare'?'周期对比 CSV':'明细 CSV';
-  if(!e){host.textContent='选择模型、指标和期间后开始分析。';return;}
+  if(!e){host.innerHTML='<div class="empty"><h3>尚未执行分析</h3><p>选择模型、指标和期间后开始分析。</p></div>';return;}
   if(analysis.tab==='trend'){host.innerHTML='<div class="charts" style="--cols:'+layout.cols+'">'+e.result.map(chartCard).join('')+'</div>';linkCharts(host,e.result);}
   else if(analysis.tab==='compare'){host.innerHTML=table(['指标','窗口','A 期','B 期','差值','变化率','覆盖 A / B','说明'],e.result.map(s=>[s.spec.name,s.spec.window,fmt(s.a.summary.value),fmt(s.b.summary.value),fmt(s.comparison.delta)+' '+(s.comparison.deltaUnit||''),s.comparison.rate==null?'—':fmt(s.comparison.rate)+'%',s.a.summary.observed+'/'+s.a.summary.expected+' · '+s.b.summary.observed+'/'+s.b.summary.expected,(s.comparison.reasons||[]).join('、')].map(esc)));}
   else {
@@ -75,7 +75,7 @@ function renderResults(){
 function filterForm(){
   const field=(label,id,inner)=>'<label>'+label+'<select id="'+id+'">'+inner+'</select></label>';
   const date=(label,id)=>'<label>'+label+'<input type="date" id="'+id+'"></label>';
-  return '<div class="panel"><h2>分析条件</h2><div class="fields">'+field('事实源','source','')+field('登记模型','model','')+field('原始模型','raw','')+field('分析模板','templates','')+'</div><div class="tools"><label>搜索指标 <input id="metricSearch" type="search"></label></div><div class="metrics" id="metrics"></div><div class="fields">'+field('分析期间','range',[7,14,30,90].map(n=>opt(n,'最近 '+n+' 天')).join('')+opt('custom','自定义'))+date('A 期开始','start')+date('A 期结束','end')+field('统计日历','calendar',opt('natural','自然日')+opt('cn_workday','中国工作日'))+'</div><div class="tools"><label><input type="checkbox" id="customB"> 自定义 B 期</label><span id="bDates" hidden>'+date('B 开始','bStart')+date('B 结束','bEnd')+'</span></div><div class="tools">'+btn('execute','开始分析',true)+btn('cancel','取消计算')+'<span id="memberTemplate"></span></div></div>';
+  return '<section class="panel"><div class="panelhead"><h2>分析条件</h2></div><div class="panelbody"><div class="fields">'+field('事实源','source','')+field('登记模型','model','')+field('原始模型','raw','')+field('分析模板','templates','')+'</div><div class="tools"><label>搜索指标 <input id="metricSearch" type="search"></label></div><div class="metrics" id="metrics"></div><div class="fields">'+field('分析期间','range',[7,14,30,90].map(n=>opt(n,'最近 '+n+' 天')).join('')+opt('custom','自定义'))+date('A 期开始','start')+date('A 期结束','end')+field('统计日历','calendar',opt('natural','自然日')+opt('cn_workday','中国工作日'))+'</div><div class="tools"><label><input type="checkbox" id="customB"> 自定义 B 期</label><span id="bDates" hidden>'+date('B 开始','bStart')+date('B 结束','bEnd')+'</span></div><div class="tools">'+btn('execute','开始分析',true)+btn('cancel','取消计算')+'<span id="memberTemplate"></span></div></div></section>';
 }
 async function loadCatalog(){
   analysis.catalog=await api('catalog');$('source').innerHTML=distinct(groups().map(g=>g.source)).map(k=>opt(k,sourceNames[k])).join('');
@@ -91,9 +91,9 @@ async function poll(){
   }finally{polling=false;}
 }
 async function startAnalysis(){
-  const navGroups=[['用例基线',[['标准用例库','cases']]],['测试设计工作台',[...(session.role==='guest'?[]:[['新建测试套','design']]),['历史测试套','suites']]],['测试结果工作台',[['测试套与结果','results']]],['模型性能基线',[['基线总览','overview'],['基线查询','history'],['基线对比','compare'],['版本分析','versions'],['硬件分析','hardware'],['配置明细','features']]]].map(([g,links])=>[g,links.map(([n,id])=>[n,labUrl+'?view='+id])]);
-  nav([...navGroups,['智算算力运营',[['指标分析工作台','/ops/analysis']]]],'指标分析工作台');
-  $('work').innerHTML=filterForm()+'<section class="panel"><h2>分析结果</h2><div id="executed" class="muted"></div><div class="tabs">'+[['trend','趋势图'],['compare','周期对比'],['detail','数据明细']].map(([k,n])=>'<button data-tab="'+k+'">'+n+'</button>').join('')+'</div><div class="tools"><label>布局 <select id="columns">'+opt(2,'双列')+opt(1,'单列')+'</select></label><label>视图 <select id="zoom">'+opt(0,'完整期间')+opt(7,'最近 7 个日期')+opt(14,'最近 14 个日期')+'</select></label><label><input id="hide" type="checkbox">隐藏非统计日及指标缺失</label><span id="memberOutput"></span></div><div id="detailTools" hidden><select aria-label="明细期间" id="period">'+opt('a','A 期')+opt('b','B 期')+'</select> <input id="filterRows" type="search" placeholder="筛选明细" aria-label="筛选明细"></div><div id="results"></div></section>';
+  const navGroups=LAB_NAVIGATION.ordinary.map(([group,items])=>[group,items.filter(([id])=>session.role!=='guest'||id!=='design').map(([id,label,icon])=>[label,labUrl+'?view='+id,icon])]);
+  nav([...navGroups,...LAB_NAVIGATION.opsNormal.map(([group,items])=>[group,items.map(([url,label,icon])=>[label,url,icon])])],'指标分析工作台');
+  $('work').innerHTML=filterForm()+'<section class="panel"><div class="panelhead"><h2>分析结果</h2></div><div class="panelbody"><div id="executed" class="muted"></div><div class="tabs seg">'+[['trend','趋势图'],['compare','周期对比'],['detail','数据明细']].map(([k,n])=>'<button data-tab="'+k+'">'+n+'</button>').join('')+'</div><div class="tools"><label>布局 <select id="columns">'+opt(2,'双列')+opt(1,'单列')+'</select></label><label>视图 <select id="zoom">'+opt(0,'完整期间')+opt(7,'最近 7 个日期')+opt(14,'最近 14 个日期')+'</select></label><label><input id="hide" type="checkbox">隐藏非统计日及指标缺失</label><span id="memberOutput"></span></div><div id="detailTools" hidden><select aria-label="明细期间" id="period">'+opt('a','A 期')+opt('b','B 期')+'</select> <input id="filterRows" type="search" placeholder="筛选明细" aria-label="筛选明细"></div><div id="results"></div></div></section>';
   $('cancel').disabled=true;syncLayout();
   on('source',()=>setupGroups(),'change');on('model',()=>setupGroups(false),'change');on('metricSearch',filterMetrics,'input');on('range',presetDates,'change');
   for(const id of ['start','end'])on(id,()=>{$('range').value='custom';},'change');

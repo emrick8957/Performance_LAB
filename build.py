@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+from html import escape
 import json
 from pathlib import Path
 import re
@@ -13,11 +14,20 @@ INCLUDE_PATTERN = rb'@@INCLUDE:([A-Za-z0-9_./-]+)@@'
 DATA_FILES = {'data/dataset.json', 'data/legacy_cases.json'}
 SOURCE_FILES = {
     'src/baseline_key.js', 'src/baseline_governance.js', 'src/dual_path_compare.js',
-    'src/guest.js', 'src/ops_navigation.js',
+    'src/guest.js', 'src/ops_navigation.js', 'src/navigation_catalog.json', 'src/navigation_catalog.js',
     'src/styles.css', 'src/core.js', 'src/workflow.js', 'src/model_baseline.js',
     'src/config_catalog.js', 'src/config_catalog_seed.json', 'src/scan.js', 'src/lifecycle.js', 'src/ui104.js', 'src/revision105.js',
     'src/max106_helpers.js', 'src/max106.js', 'src/release107.js', 'src/table108.js', 'src/shared.js', 'src/workload_catalog.js', 'src/prefix_ratio.js',
 }
+
+
+def normal_navigation(catalog):
+    rows = []
+    for group, items in catalog["ordinary"]:
+        rows.append(f'<div class="navgroup">{escape(group)}</div>')
+        for key, label, icon in items:
+            rows.append(f'<button class="nav" data-view="{escape(key)}"><span class="navico" aria-hidden="true">{escape(icon)}</span>{escape(label)}</button>')
+    return "".join(rows).encode("utf8")
 
 
 def render(data_dir):
@@ -39,20 +49,27 @@ def render(data_dir):
         else:
             contents[path] = (ROOT / path).read_bytes()
 
+    catalog = json.loads(contents['src/navigation_catalog.json'])
     html = re.sub(INCLUDE_PATTERN, lambda match: contents[match[1].decode('ascii')], template)
+    html = html.replace(b'@@NORMAL_NAV@@', normal_navigation(catalog))
     admin_html = html.replace(b'<title>Performance LAB', b'<title>Admin | Performance LAB', 1)
     admin_html = admin_html.replace(b'<body>', b'<body data-admin-entry="true">', 1)
     outputs = {'index.html': html, 'admin.html': admin_html}
     folder = ROOT / 'src/ops'
-    shell = (folder / 'document.html').read_bytes().replace(b'@@STYLE@@', (folder / 'ops.css').read_bytes())
-    shell = shell.replace(b'@@COMMON@@', (folder / 'common.js').read_bytes())
+    # LAB owns all visual tokens, shell and generic components. OPS adds only local layout rules.
+    shared_style = contents['src/styles.css']
+    shell = (folder / 'document.html').read_bytes().replace(b'@@STYLE@@', shared_style + b'\n' + (folder / 'ops.css').read_bytes())
+    shell = shell.replace(b'@@COMMON@@', contents['src/navigation_catalog.js'] + b'\n' + (folder / 'common.js').read_bytes())
     for name, title, scripts in (
         ('analysis', '指标分析工作台', ('charts', 'analysis', 'downloads', 'member', 'start_analysis')),
         ('analysis-guest', '指标分析工作台', ('charts', 'analysis', 'start_analysis')),
         ('operations-admin', '运营报告工作台', ('downloads', 'editors', 'admin')),
     ):
         code = b'\n'.join((folder / (script + '.js')).read_bytes() for script in scripts)
-        outputs[name + '.html'] = shell.replace(b'@@TITLE@@', title.encode()).replace(b'@@APP@@', code)
+        # Do not send OPS administration navigation or scripts to public/guest documents.
+        keys = ('adminBase', 'adminManaged', 'opsAdmin') if name == 'operations-admin' else ('ordinary', 'opsNormal')
+        navigation = json.dumps({key: catalog[key] for key in keys}, ensure_ascii=False, separators=(',', ':')).encode('utf8')
+        outputs[name + '.html'] = shell.replace(b'@@NAVIGATION@@', navigation).replace(b'@@TITLE@@', title.encode()).replace(b'@@APP@@', code)
     return outputs
 
 

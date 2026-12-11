@@ -27,6 +27,26 @@ class Quiet(WSGIRequestHandler):
         pass
 
 
+def shell_signature(page):
+    """Compare the actual LAB page with the OPS page, not a separately drawn mockup."""
+    return page.evaluate("""() => {
+        const css=(sel,fields)=>{const c=getComputedStyle(document.querySelector(sel));return fields.map(f=>c[f]);};
+        const menu=[...document.querySelectorAll('.side .navgroup,.side .nav')].map(n=>{
+            const icon=n.querySelector('.navico')?.textContent||'';
+            const copy=n.cloneNode(true);copy.querySelector('.navico')?.remove();
+            return [n.classList.contains('navgroup')?'group':'item',copy.textContent.trim(),icon];
+        });
+        return {menu, brand:document.querySelector('.brand').textContent.trim(),
+            body:css('body',['fontFamily','fontSize','backgroundColor','color']),
+            layout:css('.layout',['gridTemplateColumns']),
+            side:css('.side',['backgroundImage','padding']),
+            header:css('.topbar',['height','padding']),
+            content:css('.content',['padding']),
+            nav:css('.side .nav',['fontSize','lineHeight','padding','borderRadius']),
+            accent:getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()};
+    }""")
+
+
 def check(args):
     evidence = []
     with TemporaryDirectory(dir=args.temp) as temp, ExitStack() as stack:
@@ -70,8 +90,13 @@ def check(args):
                 page.on("pageerror",lambda e: errors.append(str(e)))
                 page.goto(endpoint+("/admin.html" if role=="admin" else "/index.html"))
                 page.locator("[data-ops-link]").first.wait_for()
+                lab_shell=shell_signature(page)
                 page.locator("[data-ops-link]").first.click()
                 page.wait_for_selector("#work .panel")
+                assert shell_signature(page)==lab_shell, (role,lab_shell,shell_signature(page))
+                assert page.locator(".side .nav.active").count()==1
+                assert page.locator(".side .nav.active").get_attribute("aria-current")=="page"
+                evidence.append(role+" LAB/OPS 同菜单、品牌、字体、侧栏、页头和密度")
                 if role=="admin":
                     page.locator('[data-stage="4"]').click()
                     page.locator("#archives").click()
@@ -122,6 +147,11 @@ def check(args):
                     page.locator("svg.chart").first.focus()
                     page.keyboard.press("ArrowRight")
                     assert page.locator(".hover").first.inner_text()
+                    page.keyboard.press("Enter")
+                    page.locator("#dialog[open]").wait_for()
+                    assert page.locator("#dialog").evaluate("(d)=>Math.abs(d.getBoundingClientRect().right-innerWidth)<2")
+                    page.keyboard.press("Escape")
+                    assert not page.locator("#dialog[open]").count()
                     page.locator("#columns").select_option("1")
                     page.locator("#zoom").select_option("7")
                     page.locator("#hide").check()

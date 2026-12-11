@@ -6,7 +6,9 @@ const configFields=[['calendar','calendarPolicy'],['maSource','maRows'],['manual
 const fileLabels={daily:'日报源',master:'Data Master',mapping:'模型映射',dictionary:'指标字典'};
 function head(){
   const report=astate.view==='report',title=report?'运营报告工作台':'运营配置管理';
-  nav([['管理员控制台',[['基线治理','/admin.html'],['配置管理','/admin.html?view=config'],['双路径补测','/admin.html?view=matrix']]],['智算算力运营',[['运营报告工作台','?view=report'],['运营配置管理','?view=config']]]],title,'/admin.html');
+  const labGroups=[...LAB_NAVIGATION.adminBase,...LAB_NAVIGATION.adminManaged].map(([group,items])=>[group,items.map(([key,label,icon])=>[label,'/admin.html?view='+key,icon])]);
+  const opsGroups=LAB_NAVIGATION.opsAdmin.map(([group,items])=>[group,items.map(([url,label,icon])=>[label,'?'+url.split('?')[1],icon])]);
+  nav([...labGroups,...opsGroups],title,labUrl,true);
   $('meta').textContent=astate.status.snapshot?'活动快照 '+astate.status.snapshot+'　修订 '+astate.status.revision:'尚无已发布运营快照';
   for(const link of document.querySelectorAll('nav a[href^="?view"]'))link.onclick=e=>{e.preventDefault();selectView(new URL(link.href).searchParams.get('view'));};
 }
@@ -44,7 +46,7 @@ async function browseHistory(type){
 }
 function configView(){
   const tab=astate.tab,c=astate.candidate,source=c||astate.active;
-  $('work').innerHTML='<div class="tabs">'+configTabs.map((t,i)=>'<button data-config="'+i+'" aria-selected="'+(i===tab)+'">'+t+'</button>').join('')+'</div><section class="panel"><h2>'+configTabs[tab]+'</h2><div id="uploads" class="fields"></div><div id="govern"></div></section><section class="panel"><h2>候选版本</h2><p>'+esc(c?c.id+' · '+c.state:'尚未创建候选')+'</p><div class="tools">'+btn('make','保存为候选',true)+btn('validate','校验与差异预览')+btn('publish','发布候选')+btn('undoVersion','回切所选历史版本')+btn('snapshots','快照历史')+btn('restartDraft','从最新版本新建')+'</div><div id="diff"></div></section>';
+  $('work').innerHTML='<div class="tabs seg">'+configTabs.map((t,i)=>'<button data-config="'+i+'" aria-selected="'+(i===tab)+'">'+t+'</button>').join('')+'</div><section class="panel"><div class="panelhead"><h2>'+configTabs[tab]+'</h2></div><div class="panelbody"><div id="uploads" class="fields"></div><div id="govern"></div></div></section><section class="panel"><div class="panelhead"><h2>候选版本</h2></div><div class="panelbody"><p>'+esc(c?c.id+' · '+c.state:'尚未创建候选')+'</p><div class="tools">'+btn('make','保存为候选',true)+btn('validate','校验与差异预览')+btn('publish','发布候选')+btn('undoVersion','回切所选历史版本')+btn('snapshots','快照历史')+btn('restartDraft','从最新版本新建')+'</div><div id="diff"></div></div></section>';
   for(const b of document.querySelectorAll('[data-config]'))b.onclick=()=>{astate.tab=+b.dataset.config;configView();};
   const kinds=tab===0?['daily','master']:tab===3?['mapping']:tab===4?['dictionary']:[];
   $('uploads').innerHTML=kinds.map(k=>'<label>'+fileLabels[k]+'<span class="muted">'+esc(astate.files[k]?.name||'尚未导入')+'</span><input type="file" accept=".xlsx" id="file-'+k+'"></label>').join('');
@@ -124,7 +126,7 @@ async function openReport(id){
 }
 function reportView(){
   const stage=astate.stage,r=astate.report;
-  $('work').innerHTML='<div class="tabs">'+steps.map((n,i)=>'<button data-stage="'+i+'" aria-selected="'+(i===stage)+'">'+(i+1)+'　'+n+'</button>').join('')+'</div><section class="panel"><h2>'+steps[stage]+'</h2><div id="stage"></div></section>';
+  $('work').innerHTML='<div class="design-steps ops-report-steps">'+steps.map((n,i)=>'<button class="design-step '+(i===stage?'current':'')+'" data-stage="'+i+'" aria-selected="'+(i===stage)+'"><b>'+String(i+1).padStart(2,'0')+'</b>'+esc(n)+'</button>').join('')+'</div><section class="panel"><div class="panelhead"><h2>'+esc(steps[stage])+'</h2></div><div id="stage" class="panelbody"></div></section>';
   for(const b of document.querySelectorAll('[data-stage]'))b.onclick=()=>{astate.stage=+b.dataset.stage;reportView();};
   const h=$('stage');
   if(stage===0||stage===1){

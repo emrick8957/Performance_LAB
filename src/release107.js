@@ -19,7 +19,7 @@ go=function(v){
 const shell107Before=lcAdminShell;
 lcAdminShell=function(){
  shell107Before();const side=document.querySelector('.side'),foot=side.querySelector('.sidefoot');
- foot.insertAdjacentHTML('beforebegin',`<div class="navgroup">测试规划与规范</div>${['workloads','config','matrix','rules'].map(k=>`<button class="nav ${lcAdminTab===k?'active':''}" data-lc="admin-tab" data-key="${k}"><span class="navico">${k==='matrix'?'▦':'◉'}</span>${MANAGED107[k]}</button>`).join('')}<div class="navgroup">评审与证据</div><button class="nav ${lcAdminTab==='review'?'active':''}" data-lc="admin-tab" data-key="review"><span class="navico">◎</span>原型评审说明</button>`);
+ foot.insertAdjacentHTML('beforebegin',labMenuGroups(LAB_NAVIGATION.adminManaged,([k,t,icon])=>'<button class="nav '+(lcAdminTab===k?'active':'')+'" data-lc="admin-tab" data-key="'+labNavEsc(k)+'">'+labNavIcon(icon)+labNavEsc(t)+'</button>'));
  foot.innerHTML='V1.1.0 · 管理员控制台<br>'+(LAB_SHARED.mode?'仅本机回环入口':'仅本地前端隔离，未实现身份认证')+'<br><a class="entry107" href="'+esc(normalEntry107())+'">返回正常工作台 ↗</a>';
  document.querySelector('.topright').innerHTML='<span>'+(LAB_SHARED.mode?'本机管理员控制台':'本地管理员入口（未鉴权）')+'</span><a class="entry107" href="'+esc(normalEntry107())+'">正常工作台 ↗</a>';
 };
