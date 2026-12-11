@@ -130,7 +130,10 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
 
         stage("测试", revision)
         env = {**os.environ, "LAB_QA_NODE": str(config.node)}
-        has_pa = "performanceAnalysis" in (tree / "src/navigation_catalog.json").read_text(encoding="utf-8") if (tree / "src/navigation_catalog.json").is_file() else False
+        catalog = tree / "src/navigation_catalog.json"
+        has_pa = (tree / "src/performance_analysis_core.js").is_file() or (
+            catalog.is_file() and "performanceAnalysis" in catalog.read_text(encoding="utf-8")
+        )
         if has_pa:
             for script in ("test_pa_algorithm.js", "test_pa_contracts.js"):
                 run_command([config.node, tree / "qa" / script], log, cwd=tree)

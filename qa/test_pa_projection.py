@@ -3,6 +3,8 @@ import json
 import os
 from copy import deepcopy
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from threading import Thread
 from wsgiref.simple_server import make_server, WSGIRequestHandler
 from playwright.sync_api import sync_playwright
@@ -26,15 +28,20 @@ class Quiet(WSGIRequestHandler):
 
 def main():
     store=ReadSource()
-    with sync_playwright() as pw:
+    with TemporaryDirectory() as tmp, sync_playwright() as pw:
+        limits=Path(tmp)/'approved.json'
+        limits.write_text(json.dumps([dict(suiteId='qa',caseId='C01',fingerprint='qa-frozen',max=80,
+                                           expires='2099-01-01',approval='qa-local-approval')]),encoding='utf-8')
         browser=pw.chromium.launch(executable_path=os.environ.get('PLAYWRIGHT_CHROMIUM_EXECUTABLE'))
         for role in ('guest','lab','local'):
-            server=make_server('127.0.0.1',0,make_app(store,ROOT/'dist',publisher=role=='local'),handler_class=Quiet)
+            with patch.dict(os.environ,{'LAB_PA_APPROVED_CAPS':str(limits)}):
+                server=make_server('127.0.0.1',0,make_app(store,ROOT/'dist',publisher=role=='local'),handler_class=Quiet)
             thread=Thread(target=server.serve_forever,daemon=True);thread.start()
             try:
                 ctx=browser.new_context(extra_http_headers={'X-Performance-Lab-Access':'guest'} if role=='guest' else {})
                 page=ctx.new_page()
-                page.goto('http://127.0.0.1:'+str(server.server_port)+'/index.html?view=performanceAnalysis')
+                response=page.goto('http://127.0.0.1:'+str(server.server_port)+'/index.html?view=performanceAnalysis')
+                assert ('qa-local-approval' in response.text())==(role=='local')
                 page.locator('#pa-summary table').wait_for()
                 assert page.evaluate('paCache.points.length')==4
                 assert page.locator('[data-pa=source] option').count()==(2 if role=='local' else 1)

@@ -57,11 +57,9 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             b'<body data-admin-entry="true">', b'<body data-admin-entry="true" ' + marker + b'>', 1)
         if normal_url:
             page = page.replace(b'<body ', f'<body data-normal-url="{normal_url}" '.encode(), 1)
-        pages = {"/": page, "/admin.html": page}
     else:
         page = (dist / "index.html").read_bytes().replace(b"<body>", b"<body " + marker + b">", 1)
-        pages = {"/": page, "/index.html": page}
-    if publisher and os.environ.get("LAB_PA_APPROVED_CAPS"):
+    if mode == "local" and os.environ.get("LAB_PA_APPROVED_CAPS"):
         # This optional operator-owned file is outside the workspace and only available on loopback.
         with Path(os.environ["LAB_PA_APPROVED_CAPS"]).open(encoding="utf-8-sig") as handle:
             approvals = json.load(handle)
@@ -71,6 +69,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         content = json.dumps([{k: row[k] for k in fields} for row in approvals], ensure_ascii=True).replace("<", "\\\\u003c")
         element = b'<script type="application/json" id="pa-approved-caps">' + content.encode() + b'</script>'
         page = page.replace(b"</head>", element + b"</head>", 1)
+    pages = {"/": page, ("/admin.html" if admin else "/index.html"): page}
     guest_page = page.replace(b'<body data-shared-lab="public">', b'<body data-shared-lab="public" data-guest="true">', 1)
 
     docs = {}
