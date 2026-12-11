@@ -104,3 +104,5 @@
 @media(max-width:680px){.ops-analysis-fields{grid-template-columns:minmax(0,1fr)}.ops-picker-panel{position:fixed;top:14vh;left:12px;right:12px;width:auto;max-height:75vh;overflow:auto}.ops-analysis-condition .panelhead{flex-wrap:wrap}.ops-metric-row{align-items:flex-start}.ops-chips{flex-basis:100%;order:2}.ops-run-actions{order:3}.ops-stat>strong{font-size:17px}.ops-b-period{flex-wrap:wrap}}
 
 .ops-trend-card .panelhead>div:first-child{min-width:0;overflow-wrap:anywhere}
+#sourceDates{display:block;margin-top:4px;overflow-wrap:anywhere}
+#detailTools label,#detailTools select{max-width:100%;min-width:0}

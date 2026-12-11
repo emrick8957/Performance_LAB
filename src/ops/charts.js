@@ -29,17 +29,17 @@ function chartTheme(){
     accent:color('--accent','#087e90'),blue:color('--blue','#246f9d'),green:color('--green','#17754b'),
     danger:'#a3283c',warn:color('--warn','#9a6419'),font:getComputedStyle(document.body).fontFamily};
 }
-function chartGeometry(item,view=layout){
+function chartGeometry(item,view=layout,width=610){
   const points=plotPoints(item,view),values=points.map(p=>p.value).filter(Number.isFinite);
   const min=values.length?Math.min(...values):0,max=values.length?Math.max(...values):1;
   const pad=(max-min)*.14||Math.max(1,Math.abs(max)*.1),lo=min>=0?Math.max(0,min-pad):min-pad,hi=max+pad;
-  const width=610,height=198,left=72,right=582,top=25,bottom=165;
+  const height=198,left=width<420?52:72,right=width-22,top=25,bottom=152;
   return {points,values,lo,hi,width,height,left,right,top,bottom,
     x:i=>points.length<=1?(left+right)/2:left+i*(right-left)/(points.length-1),
     y:v=>bottom-(bottom-top)*(v-lo)/(hi-lo)};
 }
-function chartSvg(item,view=layout,embedded=null){
-  const t=chartTheme(),g=chartGeometry(item,view),{points,values,x,y,left,right,top,bottom,width,height,lo,hi}=g,s=item.a.summary,d=item.spec;
+function chartSvg(item,view=layout,embedded=null,plotWidth=610){
+  const t=chartTheme(),g=chartGeometry(item,view,plotWidth),{points,values,x,y,left,right,top,bottom,width,height,lo,hi}=g,s=item.a.summary,d=item.spec;
   const tx=(xx,yy,value,anchor='start',color=t.muted,size=10.5,extra='')=>'<text x="'+xx+'" y="'+yy+'" text-anchor="'+anchor+'" font-size="'+size+'" fill="'+color+'" '+extra+'>'+esc(value)+'</text>';
   const name=d.name+' · '+d.window+' 日值趋势',pos=embedded?' x="'+embedded.x+'" y="'+embedded.y+'" width="'+embedded.width+'" height="'+embedded.height+'"':' width="'+width+'" height="'+height+'"';
   let svg='<svg class="chart" tabindex="0" xmlns="http://www.w3.org/2000/svg"'+pos+' viewBox="0 0 '+width+' '+height+'" role="img" font-family="'+esc(t.font)+'" font-size="12" aria-label="'+esc(name)+'"><rect width="'+width+'" height="'+height+'" fill="white"/>';
@@ -62,29 +62,43 @@ function chartSvg(item,view=layout,embedded=null){
     }else if(!view.hideAxisGaps)move=true;
   });
   svg+='<path fill="none" stroke="'+t.accent+'" stroke-width="2.2" d="'+path+'" data-series-line="true"/>'+marks;
-  const step=Math.max(1,Math.ceil((points.length-1)/6)),crossYear=points[0]?.date.slice(0,4)!==points.at(-1)?.date.slice(0,4);
+  const crossYear=points[0]?.date.slice(0,4)!==points.at(-1)?.date.slice(0,4);
+  const tickWidth=view.tickWidth||width,labelWidth=crossYear?96:54;
+  const slots=Math.max(1,Math.min(6,Math.floor((tickWidth-(tickWidth<420?52:72)-22)/labelWidth)));
+  const step=Math.max(1,Math.ceil((points.length-1)/slots));
   points.forEach((p,i)=>{
     if(i===0||i===points.length-1||(i%step===0&&points.length-1-i>=step*.65)){
       const anchor=points.length<=1?'middle':i===0?'start':i===points.length-1?'end':'middle';
       svg+=tx(x(i),185,crossYear?p.date:shortDate(p.date),anchor,t.muted,11,'data-axis-date="'+esc(p.date)+'"');
     }
   });
-  if(!values.length)svg+=tx(327,95,points.length?'当前区间无有效值':'当前筛选下无可显示日期','middle');
+  if(!values.length)svg+=tx((left+right)/2,95,points.length?'当前区间无有效值':'当前筛选下无可显示日期','middle');
   return svg+'<g class="cursor" visibility="hidden" pointer-events="none"><line y1="'+top+'" y2="'+bottom+'" stroke="'+t.blue+'" stroke-dasharray="3 3"/><text y="15" font-size="11" fill="'+t.ink+'" paint-order="stroke" stroke="white" stroke-width="3"></text></g></svg>';
+}
+function coverageLabel(summary){
+  const fraction=summary.observed+'/'+summary.expected;
+  return '周期覆盖 '+fraction+(summary.expected?'（'+metricFmt(100*summary.observed/summary.expected)+'%）':'（无应统计日）');
 }
 function chartCard(item,i,enlarged=false){
   const d=item.spec,s=item.a.summary,reasons=(s.reasons||[]).join('、')||(s.partial?'部分应统计日无有效值':'');
   const canPNG=!!memberExportSingle&&!!analysis.catalog?.canExport;
-  return '<article class="panel ops-trend-card" data-chart="'+i+'"><div class="panelhead"><div><h3>'+esc(d.name)+' <small>'+esc(d.unit)+'</small></h3><p class="muted ops-metric-definition">'+esc([d.window,d.grain,d.agg].filter(Boolean).join(' · '))+'</p></div><div class="row">'+
+  return '<article class="panel ops-trend-card" data-chart="'+i+'"><div class="panelhead"><div><h3>'+esc(d.name)+' <small>'+esc(d.unit)+'</small></h3><p class="muted ops-metric-definition">'+esc([d.window,d.grain,d.agg,d.op].filter(Boolean).join(' · '))+'</p></div><div class="row">'+
     (enlarged?'':'<button type="button" data-expand="'+i+'">放大</button>')+(canPNG?'<button type="button" data-chart-png="'+i+'">PNG</button>':'')+'</div></div>'+
     '<div class="panelbody"><div class="ops-stat-grid">'+chartStats(item).map(k=>'<div class="ops-stat"><span>'+esc(k.label)+'</span><strong class="ops-'+k.tone+'">'+esc(metricFmt(k.value))+'</strong><small>'+esc(k.date)+'</small></div>').join('')+'</div>'+
-    chartSvg(item)+'<div class="hover sr" aria-live="polite"></div><div class="ops-chart-foot"><div class="ops-legend"><span class="ops-dot">日值</span><span class="ops-ref">可视日均</span></div><span class="'+(s.partial?'ops-analysis-warning':'muted')+'" title="'+esc(reasons)+'">周期覆盖 '+s.observed+'/'+s.expected+'</span></div>'+
+    chartSvg(item)+'<div class="hover sr" aria-live="polite"></div><div class="ops-chart-foot"><div class="ops-legend"><span class="ops-dot">日值</span><span class="ops-ref">可视日均</span></div><span class="'+(s.partial?'ops-analysis-warning':'muted')+'" title="'+esc(reasons)+'">'+esc(coverageLabel(s))+'</span></div>'+
     (s.partial?'<p class="ops-analysis-warning ops-gap">'+esc(reasons)+'</p>':'')+'</div></article>';
 }
+const chartWidth=svg=>Math.min(610,Math.max(280,Math.round(svg.clientWidth)));
+const chartResize=new ResizeObserver(entries=>{
+  for(const {target} of entries){
+    if(analysis.executed&&[...target.querySelectorAll('svg.chart')].some(svg=>svg.clientWidth&&svg.viewBox.baseVal.width!==chartWidth(svg)))linkCharts(target,analysis.executed.result);
+  }
+});
 function linkCharts(host,series){
+  chartResize.observe(host);
   function track(day){
     for(const node of host.querySelectorAll('[data-chart]')){
-      const item=series[+node.dataset.chart],g=chartGeometry(item),i=g.points.findIndex(p=>p.date===day),p=g.points[i],cursor=node.querySelector('.cursor');
+      const item=series[+node.dataset.chart],g=chartGeometry(item,layout,node.querySelector('svg').viewBox.baseVal.width),i=g.points.findIndex(p=>p.date===day),p=g.points[i],cursor=node.querySelector('.cursor');
       cursor.setAttribute('visibility',p?'visible':'hidden');
       if(p){
         const xx=g.x(i),line=cursor.querySelector('line'),label=cursor.querySelector('text');
@@ -96,7 +110,9 @@ function linkCharts(host,series){
     }
   }
   for(const n of host.querySelectorAll('[data-chart]')){
-    const svg=n.querySelector('svg'),item=series[+n.dataset.chart],g=chartGeometry(item),pts=g.points;let index=0;
+    const item=series[+n.dataset.chart],current=n.querySelector('svg'),width=chartWidth(current);
+    if(current.viewBox.baseVal.width!==width)current.outerHTML=chartSvg(item,layout,null,width);
+    const svg=n.querySelector('svg'),g=chartGeometry(item,layout,width),pts=g.points;let index=0;
     const choose=i=>{if(!pts.length)return;index=Math.max(0,Math.min(pts.length-1,i));track(pts[index].date);};
     const pointerIndex=e=>{
       const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;
@@ -105,10 +121,10 @@ function linkCharts(host,series){
     };
     const open=()=>{if(pts[index])showLineage(item.spec.key,pts[index].date,'a').catch(error=>notice(error.message));};
     svg.onpointermove=e=>choose(pointerIndex(e));svg.onpointerleave=()=>track(null);svg.onblur=()=>track(null);svg.onfocus=()=>choose(index);
-    svg.onkeydown=e=>{if(['ArrowLeft','ArrowRight','Home','End','Enter'].includes(e.key)){e.preventDefault();if(e.key==='Enter')open();else choose(e.key==='Home'?0:e.key==='End'?pts.length-1:index+(e.key==='ArrowRight'?1:-1));}};
+    svg.onkeydown=e=>{if(['ArrowLeft','ArrowRight','Home','End','Enter',' '].includes(e.key)){e.preventDefault();if(e.key==='Enter'||e.key===' ')open();else choose(e.key==='Home'?0:e.key==='End'?pts.length-1:index+(e.key==='ArrowRight'?1:-1));}};
     svg.onclick=e=>{choose(pointerIndex(e));open();};
     const expand=n.querySelector('[data-expand]');if(expand)expand.onclick=()=>{detail(item.spec.name,chartCard(item,+n.dataset.chart,true));linkCharts($('detail'),series);};
-    const png=n.querySelector('[data-chart-png]');if(png)png.onclick=()=>memberExportSingle?.(+n.dataset.chart).catch(error=>notice(error.message));
+    const png=n.querySelector('[data-chart-png]');if(png)png.onclick=()=>memberExportSingle?.(+n.dataset.chart,width).catch(error=>notice(error.message));
   }
 }
 function wrapChartText(value,budget=98){
@@ -122,9 +138,10 @@ function chartExportSvg(item,executed,view=layout){
   let body='',y=29;
   const line=(value,size=15,color=t.ink,budget=98,weight=400)=>{for(const v of wrapChartText(value,budget)){body+=tx(20,y,v,size,color,weight);y+=size+5;}};
   line(d.name+' · '+d.unit,22,t.ink,38,650);
-  line([d.window,d.grain,d.agg].filter(Boolean).join(' · '),14,t.muted);
+  line([d.window,d.grain,d.agg,d.op].filter(Boolean).join(' · '),14,t.muted);
   line(q.model+' · '+sourceNames[q.source]+(q.raw?' · '+q.raw:''),14,t.muted,62);
-  line('A 期 '+q.start+' 至 '+q.end+' · 快照 '+executed.snapshot,13,t.muted,75);
+  line(executedPeriods(item)+' · '+calendarName(q.calendar),13,t.muted,75);
+  line('快照 '+executed.snapshot+(executed.stale?' · 原快照已过期':''),13,t.muted,75);
   const top=y+8;
   chartStats(item).forEach((k,i)=>{
     const x=20+i*218,tone=k.tone==='good'?t.green:k.tone==='bad'?t.danger:t.ink;
@@ -136,7 +153,7 @@ function chartExportSvg(item,executed,view=layout){
   const plotY=top+61,plotHeight=279;
   body+=chartSvg(item,view,{x:18,y:plotY,width:864,height:plotHeight});
   y=plotY+plotHeight+12;
-  body+='<circle cx="24" cy="'+(y-5)+'" r="4" fill="'+t.accent+'"/>'+tx(34,y,'日值',14,t.muted)+'<line x1="102" x2="129" y1="'+(y-5)+'" y2="'+(y-5)+'" stroke="'+t.muted+'" stroke-dasharray="5 4"/>'+tx(135,y,'可视日均',14,t.muted)+tx(652,y,'周期覆盖 '+s.observed+'/'+s.expected,14,s.partial?t.warn:t.muted);
+  body+='<circle cx="24" cy="'+(y-5)+'" r="4" fill="'+t.accent+'"/>'+tx(34,y,'日值',14,t.muted)+'<line x1="102" x2="129" y1="'+(y-5)+'" y2="'+(y-5)+'" stroke="'+t.muted+'" stroke-dasharray="5 4"/>'+tx(135,y,'可视日均',14,t.muted)+tx(652,y,coverageLabel(s),14,s.partial?t.warn:t.muted);
   y+=22;
   line((points.length?'可视 '+points[0].date+' 至 '+points.at(-1).date:'当前筛选下无可显示日期')+(view.hideAxisGaps?' · 已隐藏非统计日及指标缺失日':''),13,t.muted,66);
   if(s.partial)line((s.reasons||[]).join('、')||'部分应统计日无有效值',13,t.warn,65);

@@ -75,12 +75,13 @@ class Fake:
         self.role,self.html=role,html
         self.snapshot="QA-0001";self.revision=1;self.acl=1;self.allowed=role!="guest"
         self.revoked=False;self.query=[];self.exports=[];self.writes=[]
+        self.extra_specs=[]
         self.templates=[dict(owner="preset",name="综合运营观察",revision=0,value={"keys":[SPECS[0]["key"],SPECS[2]["key"]]})]
 
     def catalog(self):
         groups=[]
         if not self.revoked:
-            for source,model,subset in [("daily","QA Model A",SPECS),("daily","QA Model B",SPECS[:4]),
+            for source,model,subset in [("daily","QA Model A",SPECS+self.extra_specs),("daily","QA Model B",SPECS[:4]),
                                         ("master","QA Model A",SPECS[:4]),("master","QA Model B",SPECS[:4])]:
                 groups.append(dict(source=source,model=model,raw=["QA native"] if self.role=="local" else [],
                                    keys=subset,**{"from":"2026-01-01","to":DAY.isoformat()}))
@@ -101,8 +102,12 @@ class Fake:
             if data is not None:
                 if self.role=="guest":status,result=403,{"error":"guest"}
                 else:
-                    self.writes.append(data);self.templates.append(dict(owner="lab",name=data["name"],revision=1,value=data["value"]))
-                    result={"revision":1}
+                    self.writes.append(data)
+                    self.templates=[t for t in self.templates if t["name"]!=data["name"] or t["owner"]!="lab"]
+                    revision=data["revision"]+1
+                    self.templates.append(dict(owner="lab",name=data["name"],revision=revision,
+                                               value=data["value"],deleted=data["value"] is None))
+                    result={"revision":revision}
             else:result=self.templates
         elif path=="/api/ops/query":
             if "cancel" in data:result={"cancelled":True}
@@ -192,6 +197,21 @@ def check(browser, htmls):
         zero=first.locator("[data-value-point='2026-11-27']")
         expect(zero).to_have_count(1)
         original=page.evaluate("JSON.stringify(analysis.executed)")
+        expect(page.locator("#sourceDates")).to_contain_text("2026-12-08")
+        expect(page.locator("#executed")).to_contain_text("6 项指标")
+        page.locator("[data-tab=compare]").click()
+        expect(page.locator("#comparisonPeriods")).to_contain_text("2026-11-11")
+        expect(page.locator("#comparisonPeriods")).to_contain_text("2026-11-24")
+        expect(page.locator("#results th").filter(has_text="单位").first).to_be_visible()
+        page.locator("[data-tab=detail]").click()
+        page.locator("#period").select_option("both")
+        page.locator("#detailMetric").select_option("qa-token-shift")
+        page.locator("#detailStatus").select_option("指标缺失")
+        detail=page.locator("#results tbody tr")
+        expect(detail).to_have_count(2)
+        assert {row.locator("td").nth(1).inner_text() for row in detail.all()}=={"A","B"}
+        assert all("8-18h" in row.inner_text() for row in detail.all())
+        page.locator("[data-tab=trend]").click()
         assert first.locator("[data-axis-date]").count()>3
         page.locator("#hide").check()
         assert page.locator("#results .ops-stat-grid").all_inner_texts()==stats
@@ -218,7 +238,7 @@ def check(browser, htmls):
             assert_png(Path(dl.value.path()))
             assert fake.exports[-1]["query"]==fake.query[-1]["query"]
             svg=page.evaluate("chartExportSvg(analysis.executed.result[0],analysis.executed,{...layout})")
-            for token in ("周期累计","周期覆盖","日值","可视日均","QA Model A","指标缺失","2026-11-25","QA-0001"):
+            for token in ("周期累计","周期覆盖","日值","可视日均","QA Model A","指标缺失","2026-11-25","QA-0001","SUM","中国工作日历"):
                 assert token in svg,token
             page.locator("#templates").select_option("0")
             page.locator("#applyTemplate").click()
@@ -227,6 +247,10 @@ def check(browser, htmls):
             page.locator("#saveTemplate").click()
             expect(page.locator("#templates option").last).to_have_text("QA saved")
             assert fake.writes[-1]["value"]["keys"]==["qa-token-day","qa-ttft"]
+            page.once("dialog",lambda d:d.accept())
+            page.locator("#deleteTemplate").click()
+            expect(page.locator("#templates option").filter(has_text="QA saved")).to_have_count(0)
+            assert fake.writes[-1]["revision"]==1 and fake.writes[-1]["value"] is None
             assert len(fake.query)==1
             fake.allowed=False;fake.acl+=1
             page.evaluate("poll()")
@@ -238,6 +262,10 @@ def check(browser, htmls):
         expect(page.locator("#draftStatus")).to_contain_text("原快照已过期")
         for width in (1440,1280,980,390):
             page.set_viewport_size({"width":width,"height":1000})
+            page.wait_for_function("""() => {const svg=document.querySelector('#results svg.chart');
+                return svg && svg.viewBox.baseVal.width===chartWidth(svg)}""")
+            tick=first.locator("[data-axis-date]").first
+            assert tick.evaluate("n=>n.getBoundingClientRect().height")>=10,(role,width)
             page.locator("#metricPicker summary").click()
             assert page.evaluate("""() => {
                 const p=document.querySelector('.ops-picker-panel').getBoundingClientRect();
@@ -248,6 +276,35 @@ def check(browser, htmls):
         page.evaluate("poll()")
         expect(page.locator("#executed")).to_have_text("尚未执行分析")
         assert page.locator("#results .ops-trend-card").count()==0
+        if role=="lab":
+            fake.revoked=False;fake.acl+=1
+            fake.extra_specs=[spec(f"qa-limit-{i}",f"容量 {i}","全天","次","load","SUM") for i in range(30)]
+            page.evaluate("poll()")
+            page.locator("#resetAnalysis").click()
+            assert page.evaluate("selectedKeys()")==["qa-token-day","qa-ttft"]
+            page.locator("#metricPicker summary").click();page.locator("#clearMetrics").click()
+            for choice in page.locator("#metrics input").all()[:33]:
+                choice.click()
+            expect(page.locator("#selectedCount")).to_have_text("32")
+            expect(page.locator("#selectionNotice")).to_contain_text("32")
+            assert len(page.evaluate("selectedKeys()"))==32
+            page.locator("#clearMetrics").click();expect(page.locator("#execute")).to_be_disabled()
+            page.keyboard.press("Escape")
+            page.locator("#resetAnalysis").click()
+            waiting=[];cancelled=[]
+            def pending(route):
+                data=route.request.post_data_json
+                if "cancel" in data:
+                    cancelled.append(data["cancel"]);fake.route(route)
+                else:
+                    waiting.append(data["requestId"])
+            page.route("**/api/ops/query",pending)
+            page.locator("#execute").click()
+            expect(page.locator("#cancel")).to_be_visible()
+            with page.expect_response(lambda r:r.url.endswith("/api/ops/query") and "cancel" in (r.request.post_data_json or {})):
+                page.locator("[data-recent='7']").click()
+            assert cancelled==waiting and len(waiting)==1
+            assert page.evaluate("analysis.executed===null && analysis.request===null")
         assert not errors,errors
         evidence.append(role+"：指标选择、草稿、统计卡、轴、联动、导出权限、快照及窄屏")
         ctx.close()
