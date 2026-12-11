@@ -120,7 +120,7 @@ async function deferred(id,row,offset){
 }
 async function openReport(id){
   const r=await aapi('reports/read',{id,view:'display'}),snap=await aapi('inspect',{id:r.snapshot});const pages=window.opsReportPages(r,snap.inputs.files[r.source].hash);
-  astate.report=r;astate.pages=pages;astate.page=0;
+  astate.report=r;astate.reportSourceHash=snap.inputs.files[r.source].hash;astate.pages=pages;astate.page=0;
 }
 function reportView(){
   const stage=astate.stage,r=astate.report;
@@ -143,19 +143,24 @@ function reportView(){
   }else if(stage===2){h.innerHTML='<p>使用活动快照和已保存的模板修订进行核算。</p>'+btn('calc','计算与检查',true)+(r?jsonView(r.result.audit)+jsonView(r.result.dependencies):'');
     on('calc',async()=>{if(astate.reportDirty||!astate.ref)throw Error('请先保存或选择报告模板修订');notice('正在使用私有原件计算报告…');const calculated=await aapi('reports/calculate',{snapshot:astate.status.snapshot,source:astate.source,templateRef:astate.ref,view:'receipt'});await openReport(calculated.id);paint();notice('报告已计算。');});
   }else{
-    h.innerHTML='<div class="tools">'+btn('archives','打开报告归档')+(r?'<select id="reportPage">'+astate.pages.map((p,i)=>opt(i,p.id+' '+p.title)).join('')+'</select>'+(stage===3?btn('confirmRep','确认当前报告',true):btn('htmlRep','HTML')+btn('pngRep','当前页 PNG')+btn('zipRep','逐页 PNG ZIP')+btn('longRep','长图 PNG')):'')+'</div><div id="preview"></div>';on('archives',()=>browseHistory('reports'));
+    h.innerHTML='<div class="tools">'+btn('archives','打开报告归档')+(r?'<select id="reportPage">'+astate.pages.map((p,i)=>opt(i,p.id+' '+p.title)).join('')+'</select>'+(stage===3?btn('confirmRep','确认当前报告',true):btn('htmlRep','HTML')+btn('pngRep','当前页 PNG')+btn('zipRep','逐页 PNG ZIP')+btn('longRep','长图 PNG')+btn('calcRep','计算与检查 JSON')+btn('snapshotRep','报告快照 JSON')):'')+'</div><div id="preview"></div>';on('archives',()=>browseHistory('reports'));
     if(!r){$('preview').textContent='尚未载入报告。';return;}
     $('reportPage').value=astate.page;$('preview').innerHTML='<p>'+esc((r.confirmed?'已确认':'草稿')+' · '+r.snapshot+' · '+r.templateRef.name)+' · '+esc(r.fingerprint.slice(0,16))+'</p><img class="preview" alt="报告当前页">';
     $('preview').querySelector('img').src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(astate.pages[astate.page].svg);
     on('reportPage',()=>{astate.page=+$('reportPage').value;reportView();},'change');
     if(stage===3){$('confirmRep').disabled=r.confirmed||Number(r.result.audit.blockers)>0;on('confirmRep',async()=>{if(!confirm('确认已核对当前报告及审查结果？'))return;await aapi('reports/confirm',{id:r.id,fingerprint:r.fingerprint,confirmed:true,view:'receipt'});await openReport(r.id);reportView();});}
-    else for(const [id,kind] of [['htmlRep','html'],['pngRep','png'],['zipRep','zip'],['longRep','long']]){$(id).disabled=!r.confirmed;on(id,()=>exportReport(kind));}
+    else for(const [id,kind] of [['htmlRep','html'],['pngRep','png'],['zipRep','zip'],['longRep','long'],['calcRep','calculation'],['snapshotRep','snapshot']]){$(id).disabled=!r.confirmed;on(id,()=>exportReport(kind));}
   }
 }
 async function exportReport(kind){
-  const {report:r,pages,page}=astate,fresh=await aapi('reports/read',{id:r.id,view:'receipt'});if(!fresh.confirmed||fresh.fingerprint!==r.fingerprint)throw Error('报告尚未确认');
+  const {report:r,pages,page,reportSourceHash}=astate;
+  const json=kind==='calculation'||kind==='snapshot';
+  const fresh=await aapi('reports/read',{id:r.id,view:json?'full':'receipt'});if(!fresh.confirmed||fresh.fingerprint!==r.fingerprint)throw Error('报告尚未确认');
   const name='运营报告_'+r.id+'_',svgs=pages.map(p=>p.svg);
-  if(kind==='html'){const body='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>智算算力运营报告</title><style>svg{display:block;max-width:100%;height:auto;margin:12px auto}</style>'+svgs.join('')+'</html>';saveFile(name+'归档.html',new Blob([body],{type:'text/html;charset=utf-8'}));}
+  if(json){
+    const data=kind==='snapshot'?window.opsReportSnapshot(fresh,reportSourceHash):{calculation:fresh.result.calculation,audit:fresh.result.audit};
+    saveFile(name+(kind==='snapshot'?'内部归档数据快照':'计算与检查')+'.json',new Blob([JSON.stringify(data)],{type:'application/json'}));
+  }else if(kind==='html'){const body='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>智算算力运营报告</title><style>svg{display:block;max-width:100%;height:auto;margin:12px auto}</style>'+svgs.join('')+'</html>';saveFile(name+'归档.html',new Blob([body],{type:'text/html;charset=utf-8'}));}
   else if(kind==='zip'){const files=[];for(const p of pages)files.push([p.id+'.png',new Uint8Array(await (await imageSheet([p.svg])).arrayBuffer())]);saveFile(name+'逐页.zip',zipStored(files));}
   else saveFile(name+(kind==='long'?'长图':pages[page].id)+'.png',await imageSheet(kind==='long'?svgs:[svgs[page]]));
 }

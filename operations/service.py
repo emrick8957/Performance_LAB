@@ -264,7 +264,9 @@ class Service:
                     require(active==row["snapshot"] and latest and latest[0]==ref["revision"],"快照或模板已变化，需重算",409)
                     db.execute("UPDATE reports SET confirmed=1 WHERE id=?",(row["id"],))
                     db.execute("INSERT INTO audit(action,subject) VALUES('confirm',?)",(row["id"],))
+            generated=db.execute("SELECT strftime('%Y-%m-%dT%H:%M:%SZ',at) FROM audit WHERE action='report' AND subject=? ORDER BY seq LIMIT 1",(row["id"],)).fetchone()
             return {"id":row["id"],"snapshot":row["snapshot"],"templateRef":json.loads(row["template"])["templateRef"],
+                    "generatedAt":generated[0] if generated else result["calculation"].get("computedAt"),
                     "source":json.loads(row["template"])["source"],"confirmed":bool(row["confirmed"] or confirm),
                     "fingerprint":row["fingerprint"],"presentation":json.loads(row["template"])["template"].get("presentation"),
                     "result":result}

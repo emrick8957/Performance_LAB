@@ -1,6 +1,7 @@
 """Browser integration against an explicitly supplied private fixture copied into a fresh temporary root."""
 import argparse
 from contextlib import ExitStack
+import hashlib
 import json
 from pathlib import Path
 import secrets
@@ -84,6 +85,21 @@ def check(args):
                             import zipfile
                             with zipfile.ZipFile(dl.value.path()) as z:
                                 assert len(z.infolist()) in (3,4) and z.testzip() is None
+                    for selector in ("#calcRep","#snapshotRep"):
+                        with page.expect_download(timeout=90000) as dl: page.locator(selector).click()
+                        with Path(dl.value.path()).open(encoding="utf8") as f: saved=json.load(f)
+                        if selector=="#calcRep":
+                            assert set(saved)=={"calculation","audit"} and saved["audit"]["blockers"]==0
+                            signature=saved["calculation"]["resultSignature"]
+                            results=saved["calculation"]["results"]
+                        else:
+                            assert saved["draft"] is False and saved["generatedAt"] and saved["audit"]["blockers"]==0
+                            assert saved["resultSignature"]==signature and "layout" in saved
+                            results=saved["results"]
+                        checksum=hashlib.sha256(json.dumps(results,sort_keys=True,separators=(",",":")).encode()).digest()
+                        if selector=="#calcRep": expected=checksum
+                        else: assert checksum==expected
+                        del results,saved
                     page.locator('a[href="?view=config"]').click()
                     for n in range(5):page.locator('[data-config="'+str(n)+'"]').click()
                     page.locator('a[href="?view=report"]').click()
