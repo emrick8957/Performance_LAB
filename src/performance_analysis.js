@@ -216,10 +216,17 @@ function paRenderCharts() {
   const reps=paRepresentatives(), legend=paActive.map((a,i)=>`<span style="color:${paColor(i)}">● ${esc(paGroupName(a.group))}</span>`).join(' ');
   if(!paActive.length){area.innerHTML='<p>未选择工况或没有可见记录。</p>';return;}
   if(!paState.chart){
-    const levels=paActive.flatMap(a=>a.levels);
-    const presented=paState.allRuns?paRows():levels.map(l=>l.rep||{runId:'待选代表',id:null,[paState.axis]:l.x});
+    const presented=paActive.flatMap(a=>paState.allRuns?
+      a.group.points.map(p=>({group:a.group,x:p[paState.axis],p})):
+      a.levels.map(l=>({group:a.group,x:l.x,p:l.rep})));
     const roles=paIdentities();
-    area.innerHTML=reps+paCheck('allRuns','查看全部 Run',paState.allRuns)+paPage(presented,'curvePage',['Run','代表身份',PA.axes[paState.axis],...paState.metrics.map(k=>PA.metrics[k][0]+' / '+paUnit(k))],p=>[p.id?paPointButton(p):'待选代表',esc(roles.get(p.id)||'待选'),paAxisValue(p[paState.axis]),...paState.metrics.map(k=>paFmt(paDisplay(k,p[k]))) ]);return;}
+    const headers=['工况','Run','代表身份',PA.axes[paState.axis],...paState.metrics.map(k=>PA.metrics[k][0]+' / '+paUnit(k))];
+    area.innerHTML=reps+paCheck('allRuns','查看全部 Run',paState.allRuns)+paPage(presented,'curvePage',headers,({group,x,p})=>[
+      esc(paGroupName(group)),p?paPointButton(p):'待选代表',p?esc(roles.get(p.id)||'待核'):'待选',paAxisValue(x),
+      ...paState.metrics.map(k=>paFmt(paDisplay(k,p?.[k])))
+    ]);
+    return;
+  }
   area.innerHTML=reps+'<div class="pa-legend">'+legend+'</div><div class="pa-grid">'+paState.metrics.map((key,i)=>
     '<div class="pa-chart">'+paSelect('metric'+i,['吞吐表现','首 Token 时延','后续 Token 时延','吞吐 / 资源效率'][i],paCharts[i].map(k=>[k,PA.metrics[k][0]+' ('+paUnit(k)+')']),key)+paSvg(key)+'</div>').join('')+'</div>';
 }

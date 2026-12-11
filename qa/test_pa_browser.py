@@ -62,6 +62,8 @@ def main():
         dot=p.locator('[data-pa-dot]').first;dot.focus();dot.press('Enter');assert p.locator('#overlay.open').is_visible()
         p.keyboard.press('Escape');assert dot.evaluate('e=>document.activeElement===e')
         p.locator('[data-pa=table]').click();assert p.locator('#pa-plots table').is_visible()
+        assert p.locator('#pa-plots th').first.inner_text()=='工况'
+        assert p.locator('#pa-plots tbody tr td:first-child').first.inner_text()
         p.locator('[data-pa=chart]').click()
         for width in (1440,1280,980,420,390):
             p.set_viewport_size({'width':width,'height':900})
