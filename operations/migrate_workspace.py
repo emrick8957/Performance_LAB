@@ -170,6 +170,8 @@ def plan(bundle,database):
                 template=t.get("template",t)
                 if template.get("schema") in schemas:
                     base_template=template
+                    policy=template.get("settings",{}).get("calendarPolicy","cn_workday")
+                    if policy!="cn_workday":config["calendarPolicy"]=policy
                 for src,dst in (("configSource","maSource"),("configRows","maRows"),("manual","manual"),("calendarOverrides","calendar")):
                     if src in template:config[dst]=template[src]
     import copy

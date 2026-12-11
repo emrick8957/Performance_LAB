@@ -43,7 +43,7 @@ def run(browser):
         from copy import deepcopy
         manifest=deepcopy(m)
         sha=hashlib.sha256(b"historical spreadsheet").hexdigest()
-        base={"schema":"OPS_REPORT_TEMPLATE_V2","settings":{},"items":[],"manual":[]}
+        base={"schema":"OPS_REPORT_TEMPLATE_V2","settings":{"calendarPolicy":"natural"},"items":[],"manual":[]}
         manifest["rows"].extend([
             {"database":"localStorage","store":"","key":prefix,"value":json.dumps(base)},
             {"database":"localStorage","store":"","key":prefix+":resource","value":json.dumps({"manual":[{"id":"saved"}]})},
@@ -61,7 +61,7 @@ def run(browser):
         projection=plan(variant,namespace)
         assert projection["originalsNeeded"]=={"dictionary":sha} and projection["files"]["dictionary"]["hash"]==sha
         assert list(projection["templates"]["report"].values())==[{**base,"manual":[{"id":"saved"}]}]
-        assert projection["config"]["manual"]==[{"id":"saved"}]
+        assert projection["config"]["manual"]==[{"id":"saved"}] and projection["config"]["calendarPolicy"]=="natural"
         legacy=next(unpack(r["value"]) for r in m["rows"] if r["store"]=="migration")
         assert legacy["f"]["modified"]==100
         second=root/"repeat";capture(entry,root/"profile/Default",browser,second,[archive]);assert verify(second)[0]==fp

@@ -152,7 +152,7 @@ class Store:
     def create(self, files, config, revision, engine, *, migration=None, inherit=None):
         require(isinstance(files,dict) and set(files)<=KINDS and {"mapping","dictionary"}<=set(files)
                 and bool({"daily","master"}&set(files)),"需指定字典、模型映射和事实源")
-        require(isinstance(config,dict) and set(config)<={"aliases","reviews","calendar","maRows","manual","maSource"},
+        require(isinstance(config,dict) and set(config)<={"aliases","reviews","calendar","calendarPolicy","maRows","manual","maSource"},
                 "快照治理字段无效")
         for k in ("aliases","reviews","maSource"):
             require(isinstance(config.get(k,{}),dict),"治理配置需要对象")
@@ -162,6 +162,7 @@ class Store:
             require(isinstance(decision,dict) and decision.get("mode") in ("sum","split","prefer")
                     and isinstance(decision.get("owner"),str) and decision["owner"].strip()
                     and (decision["mode"]!="prefer" or decision.get("raw")),"别名决定缺少依据")
+        require(config.get("calendarPolicy","cn_workday") in ("cn_workday","natural"),"完整性日历口径无效")
         calendar=set()
         from .access import date_value
         for override in config.get("calendar",[]):

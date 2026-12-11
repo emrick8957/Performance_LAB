@@ -15,6 +15,7 @@ class Inspector:
     def __init__(self,service):
         self.service=service
         self.cache=OrderedDict()
+        self.cache_bytes=0
         self.lock=Lock()
 
     def load(self,body):
@@ -27,20 +28,32 @@ class Inspector:
             manifest=json.loads(row["manifest"])
             require(kind in manifest["files"] and manifest["engine"]==svc.engine.id,"候选依赖不可用",409)
             files={k:{**f,"path":str(svc.store.object_path(f["hash"]))} for k,f in manifest["files"].items() if k in {kind,"mapping","dictionary"}}
-        key=(row["id"],kind,scope["start"],scope["end"])
+        config=manifest["config"]
+        key=(manifest["engine"],kind,scope["start"],scope["end"],
+             tuple(sorted((k,f["hash"],f["name"]) for k,f in files.items())),
+             config.get("calendarPolicy","cn_workday"),encode(config.get("calendar",[])),encode(config.get("aliases",{})))
         with self.lock:
-            found=self.cache.get(key)
-        if found is None:
-            for f in files.values():
-                path=Path(f["path"]);svc.store.verify(f["hash"],path.stat().st_size)
-            with TemporaryDirectory(dir=svc.store.temp) as scratch:
-                job={"scope":scope,"files":files,"package":str(svc.engine.rt.package),"browser":str(svc.engine.browser),
-                     "scratch":scratch,"calendar":manifest["config"].get("calendar",[]),"aliases":manifest["config"].get("aliases",{})}
-                found,_=execute([svc.engine.python,"-B","-X","utf8",HERE/"presence_worker.py"],job,scratch,240)
-            if len(encode(found).encode())<8*1024**2:
-                with self.lock:
-                    self.cache[key]=found
-                    while len(self.cache)>3:self.cache.popitem(last=False)
+            cached=self.cache.get(key)
+            if cached is not None:
+                self.cache.move_to_end(key)
+                return cached[0],manifest
+        for f in files.values():
+            path=Path(f["path"]);svc.store.verify(f["hash"],path.stat().st_size)
+        with TemporaryDirectory(dir=svc.store.temp) as scratch:
+            job={"scope":scope,"files":files,"package":str(svc.engine.rt.package),"browser":str(svc.engine.browser),
+                 "scratch":scratch,"calendar":manifest["config"].get("calendar",[]),
+                 "calendarPolicy":manifest["config"].get("calendarPolicy","cn_workday"),"aliases":manifest["config"].get("aliases",{})}
+            found,_=execute([svc.engine.python,"-B","-X","utf8",HERE/"presence_worker.py"],job,scratch,240)
+        size=len(encode(found).encode())
+        limit=24*1024**2
+        if size<=limit:
+            with self.lock:
+                if key not in self.cache:
+                    self.cache[key]=(found,size)
+                    self.cache_bytes+=size
+                while self.cache_bytes>limit or len(self.cache)>3:
+                    _,(_,removed)=self.cache.popitem(last=False)
+                    self.cache_bytes-=removed
         return found,manifest
 
     def reconcile(self,sid):
@@ -55,7 +68,9 @@ class Inspector:
         for kind,ledger in manifest["config"].get("reviews",{}).items():
             if not ledger:continue
             if prior and all(manifest["files"].get(k)==prior["files"].get(k) for k in (kind,"dictionary","mapping")):
-                continue
+                defaults={"aliases":{},"calendar":[],"calendarPolicy":"cn_workday"}
+                if all(prior["config"].get(k,v)==manifest["config"].get(k,v) for k,v in defaults.items()):
+                    continue
             groups=defaultdict(list)
             for key in ledger:
                 identity=json.loads(key)

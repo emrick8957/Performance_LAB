@@ -2,7 +2,7 @@ const astate={view:'report',stage:0,tab:0,status:null,active:null,candidate:null
 const aapi=(route,data)=>api('admin/'+route,data);
 const steps=['报告配置','模板与布局','计算与检查','预览与确认','导出与归档'];
 const configTabs=['运行数据','MA 配置','手工数据','模型归一','指标完整性'];
-const configFields=[['calendar'],['maSource','maRows'],['manual'],['aliases'],['reviews']];
+const configFields=[['calendar','calendarPolicy'],['maSource','maRows'],['manual'],['aliases'],['reviews']];
 const fileLabels={daily:'日报源',master:'Data Master',mapping:'模型映射',dictionary:'指标字典'};
 function head(){
   const report=astate.view==='report',title=report?'运营报告工作台':'运营配置管理';
@@ -49,7 +49,7 @@ function configView(){
   const kinds=tab===0?['daily','master']:tab===3?['mapping']:tab===4?['dictionary']:[];
   $('uploads').innerHTML=kinds.map(k=>'<label>'+fileLabels[k]+'<span class="muted">'+esc(astate.files[k]?.name||'尚未导入')+'</span><input type="file" accept=".xlsx" id="file-'+k+'"></label>').join('');
   for(const k of kinds)on('file-'+k,async e=>{const file=e.target.files[0];if(!file)return;const reply=await aapi('upload',file);astate.files[k]={hash:reply.hash,name:file.name};astate.dirty=true;astate.candidate=null;configView();notice('原件已存入私有文件库，请保存并校验候选。');},'change');
-  const subset=Object.fromEntries(configFields[tab].map(k=>[k,astate.config[k]??(['aliases','reviews','maSource'].includes(k)?{}:[])]));
+  const subset=Object.fromEntries(configFields[tab].map(k=>[k,astate.config[k]??(k==='calendarPolicy'?'cn_workday':['aliases','reviews','maSource'].includes(k)?{}:[])]));
   if(!astate.texts)astate.texts={};
   $('govern').innerHTML='<label class="block">治理配置 <textarea id="cfg" spellcheck="false"></textarea></label>'+btn('cfgApply','应用到草稿');
   $('cfg').value=astate.texts[tab]??JSON.stringify(subset,null,2);
