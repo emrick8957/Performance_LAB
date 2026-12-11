@@ -110,4 +110,4 @@ class Inspector:
             row=self.service.store.one(db,body["snapshot"])
             require(body["revision"]==live["revision"] and (row["id"]==live["snapshot"] or
                     row["state"] in ("DRAFT","VALIDATED") and row["base"]==live["revision"]),"活动版本已变化",409)
-        return self.service.store.create(manifest["files"],manifest["config"],body["revision"],self.service.engine.id)
+        return self.service.store.create(manifest["files"],manifest["config"],body["revision"],self.service.engine.id,inherit=body["snapshot"])

@@ -18,7 +18,7 @@ ENVELOPES = {
     "admin/reconcile":{"id"},
     "admin/integrity":{"snapshot","source","start","end","metric","filter","offset"},
     "admin/review-gaps":{"snapshot","source","start","end","metric","filter","author","keys","revision"},
-    "admin/candidates":{"files","config","revision"}, "admin/validate":{"id"},
+    "admin/candidates":{"files","config","revision","basedOn"}, "admin/validate":{"id"},
     "admin/inspect":{"id","compareTo"}, "admin/deferred":{"id","dictionaryRow","offset"},
     "admin/publish":{"id","manifest","revision"}, "admin/reactivate":{"id","manifest","revision"},
     "admin/access":{"role","grants","revision"}, "admin/public-templates":{"name","revision","value"},
@@ -102,12 +102,12 @@ def request(service,mode,env):
         with service.store.transaction() as db:
             return dict(db.execute("SELECT snapshot,revision,acl_rev FROM active").fetchone())
     if route=="candidates":
-        return service.store.create(body["files"],body.get("config",{}),body["revision"],service.engine.id)
+        return service.store.create(body["files"],body.get("config",{}),body["revision"],service.engine.id,inherit=body.get("basedOn"))
     if route in ("validate","reconcile"):
         row,manifest,retired=service.presence.reconcile(body["id"])
         if route=="reconcile":
             if retired:
-                replacement=service.store.create(manifest["files"],manifest["config"],row["base"],service.engine.id)
+                replacement=service.store.create(manifest["files"],manifest["config"],row["base"],service.engine.id,inherit=row["id"])
                 return {"id":replacement["id"],"retired":retired}
             return {"id":row["id"],"retired":0}
         require(retired==0,"来源变化，需要先核对已修复的缺口",409)

@@ -66,6 +66,22 @@ class StoreTest(unittest.TestCase):
         with self.assertRaises(Problem):
             self.store.reactivate(second["id"],2,second["manifest"],"engine")
 
+    def test_migrated_templates_share_publication_transaction(self):
+        assets={"capture":"archived","namespace":"studio","templates":{"lab":{"saved":{"keys":["one"]}},"report":{}}}
+        c=self.store.create(self.files,{},0,"engine",migration=assets)
+        self.assertEqual(c,self.store.create(self.files,{},0,"engine",migration=assets))
+        replacement=self.store.create(self.files,{"manual":[]},0,"engine",inherit=c["id"])
+        with self.store.transaction(True) as db:
+            self.assertFalse(db.execute("SELECT * FROM templates").fetchone())
+            db.execute("INSERT INTO templates VALUES('lab','saved',1,'null')")
+        self.store.accept(replacement["id"],self.stage,"engine")
+        with self.assertRaises(Problem):self.store.publish(replacement["id"],0,replacement["manifest"],"engine")
+        self.assertEqual(self.active(),(None,0))
+        with self.store.transaction(True) as db:db.execute("DELETE FROM templates WHERE owner='lab' AND name='saved'")
+        self.store.publish(replacement["id"],0,replacement["manifest"],"engine")
+        with self.store.transaction() as db:
+            self.assertEqual(db.execute("SELECT name FROM templates WHERE owner='lab'").fetchone()[0],"saved")
+
     def test_rollback_after_pointer_write_and_retry(self):
         candidate = self.candidate()
         with self.store.transaction(True) as db:

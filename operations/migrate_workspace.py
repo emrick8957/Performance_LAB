@@ -103,7 +103,7 @@ def plan(bundle,database):
     _,m=verify(bundle)
     require(database.startswith("HCS-OPS:studio:") and any(d["name"]==database for d in m["databases"]),"选择实际工作区命名空间",422)
     prefix="HCS_OPS:"+database.split(":",1)[1]
-    files={};config={};templates={"report":{},"lab":{}};unknown=[]
+    files={};config={};templates={"report":{},"lab":{}};unknown=[];base_template=None
     for row in m["rows"]:
         key=unpack(row["key"])
         if row["database"]==database:
@@ -112,8 +112,12 @@ def plan(bundle,database):
                 f=record.get("file") or {};sha=f.get("hash")
                 require(sha in m["blobs"] and (not record.get("sha") or sha==record["sha"]),"工作簿对象或原指纹不符",422)
                 files[key]={"hash":sha,"name":record.get("name") or f.get("name")}
+                if key=="mapping" and record.get("mapping",{}).get("decisions"):
+                    config["aliases"]=record["mapping"]["decisions"]
             elif row["store"]=="templates":
                 templates["report"][str(key)]=record
+            elif row["store"]=="migration" and key in ("presence-review/v1/daily","presence-review/v1/master"):
+                config.setdefault("reviews",{})[key.split("/")[-1]]=record["items"]
             else:unknown.append([row["store"],key])
         if row["database"]=="localStorage":
             if key==prefix+":analysis-templates/v1":
@@ -122,10 +126,45 @@ def plan(bundle,database):
                 t=json.loads(row["value"])
                 template=t.get("template",t)
                 if template.get("schema")=="OPS_REPORT_TEMPLATE_V1":
-                    templates["report"]["迁移的工作区报告配置"]=template
+                    base_template=template
                 for src,dst in (("configSource","maSource"),("configRows","maRows"),("manual","manual"),("calendarOverrides","calendar")):
                     if src in template:config[dst]=template[src]
+    import copy
+    reports={}
+    if base_template:
+        name="迁移的工作区报告配置"
+        require(name not in templates["report"],"报告名称冲突，需人工对账",409)
+        reports[name]=base_template
+    for name,rec in templates["report"].items():
+        if rec.get("schema")=="OPS_REPORT_TEMPLATE_V1":
+            reports[name]=rec
+        elif base_template and isinstance(rec.get("items"),list) and isinstance(rec.get("blocks"),list):
+            t=copy.deepcopy(base_template)
+            t["items"]=rec["items"];t["blocks"]=rec["blocks"]
+            t["settings"].update(rec.get("settings",{}),indicatorTemplate=name)
+            if rec.get("layout"):t["presentation"]={"version":1,"periods":[],"defaultLayout":rec["layout"]}
+            for project in t.get("projects",[]):
+                if "enabledProjectIds" in rec:project["enabled"]=project.get("id") in rec["enabledProjectIds"]
+                elif rec.get("projectsEnabled") is False:project["enabled"]=False
+            reports[name]=t
+        else:unknown.append(["报告预置缺少原工作区设置",name])
+    templates["report"]=reports
     return {"files":files,"config":config,"templates":templates,"reviewRequired":unknown}
+
+
+def stage_capture(store,bundle,namespace,engine,revision):
+    from .access import unique_strings
+    require(isinstance(engine,str) and SHA.fullmatch(engine),"需要当前已核验的引擎指纹")
+    receipt=import_capture(store,bundle)
+    p=plan(bundle,namespace)
+    for name,value in p["templates"]["lab"].items():
+        require(isinstance(name,str) and 0<len(name)<=80 and unique_strings(value["keys"],32) and value["keys"],"历史分析模板需要核对")
+    for name,value in p["templates"]["report"].items():
+        require(isinstance(name,str) and 0<len(name)<=80 and isinstance(value.get("settings"),dict)
+                and isinstance(value.get("items"),list),"历史报告模板需要核对")
+    migration={"capture":receipt["capture"],"namespace":namespace,"templates":p["templates"]}
+    c=store.create(p["files"],p["config"],revision,engine,migration=migration)
+    return {**c,"reviewRequired":len(p["reviewRequired"]),"templates":{k:len(v) for k,v in p["templates"].items()}}
 
 
 if __name__=="__main__":
@@ -133,8 +172,13 @@ if __name__=="__main__":
     parser.add_argument("bundle",type=Path)
     parser.add_argument("--ops-root",type=Path,help="导入到指定私有运营库，省略时只核验")
     parser.add_argument("--plan-for");parser.add_argument("--plan-out",type=Path)
+    parser.add_argument("--stage",metavar="NAMESPACE",help="将原件、治理和模板作为迁移候选保存")
+    parser.add_argument("--engine");parser.add_argument("--revision",type=int)
     a=parser.parse_args()
-    if a.plan_for:
+    if a.stage:
+        require(a.ops_root and a.engine and a.revision is not None,"迁移候选需要私有库、引擎和活动修订")
+        print(encode(stage_capture(Store(a.ops_root),a.bundle,a.stage,a.engine,a.revision)))
+    elif a.plan_for:
         require(a.plan_out and not a.plan_out.exists(),"需要新的私有对账文件")
         with a.plan_out.open("x",encoding="utf8") as f:json.dump(plan(a.bundle,a.plan_for),f,ensure_ascii=False,indent=2)
     elif a.ops_root:print(encode(import_capture(Store(a.ops_root),a.bundle)))

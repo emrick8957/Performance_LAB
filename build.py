@@ -49,7 +49,7 @@ def render(data_dir):
     for name, title, scripts in (
         ('analysis', '指标分析工作台', ('charts', 'analysis', 'downloads', 'member', 'start_analysis')),
         ('analysis-guest', '指标分析工作台', ('charts', 'analysis', 'start_analysis')),
-        ('operations-admin', '运营报告工作台', ('downloads', 'admin')),
+        ('operations-admin', '运营报告工作台', ('downloads', 'editors', 'admin')),
     ):
         code = b'\n'.join((folder / (script + '.js')).read_bytes() for script in scripts)
         outputs[name + '.html'] = shell.replace(b'@@TITLE@@', title.encode()).replace(b'@@APP@@', code)

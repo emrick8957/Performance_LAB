@@ -149,7 +149,7 @@ class Store:
         with p.open("rb") as f:
             require(hashlib.file_digest(f,"sha256").hexdigest()==sha,"原件指纹不符",422)
 
-    def create(self, files, config, revision, engine):
+    def create(self, files, config, revision, engine, *, migration=None, inherit=None):
         require(isinstance(files,dict) and set(files)<=KINDS and {"mapping","dictionary"}<=set(files)
                 and bool({"daily","master"}&set(files)),"需指定字典、模型映射和事实源")
         require(isinstance(config,dict) and set(config)<={"aliases","reviews","calendar","maRows","manual","maSource"},
@@ -189,11 +189,32 @@ class Store:
                         not re.search(r'[\\/:\x00-\x1f]', name),"文件显示名无效")
                 self.object_path(item["hash"])
                 require(db.execute("SELECT 1 FROM objects WHERE hash=?",(item["hash"],)).fetchone(),"原件不存在",422)
+            if inherit:
+                source=self.one(db,inherit)
+                inherited=json.loads(source["manifest"]).get("legacyCapture")
+                if inherited and source["state"] in ("DRAFT","VALIDATED"):
+                    require(source["base"]==revision,"迁移基准已变化",409)
+                    saved=db.execute("SELECT templates FROM legacy_staging WHERE snapshot=?",(inherit,)).fetchone()
+                    require(saved and digest(saved[0].encode())==inherited["templatesHash"],"迁移索引不完整",422)
+                    migration={"capture":inherited["hash"],"namespace":inherited["namespace"],"templates":json.loads(saved[0])}
+            if migration:
+                payload_hash=digest(encode([files,config,engine,migration["templates"]]).encode())
+                db.execute("CREATE TABLE IF NOT EXISTS legacy_staging(capture TEXT,namespace TEXT,base INTEGER,payload_hash TEXT,snapshot TEXT REFERENCES snapshots,templates TEXT NOT NULL,PRIMARY KEY(capture,namespace,base,payload_hash))")
+                previous=db.execute("SELECT snapshot FROM legacy_staging WHERE capture=? AND namespace=? AND base=? AND payload_hash=?",
+                                    (migration["capture"],migration["namespace"],revision,payload_hash)).fetchone()
+                if previous:
+                    row=self.one(db,previous[0])
+                    return {"id":row["id"],"baseRevision":revision,"manifest":row["fingerprint"]}
             sid=identity()
             manifest={"schema":1,"engine":engine,"files":files,"config":config}
+            if migration:
+                manifest["legacyCapture"]={"hash":migration["capture"],"namespace":migration["namespace"],
+                    "templatesHash":digest(encode(migration["templates"]).encode())}
             body=encode(manifest); sha=digest(body.encode())
             db.execute("INSERT INTO snapshots VALUES(?,?,?,'DRAFT',?,?,NULL)",(sid,live["snapshot"],revision,body,sha))
             db.executemany("INSERT INTO inputs VALUES(?,?,?,?)",((sid,k,v["hash"],v["name"]) for k,v in files.items()))
+            if migration:
+                db.execute("INSERT INTO legacy_staging VALUES(?,?,?,?,?,?)",(migration["capture"],migration["namespace"],revision,payload_hash,sid,encode(migration["templates"])))
             db.execute("INSERT INTO audit(action,subject) VALUES('candidate',?)",(sid,))
         return {"id":sid,"baseRevision":revision,"manifest":sha}
 
@@ -243,5 +264,15 @@ class Store:
             require(cur.rowcount==1,"活动快照已变化",409)
             db.execute("UPDATE snapshots SET state='RETIRED' WHERE state='PUBLISHED'")
             db.execute("UPDATE snapshots SET state='PUBLISHED' WHERE id=?",(sid,))
+            legacy=json.loads(row["manifest"]).get("legacyCapture")
+            if legacy:
+                ledger=db.execute("SELECT templates FROM legacy_staging WHERE snapshot=?",(sid,)).fetchone()
+                require(ledger and digest(ledger[0].encode())==legacy["templatesHash"],"迁移模板索引损坏",422)
+                for owner,records in json.loads(ledger[0]).items():
+                    for name,value in records.items():
+                        data=encode(value)
+                        existing=db.execute("SELECT body FROM templates WHERE owner=? AND name=?",(owner,name)).fetchone()
+                        require(not existing or existing[0]==data,"同名历史模板内容冲突，请对账",409)
+                        db.execute("INSERT OR IGNORE INTO templates VALUES(?,?,1,?)",(owner,name,data))
             db.execute("INSERT INTO audit(action,subject) VALUES('publish',?)",(sid,))
         return {"id":sid,"revision":revision+1,"manifest":sha}

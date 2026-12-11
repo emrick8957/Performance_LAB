@@ -17,14 +17,14 @@ function selectView(view,push=true){
 function paint(){head();if(astate.view==='config')configView();else reportView();}
 function newConfig(){
   astate.files=structuredClone(astate.active?.inputs.files||{});astate.config=structuredClone(astate.active?.inputs.config||{});
-  astate.texts={};astate.candidate=null;astate.dirty=false;astate.base=astate.status.revision;
+  astate.texts={};astate.basedOn=astate.status.snapshot;astate.candidate=null;astate.dirty=false;astate.base=astate.status.revision;
 }
 async function readActive(){astate.status=await aapi('status');astate.active=astate.status.snapshot?await aapi('inspect',{id:astate.status.snapshot}):null;}
 async function historyList(type){const items=[];let offset=0;do{const r=await aapi('history',{type,offset});items.push(...r.items);offset=r.next;}while(offset!==null);return items;}
 async function browseHistory(type){
   const rows=await historyList(type);detail(type==='reports'?'报告归档':'快照历史',table(['编号','状态','指纹','操作'],rows.map((r,i)=>[esc(r.id),esc(r.state||(r.confirmed?'已确认':'草稿')),esc(r.fingerprint),'<button data-history="'+i+'">打开</button>'])));
   for(const b of $('detail').querySelectorAll('[data-history]'))b.onclick=async()=>{try{const row=rows[+b.dataset.history];if(type==='reports'){await openReport(row.id);astate.stage=4;selectView('report');}
-    else{if(astate.dirty&&!confirm('用选定快照替换当前配置草稿？'))return;const c=await aapi('inspect',{id:row.id});astate.texts={};astate.candidate=c;astate.files=structuredClone(c.inputs.files);astate.config=structuredClone(c.inputs.config);astate.base=c.baseRevision;astate.dirty=false;paint();}$('dialog').close();}catch(e){notice(e.message);}};
+    else{if(astate.dirty&&!confirm('用选定快照替换当前配置草稿？'))return;const c=await aapi('inspect',{id:row.id});astate.texts={};astate.basedOn=c.id;astate.candidate=c;astate.files=structuredClone(c.inputs.files);astate.config=structuredClone(c.inputs.config);astate.base=c.baseRevision;astate.dirty=false;paint();}$('dialog').close();}catch(e){notice(e.message);}};
 }
 function configView(){
   const tab=astate.tab,c=astate.candidate,source=c||astate.active;
@@ -40,15 +40,16 @@ function configView(){
   $('cfg').oninput=()=>{astate.texts[tab]=$('cfg').value;astate.dirty=true;};
   function applyConfig(){const v=JSON.parse($('cfg').value);if(!v||Object.keys(v).some(k=>!configFields[tab].includes(k)))throw Error('当前页签的治理字段无效');Object.assign(astate.config,v);delete astate.texts[tab];astate.dirty=true;astate.candidate=null;}
   on('cfgApply',()=>{applyConfig();configView();notice('已应用到草稿。');});
+  if(tab===1||tab===2)configRowsEditor(tab);
   if(tab===0){$('govern').insertAdjacentHTML('beforeend','<div class="tools">'+btn('manageAccess','账号数据授权')+btn('publicTemplates','公共分析模板')+'</div>');on('manageAccess',manageAccess);on('publicTemplates',managePublicTemplates);}
   if(tab===4&&source?.sources&&Object.keys(source.sources).length){$('govern').insertAdjacentHTML('beforeend','<h3>源数据完整性</h3><div class="fields"><label>来源<select id="gapSource">'+Object.keys(source.sources).map(k=>opt(k,sourceNames[k])).join('')+'</select></label><label>开始<input id="gapStart" type="date"></label><label>结束<input id="gapEnd" type="date"></label>'+btn('gapCheck','查看缺口与复核')+'</div>');const setDates=()=>{const end=source.sources[$('gapSource').value].range[1];$('gapEnd').value=end;$('gapStart').value=addDays(end,-6);};setDates();on('gapSource',setDates,'change');on('gapCheck',()=>openGaps(source));}
   if(tab===4&&source?.fields){$('govern').insertAdjacentHTML('beforeend','<h3>暂缓指标与原始记录</h3>'+table(['源','字段','字典行','状态','证据'],source.deferred.map(r=>[esc(r.type),esc(r.field),esc(r.row),'暂缓','<button data-defer="'+Number(r.row)+'">查看</button>'])));
     for(const b of $('govern').querySelectorAll('[data-defer]'))b.onclick=()=>deferred(source.id,+b.dataset.defer,0).catch(e=>notice(e.message));}
   $('validate').disabled=!c||c.state!=='DRAFT'||astate.dirty;$('publish').disabled=!c||c.state!=='VALIDATED'||astate.dirty;$('undoVersion').disabled=!c||c.state!=='RETIRED'||astate.dirty;
   if(c?.previewReady)$('diff').innerHTML='<p>字段变化 '+c.changes.length+' 项，暂缓 '+c.deferred.length+' 项</p>'+table(['修改前','修改后'],c.changes.map(r=>[esc(r.before?.field),esc(r.after?.field)]))+'<details><summary>核对完整差异</summary>'+jsonView(c.changes)+'</details>';
-  on('make',async()=>{if(Object.keys(astate.texts).length)throw Error('请先在修改的页签应用治理配置');const candidate=await aapi('candidates',{files:astate.files,config:astate.config,revision:astate.base});
-    astate.candidate=await aapi('inspect',{id:candidate.id});astate.dirty=false;configView();});
-  on('validate',async()=>{notice('正在核验原始 Excel 和计算依赖…');const check=await aapi('reconcile',{id:c.id});if(check.retired){astate.candidate=await aapi('inspect',{id:check.id});astate.config=structuredClone(astate.candidate.inputs.config);configView();notice('已有 '+check.retired+' 条缺口修复，已生成剔除旧确认的候选，请核对后再次校验。');return;}await aapi('validate',{id:c.id});astate.candidate=await aapi('inspect',{id:c.id});configView();notice('候选校验完成，请核对差异。');});
+  on('make',async()=>{if(Object.keys(astate.texts).length)throw Error('请先在修改的页签应用治理配置');const candidate=await aapi('candidates',{files:astate.files,config:astate.config,revision:astate.base,basedOn:astate.basedOn});
+    astate.candidate=await aapi('inspect',{id:candidate.id});astate.basedOn=candidate.id;astate.dirty=false;configView();});
+  on('validate',async()=>{notice('正在核验原始 Excel 和计算依赖…');const check=await aapi('reconcile',{id:c.id});if(check.retired){astate.candidate=await aapi('inspect',{id:check.id});astate.basedOn=check.id;astate.config=structuredClone(astate.candidate.inputs.config);configView();notice('已有 '+check.retired+' 条缺口修复，已生成剔除旧确认的候选，请核对后再次校验。');return;}await aapi('validate',{id:c.id});astate.candidate=await aapi('inspect',{id:c.id});configView();notice('候选校验完成，请核对差异。');});
   async function activate(route){if(!confirm('确认切换活动快照？'))return;await aapi(route,{id:c.id,manifest:c.manifest,revision:route==='reactivate'?astate.status.revision:c.baseRevision});await readActive();newConfig();paint();notice('活动快照已切换。');}
   on('publish',()=>activate('publish'));on('undoVersion',()=>activate('reactivate'));on('snapshots',()=>browseHistory('snapshots'));on('restartDraft',async()=>{if(astate.dirty&&!confirm('放弃配置草稿并载入最新版本？'))return;await readActive();astate.texts={};newConfig();paint();});
 }
@@ -82,7 +83,7 @@ async function openGaps(source){
   for(const id of ['gapMetric','gapFilter','gapPending'])on(id,()=>{picked.clear();offset=0;return list();},'change');
   async function confirmRows(all){if(!confirm('将复核决定保存到新候选？'))return;
     const r=await aapi('review-gaps',{...current(),author:$('gapAuthor').value,keys:all?'filtered':[...picked],revision:astate.status.revision});
-    astate.candidate=await aapi('inspect',{id:r.id});astate.config=structuredClone(astate.candidate.inputs.config);astate.files=structuredClone(astate.candidate.inputs.files);astate.base=r.baseRevision;astate.texts={};astate.dirty=false;$('dialog').close();paint();notice('复核已保存到候选，可继续校验与发布。');}
+    astate.candidate=await aapi('inspect',{id:r.id});astate.basedOn=r.id;astate.config=structuredClone(astate.candidate.inputs.config);astate.files=structuredClone(astate.candidate.inputs.files);astate.base=r.baseRevision;astate.texts={};astate.dirty=false;$('dialog').close();paint();notice('复核已保存到候选，可继续校验与发布。');}
   on('gapSelected',()=>confirmRows(false));on('gapAll',()=>confirmRows(true));await list();
 }
 async function deferred(id,row,offset){
@@ -101,9 +102,10 @@ function reportView(){
   if(stage===0||stage===1){
     h.innerHTML='<div class="fields"><label>事实源<select id="repSource">'+Object.keys(astate.active?.sources||{}).map(k=>opt(k,sourceNames[k])).join('')+'</select></label><label>已保存模板<select id="chooseTpl">'+opt('','选择模板')+astate.templates.filter(t=>!t.deleted).map(t=>opt(t.name)).join('')+'</select></label><label>模板名称<input id="tplName" maxlength="80"></label><label>导入原报告模板<input id="tplFile" type="file" accept=".json"></label></div><div class="tools">'+btn('preset','载入原版业务模板')+btn('saveTpl','保存模板修订',true)+'</div><label class="block">报告设置、指标与布局<textarea id="tplBody" spellcheck="false"></textarea></label>';
     $('repSource').value=astate.source;$('tplName').value=astate.reportName;$('chooseTpl').value=astate.ref?.name||'';$('tplBody').value=astate.draft||'';
+    templateEditor();
     function draftChanged(){astate.reportDirty=true;astate.draft=$('tplBody').value;astate.reportName=$('tplName').value;}
     $('tplBody').oninput=draftChanged;$('tplName').oninput=draftChanged;
-    on('repSource',()=>{astate.source=$('repSource').value;},'change');
+    on('repSource',()=>{astate.source=$('repSource').value;reportView();},'change');
     on('chooseTpl',()=>{const t=astate.templates.find(x=>x.name===$('chooseTpl').value);if(!t)return;
       if(astate.reportDirty&&!confirm('放弃本次模板编辑？')){reportView();return;}astate.ref={name:t.name,revision:t.revision};astate.draft=JSON.stringify(t.value,null,2);astate.reportName=t.name;astate.reportDirty=false;reportView();},'change');
     on('tplFile',async e=>{const f=e.target.files[0];if(!f)return;if(f.size>512000)throw Error('模板过大');const t=JSON.parse(await f.text());astate.draft=JSON.stringify(t,null,2);astate.reportDirty=true;astate.reportName=f.name.replace(/\.json$/i,'');reportView();},'change');
