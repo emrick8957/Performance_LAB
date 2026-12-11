@@ -2,6 +2,8 @@
 import argparse
 from contextlib import ExitStack, closing
 import json
+import os
+import sys
 from pathlib import Path
 import sqlite3
 from threading import Thread
@@ -46,7 +48,7 @@ def body_json(env):
         raise InvalidWorkspace("请求 JSON 无效") from error
 
 
-def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admin_url=None):
+def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admin_url=None, ops=None):
     dist = Path(dist)
     mode = "admin" if admin else "local" if publisher else "public"
     marker = f'data-shared-lab="{mode}"'.encode()
@@ -71,6 +73,9 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         host = env.get("HTTP_HOST", "")
         if (admin or publisher) and not local_host(host):
             return reply(start, "403 Forbidden", {"error": "管理入口仅限本机"}, method)
+        if ops is not None and path.startswith("/api/ops/"):
+            from operations.http import dispatch
+            return dispatch(ops, mode, env, start, reply)
         guest = mode == "public" and env.get("HTTP_X_PERFORMANCE_LAB_ACCESS") == "guest"
         if guest and (method not in {"GET", "HEAD"} or path not in {"/", "/index.html", "/api/workspace"}):
             return reply(start, "403 Forbidden", {"error": "游客账号仅可浏览"}, method)
@@ -122,7 +127,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
     return app
 
 
-def serve(store, dist, editor_port, admin_port, catalog_port):
+def serve(store, dist, editor_port, admin_port, catalog_port, ops=None):
     from waitress import create_server
 
     normal_url = f"http://127.0.0.1:{admin_port}/index.html"
@@ -130,13 +135,13 @@ def serve(store, dist, editor_port, admin_port, catalog_port):
     with ExitStack() as listeners:
         def listener(app, port, threads):
             server = create_server(app, host="127.0.0.1", port=port,
-                                   max_request_body_size=MAX_BODY, threads=threads)
+                                   max_request_body_size=64*1024**2 if ops and port==catalog_port else MAX_BODY, threads=threads)
             listeners.callback(server.close)
             return server
 
-        editor = listener(make_app(store, dist), editor_port, 4)
-        publisher = listener(make_app(store, dist, publisher=True, admin_url=admin_url), admin_port, 2)
-        admin = listener(make_app(store, dist, admin=True, normal_url=normal_url), catalog_port, 2)
+        editor = listener(make_app(store, dist, ops=ops), editor_port, 4)
+        publisher = listener(make_app(store, dist, publisher=True, admin_url=admin_url, ops=ops), admin_port, 2)
+        admin = listener(make_app(store, dist, admin=True, normal_url=normal_url, ops=ops), catalog_port, 2)
         for name, server in (("publisher", publisher), ("admin", admin)):
             Thread(target=server.run, name=f"lab-local-{name}", daemon=True).start()
         print(f"Workbench upstream http://127.0.0.1:{editor_port}/", flush=True)
@@ -169,6 +174,11 @@ def main():
     run.add_argument("--editor-port", type=int, default=8766)
     run.add_argument("--admin-port", type=int, default=8767, help="Existing local workbench port")
     run.add_argument("--catalog-port", type=int, default=8768, help="Dedicated loopback administration port")
+    run.add_argument("--ops-root", type=Path, help="Explicit private OPS data directory")
+    run.add_argument("--ops-package", type=Path, help="Verified private v0.7.3 source package")
+    run.add_argument("--ops-python", type=Path, default=Path(sys.executable))
+    run.add_argument("--ops-node", type=Path)
+    run.add_argument("--ops-browser", type=Path)
     args = parser.parse_args()
     try:
         store = WorkspaceStore(args.db)
@@ -185,7 +195,24 @@ def main():
             ports = (args.editor_port, args.admin_port, args.catalog_port)
             if len(set(ports)) != 3 or any(not 1 <= port <= 65535 for port in ports):
                 parser.error("The shared editor, local workbench and administrator require separate valid ports.")
-            serve(store, args.dist, *ports)
+            ops = None
+            if args.ops_root:
+                from operations.engine import Engine
+                from operations.service import Service
+                from operations.store import Store, Problem
+                if not all((args.ops_package,args.ops_node,args.ops_browser)):
+                    parser.error("OPS 服务需要显式指定私有引擎、Node 和浏览器")
+                if args.ops_root.resolve().is_relative_to(ROOT) or args.ops_root.resolve().is_relative_to(args.dist.resolve()):
+                    parser.error("OPS 数据库和对象必须位于工程和站点之外")
+                if (args.ops_root/"ops.sqlite").resolve()==args.db.resolve():
+                    parser.error("两库必须分离")
+                try:
+                    archive = Store(args.ops_root)
+                    engine = Engine(archive,args.ops_package,args.ops_python,args.ops_node,args.ops_browser)
+                    ops = Service(archive,engine,os.environ.get("OPS_GATEWAY_TOKEN",""),os.environ.get("OPS_WRITE_TOKEN",""))
+                except Problem as error:
+                    parser.error(str(error))
+            serve(store, args.dist, *ports, ops=ops)
     except (OSError, ValueError, WorkspaceConflict, sqlite3.Error) as error:
         parser.exit(1, f"{error}\n")
 

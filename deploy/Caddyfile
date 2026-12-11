@@ -14,6 +14,26 @@
 		@guest expression `{http.auth.user.id} == 'guest'`
 		handle @guest {
 			route {
+				@opsRead {
+					method GET HEAD
+					path /api/ops/session /api/ops/snapshot /api/ops/catalog /api/ops/analysis-templates
+				}
+				@opsQuery {
+					method POST
+					path /api/ops/query /api/ops/lineage
+				}
+				reverse_proxy @opsRead 127.0.0.1:{$LAB_EDITOR_PORT:8766} {
+					header_up -Authorization
+					header_up X-Ops-Account guest
+					header_up X-Ops-Upstream "{$OPS_GATEWAY_TOKEN:disabled}"
+					header_up X-Performance-LAB-Access guest
+				}
+				reverse_proxy @opsQuery 127.0.0.1:{$LAB_EDITOR_PORT:8766} {
+					header_up -Authorization
+					header_up X-Ops-Account guest
+					header_up X-Ops-Upstream "{$OPS_GATEWAY_TOKEN:disabled}"
+					header_up X-Performance-LAB-Access guest
+				}
 				@read {
 					method GET HEAD
 					path / /index.html /api/workspace
@@ -29,6 +49,8 @@
 		reverse_proxy 127.0.0.1:{$LAB_EDITOR_PORT:8766} {
 			header_up -Authorization
 			header_up -X-Performance-LAB-Access
+			header_up X-Ops-Account lab
+			header_up X-Ops-Upstream "{$OPS_GATEWAY_TOKEN:disabled}"
 		}
 	}
 }

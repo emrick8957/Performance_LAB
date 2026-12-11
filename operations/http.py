@@ -1,0 +1,125 @@
+import hashlib
+import hmac
+import json
+import sqlite3
+from urllib.parse import parse_qs, urlsplit
+
+from . import access
+from .runtime import encode
+from .store import Problem, require
+
+READ = {"catalog","snapshot","session","analysis-templates"}
+PUBLIC_POST = {"query","lineage","export","analysis-templates"}
+ADMIN = {"upload","candidates","validate","inspect","publish","access","report-templates","public-templates",
+         "reports/calculate","reports/read","reports/confirm","status","deferred","reactivate","history"}
+ADMIN_READ = {"status","public-templates","report-templates","access"}
+
+
+def token(service,role):
+    return hmac.new(service.write_token.encode(),role.encode(),hashlib.sha256).hexdigest()
+
+
+def request(service,mode,env):
+    method=env["REQUEST_METHOD"]; path=env["PATH_INFO"].removeprefix("/api/ops/")
+    admin=mode=="admin"
+    role=mode
+    if mode=="public":
+        given=env.get("HTTP_X_OPS_UPSTREAM","")
+        require(hmac.compare_digest(given.encode(),service.gateway_token.encode()),"需要网关身份",403)
+        role=env.get("HTTP_X_OPS_ACCOUNT","")
+        require(role in {"lab","guest"},"需要网关身份",403)
+    if path.startswith("admin/"):
+        require(admin,"地址不可用",404)
+        route=path[6:]
+        require(route in ADMIN,"地址不可用",404)
+        safe=method in ("GET","HEAD") and route in ADMIN_READ
+        require(safe or method=="POST" and route!="status","方法无效",405)
+    else:
+        require(path in READ|PUBLIC_POST,"地址不可用",404)
+        safe=method in ("GET","HEAD") and path in READ
+        require(safe or method=="POST" and path in PUBLIC_POST,"方法无效",405)
+        if admin:
+            require(path=="session","请使用管理入口",403)
+        if role=="guest":
+            require(safe or path in {"query","lineage"},"游客无权执行该操作",403)
+    if method=="POST":
+        origin=env.get("HTTP_ORIGIN")
+        require((not origin or urlsplit(origin).netloc.lower()==env.get("HTTP_HOST","").lower())
+                and env.get("HTTP_SEC_FETCH_SITE")!="cross-site","来源无效",403)
+        if path not in ("query","lineage","export"):
+            supplied=env.get("HTTP_X_OPS_CSRF","")
+            require(hmac.compare_digest(supplied.encode(),token(service,role).encode()),"写入令牌无效",403)
+        length=int(env.get("CONTENT_LENGTH") or "0")
+        if path=="admin/upload":
+            require(env.get("CONTENT_TYPE","")=="application/octet-stream","需要二进制 XLSX")
+            return service.store.ingest(env["wsgi.input"],length)
+        require(env.get("CONTENT_TYPE","").split(";")[0]=="application/json","需要 JSON")
+        require(0<length<=2*1024**2,"请求超过预算",413)
+        body=json.loads(env["wsgi.input"].read(length))
+        require(isinstance(body,dict),"请求需要对象")
+    else:
+        body=None
+    if path=="session":
+        return {"role":role,"csrf":None if role=="guest" else token(service,role)}
+    if path in ("catalog","snapshot"):
+        result=service.catalog(role)
+        if path=="snapshot":
+            result.pop("items")
+        return result
+    if path in ("query","lineage","export"):
+        return service.calculate(role,body,path)
+    include_deleted=parse_qs(env.get("QUERY_STRING","")).get("includeDeleted")==["1"]
+    if path=="analysis-templates":
+        return service.templates(role,"lab",body,include_deleted)
+    if route=="status":
+        with service.store.transaction() as db:
+            return dict(db.execute("SELECT snapshot,revision,acl_rev FROM active").fetchone())
+    if route=="candidates":
+        return service.store.create(body["files"],body.get("config",{}),body["revision"],service.engine.id)
+    if route=="validate":
+        return service.engine.validate(body["id"])
+    if route=="inspect":
+        return service.inspect(body["id"],body.get("compareTo"))
+    if route=="history":
+        offset=body.get("offset",0)
+        require(type(offset) is int and 0<=offset<=10_000_000,"历史分页无效")
+        with service.store.transaction() as db:
+            if body.get("type")=="snapshots":
+                sql="SELECT id,parent,base,state,fingerprint FROM snapshots ORDER BY rowid DESC"
+            else:
+                require(body.get("type")=="reports","历史类型无效")
+                sql="SELECT id,snapshot,fingerprint,confirmed FROM reports ORDER BY rowid DESC"
+            rows=db.execute(sql+" LIMIT 101 OFFSET ?",(offset,)).fetchall()
+            return {"items":[dict(r) for r in rows[:100]],"next":offset+100 if len(rows)>100 else None}
+    if route=="deferred":
+        return service.deferred(body)
+    if route=="reactivate":
+        return service.store.reactivate(body["id"],body["revision"],body["manifest"],service.engine.id)
+    if route=="publish":
+        return service.store.publish(body["id"],body["revision"],body["manifest"],service.engine.id)
+    if route=="access":
+        if safe:
+            with service.store.transaction() as db:
+                revision=db.execute("SELECT acl_rev FROM active").fetchone()[0]
+                return {"revision":revision,"roles":{r[0]:json.loads(r[1]) for r in db.execute("SELECT role,policy FROM grants")}}
+        return access.configure(service.store,body)
+    if route in ("report-templates","public-templates"):
+        return service.templates(role,"report" if route=="report-templates" else "public",body,include_deleted)
+    if route=="reports/calculate":
+        return service.report(body)
+    return service.saved_report(body,route=="reports/confirm")
+
+
+def dispatch(service,mode,env,start,reply):
+    try:
+        result=request(service,mode,env)
+        code=200
+    except Problem as e:
+        code=e.status
+        result={"error":str(e) if mode=="admin" or code not in (422,404,403) else "资源或操作不可用"}
+    except (KeyError,TypeError,ValueError,OverflowError,RecursionError):
+        code,result=400,{"error":"请求字段或格式无效"}
+    except (OSError,sqlite3.Error):
+        code,result=503,{"error":"服务暂不可用"}
+    from http import HTTPStatus
+    return reply(start,f"{code} {HTTPStatus(code).phrase}",result,env["REQUEST_METHOD"])
