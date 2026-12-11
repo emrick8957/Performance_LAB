@@ -186,8 +186,14 @@ def expect_action(jobs, page, identity, outcome="passed"):
     raise AssertionError(f"Still running: {jobs.get(identity)}")
 
 
-def finish(page, outcome):
-    expect(page.locator("#logbar b")).to_contain_text(outcome, timeout=200_000)
+def finish_pipeline(page, jobs, identity, state):
+    # The real LAB and OPS suites run sequentially and have individual time limits.
+    # Join the job before inspecting the page or tearing down its temporary install.
+    jobs.worker.join(timeout=30 * 60)
+    result = jobs.get(identity)
+    assert result["state"] == state, result["output"]
+    label = {"passed": "通过", "failed": "失败"}[state]
+    expect(page.locator("#logbar b")).to_contain_text(label, timeout=20_000)
 
 
 def browser_checks(page, install, repo, admin, gateway, baseline, jobs, work, profile):
@@ -226,16 +232,17 @@ def browser_checks(page, install, repo, admin, gateway, baseline, jobs, work, pr
     page.locator("#refresh").click()
     expect(page.locator("#head")).to_have_text(target[:10])
     page.locator('input[name="profile"][value="' + profile + '"]').check()
-    action(page, "verify")
+    verification = action(page, "verify")
     expect(page.locator("#output")).to_contain_text("构建", timeout=10000)
     page.reload()
-    finish(page, "通过")
+    finish_pipeline(page, jobs, verification, "passed")
     assert jobs.history()[0]["revision"] == target
     assert jobs.history()[0]["profile"] == profile
     page.locator('input[name="profile"][value="core"]').check()
 
-    action(page, "deploy", confirm=True)
-    expect(page.locator("#production")).to_have_text(target[:10], timeout=200_000)
+    deployment = action(page, "deploy", confirm=True)
+    finish_pipeline(page, jobs, deployment, "passed")
+    expect(page.locator("#production")).to_have_text(target[:10], timeout=20_000)
     current = live(install)
     assert current["Commit"] == target
     actual_page = (install / "app/dist/index.html").read_bytes()
@@ -256,8 +263,8 @@ def browser_checks(page, install, repo, admin, gateway, baseline, jobs, work, pr
     git(repo, "add", "build.py")
     git(repo, "commit", "-m", "QA pre-cutover failure")
     git(repo, "push", "origin", "main")
-    action(page, "deploy", confirm=True)
-    finish(page, "失败")
+    failure = action(page, "deploy", confirm=True)
+    finish_pipeline(page, jobs, failure, "failed")
     assert jobs.history()[0]["phase"] == "构建"
     assert live(install)["ApiPid"] == current["ApiPid"]
     assert (install / "app/dist/index.html").read_bytes() == actual_page
