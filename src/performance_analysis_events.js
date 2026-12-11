@@ -62,7 +62,9 @@ function paExport(kind) {
     C:p.c,N:p.n,R:p.ref.rate,G:p.ref.g,输入:p.ref.input,输出:p.ref.output,前缀:p.ref.prefix,目的:p.why,上限批准:p.ref.approval?.approval||'',采样:p.ref.method,执行前提:'候选未冻结，需核对上限、缓存、预热并独立复测'}));
   if(!data?.length){toast('当前没有可导出的已选记录');return;}
   const safe=v=>typeof v==='string' && /^\s*[=+@-]/.test(v) && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(v)?"'"+v:v;
-  exportRows(data.map(r=>Object.fromEntries(Object.entries({...r,...meta}).map(([k,v])=>[k,safe(v)]))),'性能分析_'+labels[kind]+'.csv');
+  const columns=[...new Set(data.flatMap(r=>Object.keys(r)).concat(Object.keys(meta)))];
+  const records=data.map(r=>{const values={...r,...meta};return Object.fromEntries(columns.map(k=>[k,safe(values[k])]));});
+  exportRows(records,'性能分析_'+labels[kind]+'.csv');
 }
 function paRule(el,normalize) {
   const k=el.dataset.pa, fallback=k==='gain'?60:50,cap=k==='gain'?100:1000,raw=el.value;
