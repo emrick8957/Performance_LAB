@@ -47,6 +47,21 @@ class StoreTest(unittest.TestCase):
         with self.store.transaction() as db:
             return tuple(db.execute("SELECT snapshot,revision FROM active").fetchone())
 
+    def test_automatic_reference_before_source_start(self):
+        query={"source":"daily","model":"Sample","keys":["k"],"calendar":"natural",
+               "start":"2026-09-07","end":"2026-09-07"}
+        parsed,lo,hi=access.query_scope(query,"2026-09-07")
+        self.assertEqual((parsed["bStart"],lo,hi),("2026-09-06","2026-09-07","2026-09-07"))
+        grant={"source":"daily","model":"Sample","keys":["k"],"from":lo,"to":hi,"fields":[],"raw":False}
+        self.assertEqual(access.permissions([grant],parsed,lo,hi,"query"),{"k":set()})
+        for explicit in ({**query,"customB":True,"bStart":"2026-09-06","bEnd":"2026-09-06"},
+                         {**query,"start":"2026-09-06"}):
+            with self.assertRaises(Problem):
+                access.permissions([grant],*access.query_scope(explicit,"2026-09-07"),"query")
+        # A narrower policy must cover all existing observations in the reference period.
+        with self.assertRaises(Problem):
+            access.permissions([grant],*access.query_scope(query,"2026-09-01"),"query")
+
     def test_parallel_publish_and_pointer_reactivation(self):
         candidates = [self.candidate(), self.candidate()]
         def compete(c):

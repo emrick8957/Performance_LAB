@@ -74,7 +74,7 @@ def configure(store,body):
     return {"revision":rev+1}
 
 
-def query_scope(body):
+def query_scope(body, source_start=None):
     q=dict(body)
     require(set(q)<={"source","model","raw","keys","start","end","bStart","bEnd","customB","calendar"},"分析查询包含未知字段")
     require(q.get("source") in ("daily","master") and isinstance(q.get("model"),str)
@@ -88,8 +88,13 @@ def query_scope(body):
     else:
         a,b=start-timedelta(days=n),start-timedelta(days=1)
     require(1<=(b-a).days+1<=400 and (max(end,b)-min(start,a)).days<800,"对比期间超出预算",413)
+    read_from=min(start,a).isoformat()
+    if source_start and not q.get("customB"):
+        # An automatic comparison can precede the first observation. Keep the
+        # full display period, while checking A and every existing B date.
+        read_from=max(read_from,min(source_start,start.isoformat()))
     q.update(customB=True,bStart=a.isoformat(),bEnd=b.isoformat(),raw=q.get("raw",""))
-    return q,min(start,a).isoformat(),max(end,b).isoformat()
+    return q,read_from,max(end,b).isoformat()
 
 
 def permissions(grants,q,lo,hi,action):

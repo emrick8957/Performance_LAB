@@ -80,15 +80,15 @@ class Service:
     def _calculate(self,role,body,action):
         require(set(body)<={"snapshot","query","point"} and isinstance(body["query"],dict),"查询结构无效")
         require(action!="export" or role!="guest","游客无导出权限",403)
-        q,lo,hi=access.query_scope(body["query"])
         target=body.get("point")
-        if action=="lineage":
-            require(isinstance(target,dict) and set(target)=={"key","date","period"} and
-                    target["key"] in q["keys"] and target["period"] in ("a","b"),"血缘引用无效")
-            access.date_value(target["date"])
         with self.store.transaction() as db:
             live,row,grants,meta=self.visible(db,role,body.get("snapshot"))
             require(row is not None,"对象不可用",403)
+            q,lo,hi=self.query_window(body["query"],meta)
+            if action=="lineage":
+                require(isinstance(target,dict) and set(target)=={"key","date","period"} and
+                        target["key"] in q["keys"] and target["period"] in ("a","b"),"血缘引用无效")
+                access.date_value(target["date"])
             rights=access.permissions(grants,q,lo,hi,action)
             sid=row["id"];epoch=live["acl_rev"];source=q["source"]
             manifest=json.loads(row["manifest"])
@@ -140,6 +140,12 @@ class Service:
             return {"snapshot":sid,"queryId":cache_key[-1],"stale":current["snapshot"]!=sid,
                     "calculationPolicy":"仅计算当前快照的合格 S 事实。暂缓记录保留原始血缘，缺口保持为空。",
                     "result":access.project(series,action,rights,target)}
+
+    @staticmethod
+    def query_window(query,meta):
+        source=query.get("source")
+        info=meta["sources"].get(source) if isinstance(source,str) else None
+        return access.query_scope(query,info["range"][0] if info and info.get("range") else None)
 
     def inspect(self,sid,compare_to=None):
         with self.store.transaction() as db:

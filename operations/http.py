@@ -84,11 +84,13 @@ def request(service,mode,env):
         return result
     if path=="visibility":
         require(set(body)=={"snapshot","query"} and isinstance(body["snapshot"],str),"查询结构无效")
-        q,lo,hi=access.query_scope(body["query"])
+        require(isinstance(body["query"],dict),"查询结构无效")
         with service.store.transaction() as db:
-            access.permissions(access.policy(db,role,body["snapshot"]),q,lo,hi,"query")
-            active=db.execute("SELECT snapshot FROM active").fetchone()[0]
-            return {"stale":body["snapshot"]!=active}
+            live,row,grants,meta=service.visible(db,role,body["snapshot"])
+            require(row is not None,"对象不可用",403)
+            q,lo,hi=service.query_window(body["query"],meta)
+            access.permissions(grants,q,lo,hi,"query")
+            return {"stale":body["snapshot"]!=live["snapshot"]}
     if path in ("query","lineage","export"):
         return service.calculate(role,body,path)
     include_deleted=parse_qs(env.get("QUERY_STRING","")).get("includeDeleted")==["1"]
