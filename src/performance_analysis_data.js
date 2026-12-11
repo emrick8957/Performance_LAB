@@ -5,19 +5,48 @@ function paCapabilities() {
 }
 function paFrozenTargets(snapshot,row) {
   if (!snapshot?.standardVersion || !row) return [];
-  const raw=row.evaluationTargets?.length?row.evaluationTargets:
-    [{case_id:row.case_id,ttft:row.ref_ttft,tpot:row.ref_tpot}];
-  const choices=[];
-  for (const t of raw) {
-    // A derived case can keep its original execution limit after its load changed.
-    const definition=D.cases.find(c=>c['Case ID']===t.case_id);
-    if (!definition || definition['测试方式']!==row.phase ||
-        Number(definition['输入Token'])!==row.input_len || Number(definition['实际输出目标'])!==row.output_len) continue;
-    if (row.phase!=='纯D' && (row.prefix_ratio==null || legacyPrefixPercent(definition['目标缓存条件(%)'])!==row.prefix_ratio)) continue;
-    const ttft=PerformanceAnalysis.num(t.ttft), tpot=PerformanceAnalysis.num(t.tpot);
-    if (ttft>0 || tpot>0) choices.push({id:t.case_id,version:snapshot.standardVersion,ttft:ttft>0?ttft*1000:null,tpot:tpot>0?tpot:null});
+  const choices=[], max=row.maxSequence;
+  const raw=row.evaluationTargets?.length?row.evaluationTargets:[{case_id:row.case_id,ttft:row.ref_ttft,tpot:row.ref_tpot}];
+  for(const t of raw) {
+    const archived=snapshot.referenceCatalog;
+    const definitions=archived?.version===snapshot.standardVersion && Array.isArray(archived.targets)?
+      archived.targets.filter(c=>c.id===t.case_id):[];
+    const bound=t.version===snapshot.standardVersion?t.load:null;
+    const load=bound || (definitions.length===1?definitions[0].load:null);
+    // An ID and two thresholds alone do not identify the versioned reference load.
+    const ordinary=load && load.phase===row.phase &&
+      load.input===row.input_len && load.output===row.output_len && (row.phase==='纯D'||load.prefix===row.prefix_ratio);
+    const longest=max && t.case_id===row.case_id && row.source_id===row.case_id && !row.derived &&
+      max.purpose==='max' && max.effectiveContext>0 && max.outputBudget===row.output_len && max.reserve>=0 &&
+      max.targetInput===row.input_len && row.input_len===max.effectiveContext-max.outputBudget-max.reserve;
+    if (!(max?longest:ordinary)) continue;
+    const ttft=PerformanceAnalysis.num(t.ttft),tpot=PerformanceAnalysis.num(t.tpot);
+    if(ttft>0 || tpot>0)choices.push({id:t.case_id,version:snapshot.standardVersion,ttft:ttft>0?ttft*1000:null,
+      tpot:tpot>0?tpot:null,source:max?'冻结 W07 容量及预留':'冻结目标及负载'});
   }
   return choices;
+}
+function paScope(run,metric,phase) {
+  if(!run || !metric || !Number.isFinite(PerformanceAnalysis.num(run.values?.[metric.key])))return null;
+  const key=metric.key,raw=run.raw||{},meta=run.metricProvenance?.[key]||{};
+  const declarations=[raw[key+'_scope'],raw[key+'_definition'],meta.scope,meta.definition].filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim());
+  const denominators=[raw[key+'_denominator_type'],meta.denominatorType].filter(Boolean);
+  if(new Set(declarations).size>1 || new Set(denominators).size>1)return null;
+  if(denominators.length && key.endsWith('_per_card') && !['总卡','P卡','D卡'].includes(denominators[0]))return null;
+  if(declarations.length)return JSON.stringify([key,declarations[0],denominators[0]??null]);
+  const imported=meta.field || [metric.header,metric.label,metric.source,key].find(name=>name && Object.hasOwn(raw,name));
+  if(!imported && !(meta.type==='派生计算' && meta.source && meta.denominatorType))return null;
+  const known=[metric.header,metric.label,metric.source,key,...(alias[key]||[])].filter(Boolean).map(normHeader8);
+  if(imported && !known.includes(normHeader8(imported)))return null;
+  const scope=baselineMetricScope({run,load:{phase:{value:phase}}},key,{meta:{...meta,field:imported}});
+  return scope && JSON.stringify([key,scope,denominators[0]??null]);
+}
+function paApprovedCap(point) {
+  if(!paCapabilities().plans || !point.fingerprint)return null;
+  const records=JSON.parse(document.getElementById('pa-approved-caps')?.textContent||'[]');
+  const matches=records.filter(a=>a.suiteId===point.suiteId && a.fingerprint===point.fingerprint && a.caseId===point.caseId &&
+    a.approval && Date.parse(a.expires)>Date.now() && Number.isSafeInteger(a.max) && a.max>0);
+  return matches.length===1?matches[0]:null;
 }
 function paCollect(source) {
   if (source==='trajectory' && !paCapabilities().trajectory) return [];
@@ -56,13 +85,16 @@ function paCollect(source) {
       file:run?.file??fact?.source,external:run?.externalRun, load,targets,
       executed:{ttft:num(row.ttft??row.ref_ttft),tpot:num(row.tpot??row.ref_tpot)},
       sampleProfile:{scanMinN:p.scanMinN,scanFactor:p.scanFactor,maxSequenceMinN:p.maxSequenceMinN,maxSequenceFactor:p.maxSequenceFactor},
-      // Only a frozen explicit test plan can supply an upper limit.
-      cap:entry?.c?.scanAxis==='concurrency'?num(entry.c.scanPlan?.max??p.scanOverrides?.concurrency?.[row.case_id]?.max??p.searchMax):null,
+      durationPolicy:p.scanRateSeconds,warmup:row.warmup??p.warmup,
+      maxBudget:isMaxRow106(row)?(row.maxSequence?.effectiveContext>0 && row.maxSequence.outputBudget>0 && row.maxSequence.reserve>=0 && row.maxSequence.purpose?
+        JSON.stringify([row.maxSequence.effectiveContext,row.maxSequence.outputBudget,row.maxSequence.reserve,row.maxSequence.purpose]):null):undefined,
       scopes:{},raw:{}};
+    point.approval=paApprovedCap(point);
+    point.cap=point.approval?.max??null;
     if (pureD && point.pc===null) point.pc=0;
     if (phase==='纯P' && point.dc===null) point.dc=0;
     point.topology=point.pc!==null && point.dc!==null && point.pc+point.dc>0 &&
-      point.pi!==null && point.di!==null?JSON.stringify([point.pc/(point.pc+point.dc),point.pi,point.di]):null;
+      point.pi!==null && point.di!==null && (!point.pc || point.pi>0) && (!point.dc || point.di>0)?JSON.stringify([point.pc?point.pc/point.pi:0,point.dc?point.dc/point.di:0,point.pc/(point.pc+point.dc),point.parallel]):null;
     if (point.prefix!=='不适用' && !(point.prefix!==null && point.prefix<=1)) point.prefix=null;
     for (const item of [load.rate,load.prefixCount]) if (item.status==='conflict') issues.push(paCapabilities().export?item.detail:'负载证据冲突');
     if (entry && (entry.c.scanAxis==='concurrency'?point.c!==entry.level:point.rate!==entry.level)) issues.push('计划与执行档位不符');
@@ -72,14 +104,13 @@ function paCollect(source) {
       const m=METRICS8.find(metric=>metric.baseKey===key);
       point[key]=num(fact?.[key]??v[m?.key]);
       if (m && (!applicable8({phase},m.key) || (point.output===1 && ['tpot','tpot90'].includes(key)))) point[key]=null;
-      const prov=run?.metricProvenance?.[m?.key];
-      point.scopes[key]=JSON.stringify([prov?.scope??null,prov?.denominator??null]);
+      point.scopes[key]=paScope(run,m,phase);
     }
     const privateColumns=new Set(['config','features','source','baselineSource','baselineEvidence']);
     const allowRaw=paCapabilities().export;
     if (!allowRaw) {
       point.fingerprint=null;
-      point.file=null;
+      point.file=null;point.approval=null;point.cap=null;
       point.load={rate:{status:load.rate.status,detail:load.rate.status},prefixCount:{status:load.prefixCount.status,detail:load.prefixCount.status}};
     }
     if (fact) point.raw=Object.fromEntries(V7FIELDS.filter(([k])=>k!=='features' && (allowRaw || !privateColumns.has(k))).map(([k,label])=>[label,baselineCsvValue(fact,k)]));
@@ -100,6 +131,9 @@ function paCollect(source) {
 function paSample(point,c) {
   let n=null;
   if (point.method==='fixed') n=Math.max(128,10*c);
-  if (point.method==='slo' && point.versionId) n=scanSample106(point.sampleProfile,point.caseId,c,'concurrency').n;
+  if (point.method==='slo' && point.versionId && point.sampleProfile) {
+    const profile=point.sampleProfile, keys=isMaxCase106(point.caseId)?['maxSequenceMinN','maxSequenceFactor']:['scanMinN','scanFactor'];
+    if(keys.every(key=>Number.isSafeInteger(profile[key]) && profile[key]>0))n=scanSample106(profile,point.caseId,c,'concurrency').n;
+  }
   return Number.isSafeInteger(n) && n>=c && !(Number.isFinite(point.g) && point.g>n)?n:null;
 }

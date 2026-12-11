@@ -8,7 +8,7 @@ function paDetails(p,near=[]) {
     ['请求速率 / 前缀数量',paFmt(p.rate)+' / '+(p.g??'—')],['负载依据',[p.load.rate.detail,p.load.prefixCount.detail].join('；')],
     ['原执行目标 TTFT(s) / TPOT(ms)',paFmt(p.executed.ttft)+' / '+paFmt(p.executed.tpot)],
     ['参考目标 TTFT(ms) / TPOT(ms)',paState.slo.mode==='off'?'关闭':paFmt(paRef(p)?.ttft)+' / '+paFmt(paRef(p)?.tpot)],
-    ['参考 P90',PA.reference(p,paState.slo).state],['采样 / 来源',[p.n,p.repeat,p.file].filter(v=>v!=null).join(' / ')],['证据限制',p.issues.join('；')||'仅代表该次实测']];
+    ['参考出处',paRefLabel(paRef(p))],['代表身份',paIdentities().get(p.id)],['参考 P90',PA.reference(p,paState.slo).state],['采样 / 来源',[p.n,p.repeat,p.file].filter(v=>v!=null).join(' / ')],['证据限制',paActive.find(a=>a.group.points.includes(p))?.group.issues.join('；')||'仅代表该次实测']];
   const compare=near.length>1?'<p>邻近数据点</p>'+near.map(paPointButton).join(' '):'';
   const raw=Object.entries(p.raw).map(([k,v])=>[esc(k),esc(v??'')]);
   openDrawer('性能分析 · Run 明细',p.runId,'<div class="pa-read">'+compare+paTable(['字段','值'],rows.map(([k,v])=>[esc(k),esc(v??'待核')]))+'<details><summary>可见原始字段（'+raw.length+'）</summary>'+paTable(['字段','值'],raw)+'</details></div>');
@@ -26,7 +26,7 @@ function paTooltip(dot,event) {
   tip.textContent=[p.model+' · '+p.device+' · '+p.version, p.path+' · '+p.runId+' · '+p.source,
     '输入 / 输出 '+p.input+' / '+p.output+' · 前缀 '+showPrefixRatio(p.prefix,p.phase),
     '请求数 / 最大并发 '+paFmt(p.n)+' / '+paFmt(p.c)+' · 请求速率 / 前缀数量 '+paFmt(p.rate)+' / '+(p.g??'—'),
-    PA.metrics[m][0]+' '+paFmt(p[m],4)+' '+PA.metrics[m][1],near.length>1?'邻近 '+near.length+' 点，点击选择 Run':''].filter(Boolean).join('\n');
+    PA.metrics[m][0]+' '+paFmt(paDisplay(m,p[m]),4)+' '+paUnit(m),near.length>1?'邻近 '+near.length+' 点，点击选择 Run':''].filter(Boolean).join('\n');
   tip.hidden=false;tip.style.left=Math.max(4,Math.min((event.clientX||r.x)+12,innerWidth-tip.offsetWidth-6))+'px';
   tip.style.top=Math.max(4,Math.min((event.clientY||r.y)+12,innerHeight-tip.offsetHeight-6))+'px';
   for(const el of document.querySelectorAll('[data-pa-dot]'))el.classList.toggle('pa-highlight',el.dataset.paDot===p.id);
@@ -40,21 +40,26 @@ function paRefreshGroups() {
 }
 function paExport(kind) {
   if (!paCapabilities().export || !lcFresh()) return;
-  const rows=paRows(), axis=paState.axis, meta={算法:'PA-ALG-1',快照:paCache.stamp,来源:paState.source,分析轴:PA.axes[axis],
+  const stamp=paCache.stamp;
+  if(paSnapshot().stamp!==stamp){render();toast('工作区已更新，请重新选择后导出');return;}
+  paRegroup(false);
+  const roles=paIdentities(),rows=paRows(), axis=paState.axis, meta={算法:'PA-ALG-1',快照:paCache.stamp,来源:paState.source,分析轴:PA.axes[axis],
     收益阈值:paState.rules.gain,时延阈值:paState.rules.delay,参考模式:paState.slo.mode,参考用例:paState.slo.target,
     自定义TTFT毫秒:paState.slo.mode==='custom'?paState.slo.ttft:'',自定义TPOT毫秒:paState.slo.mode==='custom'?paState.slo.tpot:'',
     筛选:JSON.stringify(Object.fromEntries(Object.entries(paState.filters).map(([k,v])=>[k,[...v]])))};
+  meta.resultId=stableHash(JSON.stringify([meta,paState.strict,paState.multi,paActive.map(a=>[a.group.key,a.levels.map(l=>l.rep?.id??null)])]));
+  meta.指标单位='QPS req/s；TTFT、TPOT 原始 ms；压力增幅、效率、时延增幅 %';
   const labels={summary:'结论',intervals:'相邻档位',plans:'补测建议',raw:'原始结果'};
   let data;
-  if(kind==='raw') data=rows.map(p=>({...p.raw,来源:p.source,Run:p.runId,发布身份:p.releaseId,配置版本:p.versionId}));
+  if(kind==='raw') data=rows.map(p=>({...p.raw,分析来源:p.source,Run:p.runId,发布身份:p.releaseId,冻结配置版本:p.versionId,代表身份:roles.get(p.id)}));
   if(kind==='summary')data=paActive.map(a=>({工况:paGroupName(a.group),组键:a.group.key,代表Run:a.levels.map(l=>l.rep?.runId??'待选').join('|'),
     档数:a.levels.length,收益递减:paRange(a.yieldAt),时延劣化:paRange(a.delayAt),最高QPS:a.peaks[0]?.rep.qps,峰值档位:a.peaks.map(l=>l.x).join('|'),
-    首次回落:paRange(a.drop),参考边界:a.boundary,最高达标档:a.lastPass?.x,限制:'已测范围内的候选，须复测'}));
+    首次回落:paRange(a.drop),参考目标:paRefLabel(a.sharedTarget),可比性:a.group.grade,参考边界:a.boundary,最高达标档:a.lastPass?.x,限制:'已测范围内的候选，须复测'}));
   if(kind==='intervals')data=paActive.flatMap(a=>a.intervals.map(z=>({工况:paGroupName(a.group),左档:z.x,右档:z.y,左Run:z.a?.runId,右Run:z.b?.runId,
-    左发布:z.a?.releaseId,右发布:z.b?.releaseId,左QPS:z.a?.qps,右QPS:z.b?.qps,压力增幅百分比:z.dx,QPS增幅百分比:z.q,整体效率百分比:z.overall,
+    状态:z.status,左TTFT毫秒:z.a?.ttft90,右TTFT毫秒:z.b?.ttft90,左TPOT毫秒:z.a?.tpot90,右TPOT毫秒:z.b?.tpot90,左发布:z.a?.releaseId,右发布:z.b?.releaseId,左QPS:z.a?.qps,右QPS:z.b?.qps,压力增幅百分比:z.dx,QPS增幅百分比:z.q,整体效率百分比:z.overall,
     新增效率百分比:z.gain,TTFT增幅百分比:z.delay,TPOT增幅百分比:z.tpot,TTFT毫秒每单位:z.slope,收益候选:z.yieldFlag,时延候选:z.delayFlag,说明:z.issue})));
   if(kind==='plans')data=paPlans.filter(p=>paState.checks.has(p.key)).map(p=>({工况:paGroupName(p.group),参考Run:p.ref.runId,配置:p.ref.versionId,
-    C:p.c,N:p.n,R:p.ref.rate,G:p.ref.g,输入:p.ref.input,输出:p.ref.output,前缀:p.ref.prefix,目的:p.why,采样:p.ref.method,执行前提:'候选未冻结，需核对上限、缓存、预热并独立复测'}));
+    C:p.c,N:p.n,R:p.ref.rate,G:p.ref.g,输入:p.ref.input,输出:p.ref.output,前缀:p.ref.prefix,目的:p.why,上限批准:p.ref.approval?.approval||'',采样:p.ref.method,执行前提:'候选未冻结，需核对上限、缓存、预热并独立复测'}));
   if(!data?.length){toast('当前没有可导出的已选记录');return;}
   const safe=v=>typeof v==='string' && /^\s*[=+@-]/.test(v) && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(v)?"'"+v:v;
   exportRows(data.map(r=>Object.fromEntries(Object.entries({...r,...meta}).map(([k,v])=>[k,safe(v)]))),'性能分析_'+labels[kind]+'.csv');
@@ -63,7 +68,7 @@ function paRule(el,normalize) {
   const k=el.dataset.pa, fallback=k==='gain'?60:50,cap=k==='gain'?100:1000,raw=el.value;
   const n=raw.trim()!==''&&Number.isFinite(Number(raw))?Number(raw):fallback;
   paState.rules[k]=Math.min(cap,Math.max(0,n));if(normalize)el.value=String(paState.rules[k]);
-  paRegroup(false);paRenderResults();
+  paRegroup(false);paRenderResults(true);
 }
 document.addEventListener('input',event=>{
   if(S.view==='performanceAnalysis' && ['gain','delay'].includes(event.target.dataset.pa))paRule(event.target,false);
@@ -75,14 +80,15 @@ document.addEventListener('change',event=>{
   if(el.hasAttribute('data-pa-filter')){
     const field=el.dataset.paFilter,set=paState.filters[field]??=new Set();
     if(el.checked)set.add(el.value);else set.delete(el.value);
-    el.closest('details').querySelector('summary').textContent=paFilters[field]+' · '+(set.size||'全部');
+    el.closest('details').querySelector('summary span').textContent=[...set].join('、')||'全部';
     paState.chosen=null;
   } else if(el.hasAttribute('data-pa-group')){
     const g=paAll[+el.dataset.paGroup];if(el.checked)paState.chosen.add(g.key);else paState.chosen.delete(g.key);
   } else if(el.hasAttribute('data-pa-rep')){
     paState.reps.set(el.dataset.paRep,el.value);paState.checks.clear();
   } else if(el.hasAttribute('data-pa-plan')){
-    const p=paPlans[+el.dataset.paPlan];if(el.checked)paState.checks.add(p.key);else paState.checks.delete(p.key);return;
+    const p=paPlans[+el.dataset.paPlan];if(el.checked)paState.checks.add(p.key);else paState.checks.delete(p.key);document.querySelector('[data-pa-export=plans]').disabled=!paState.checks.size;return;
+  } else if(k==='allRuns'){paState.allRuns=el.checked;paState.curvePage=0;paRenderCharts();return;
   } else if(k==='source'){paState=Object.assign(paInitial(),{source:el.value});paCache=null;render();return;
   } else if(k==='axis'||k==='strict'||k==='multi'){paState[k]=k==='axis'?el.value:el.checked;paState.chosen=null;paState.reps.clear();paState.checks.clear();
   } else if(k==='target')paState.slo.target=el.value;
@@ -102,10 +108,13 @@ document.addEventListener('click',event=>{
   const id=el.dataset.paPoint??el.dataset.paDot;
   if(id){const p=paCache.points.find(r=>r.id===id);if(p){paHideTip();paDetails(p,el.dataset.paDot?paNearby(el):[]);}return;}
   const k=el.dataset.pa;if(!k)return;
+  if(k==='downloadSummary'){paExport('summary');return;}
+  if(k==='goPlans'){$('pa-plans')?.scrollIntoView({block:'center'});return;}
+  if(k==='clearDeploy'){delete paState.filters.deployment;paState.chosen=null;render();return;}
   if(k==='reset'){paState=paInitial();paCache=null;render();return;}
   if(k==='none'||k==='all'||k==='multiOnly')paState.chosen=new Set(paAll.filter(g=>k==='all'||k==='multiOnly'&&g.buckets.size>1).map(g=>g.key));
   else if(k==='chart'||k==='table')paState.chart=k==='chart';
-  else if(/^(rawPage|intervalPage)(Prev|Next)$/.test(k)){const f=k.startsWith('raw')?'rawPage':'intervalPage';paState[f]=Math.max(0,paState[f]+(k.endsWith('Next')?1:-1));}
+  else if(/^(rawPage|intervalPage|curvePage)(Prev|Next)$/.test(k)){const f=k.startsWith('raw')?'rawPage':k.startsWith('curve')?'curvePage':'intervalPage';paState[f]=Math.max(0,paState[f]+(k.endsWith('Next')?1:-1));}
   else return;
   paRefreshGroups();
 });

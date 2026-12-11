@@ -5,7 +5,7 @@ const rules={gain:60,delay:50},slo={mode:'custom',ttft:12,tpot:5};
 const point=(c,qps,ttft90=10,extra={})=>({id:String(c),source:'baseline',method:'fixed',phase:'完整PD',scene:'固定负载',
   model:'QA',weights:'QA-weights',version:'1',device:'QA',path:'local',deploy:'shared',quant:'QA',parallel:'1',context:500,
   input:64,output:8,prefix:0,g:0,c,rate:0,cards:2,dataset:'normal',dp:1,prefixTest:false,think:false,pc:1,dc:1,
-  pi:1,di:1,topology:'1:1',env:['QA'],scanGroup:null,issues:[],qps,ttft90,tpot90:2,scopes:{},targets:[],n:128,repeat:1,seed:0,file:'test',ain:64,aout:8,...extra});
+  pi:1,di:1,topology:'1:1',env:['QA'],scanGroup:null,issues:[],qps,ttft90,tpot90:2,scopes:{qps:'rate',ttft90:'first',tpot90:'next'},targets:[],n:128,repeat:1,seed:0,file:'test',ain:64,aout:8,...extra});
 const calc=(ps,axis='c',reps=new Map(),r=rules,s=slo)=>A.analyze(A.groups(ps,axis)[0],axis,reps,r,s);
 const z=calc([point(10,.07),point(20,.112,15)]).intervals[0];
 assert.equal(z.yieldFlag,false);assert.equal(z.delayFlag,false);
@@ -20,7 +20,18 @@ assert(a.intervals.every(i=>i.gain===null));assert.equal(a.peaks.length,1);
 const b=calc(ps,'c',new Map([[a.levels[1].key,'70']]));
 assert.deepEqual(b.peaks.map(p=>p.x),[70,96]);assert.equal(b.intervals[0].slope,0);
 assert.equal(calc([point(1,1),point(2,.5)]).drop.x,1);
-assert.equal(A.groups([point(2,1,{},{weights:null}),point(3,2,{},{weights:null})],'c').length,2);
+const sparse=[point(2,1,10,{weights:null}),point(3,2,10,{weights:null})];
+assert.equal(A.groups(sparse,'c').length,1);
+assert.equal(A.groups(sparse,'c')[0].grade,'B');
+assert.equal(A.groups(sparse,'c',true).length,2);
+const conflict=[point(2,1),point(3,2,10,{weights:null}),point(4,3,10,{weights:'other'})];
+for (const rows of [conflict,[...conflict].reverse()]) {
+  const isolated=A.groups(rows,'c');
+  assert.equal(isolated.length,3);
+  assert(isolated.some(g=>g.grade==='C' && g.points[0].weights===null));
+}
+const unknown=calc([point(2,1,10,{scopes:{ttft90:'first'}}),point(3,2,18,{scopes:{ttft90:'first'}})]).intervals[0];
+assert.equal(unknown.gain,null);assert(unknown.status.includes('时延劣化')&&unknown.status.includes('收益待核'));
 assert.equal(A.groups([point(2,1),point(3,1,10,{path:'other'})],'c').length,2);
 assert.equal(A.groups([point(2,1),point(3,2)],'c',true).length,2);
 assert.equal(A.groups([point(1,1)],'rate')[0].buckets.size,0);

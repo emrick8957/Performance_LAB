@@ -24,12 +24,14 @@ const PerformanceAnalysis = (() => {
     const min = Math.min(...pairs.map(pair=>pair[1]));
     return pairs.map(([n,e])=>n*10n**BigInt(e-min));
   }
+  const unknown = v => v == null || typeof v==='string' && (!v.trim() || /^(?:未知|待核|未提供|未采集|unknown|—)(?:$|[：:])/i.test(v.trim()));
+  const compatibleMetric = (a,b,k) => !unknown(a?.scopes?.[k]) && a.scopes[k]===b?.scopes?.[k];
   function interval(left,right,axis,rules) {
     const x=left.x, y=right.x, a=left.rep, b=right.rep;
     const z={x,y,a,b,dx:change(x,y),q:null,overall:null,gain:null,delay:null,tpot:null,slope:null,yieldFlag:false,delayFlag:false,issue:''};
-    if (!a || !b) {z.issue='档位待选代表或证据不足';return z;}
-    if (!(y>x)) {z.issue='非递增档位';return z;}
-    const compatible=k=>(a.scopes?.[k]??'')===(b.scopes?.[k]??'');
+    if (!a || !b) {z.status=z.issue='待核 · 档位待选代表';return z;}
+    if (!(y>x)) {z.status=z.issue='非递增档位';return z;}
+    const compatible=k=>compatibleMetric(a,b,k);
     if (compatible('qps')) z.q=change(a.qps,b.qps);
     if (compatible('ttft90')) {
       z.delay=change(a.ttft90,b.ttft90);
@@ -47,7 +49,19 @@ const PerformanceAnalysis = (() => {
         z.delayFlag=hundred*(v-u)>cut*u;
       }
     }
-    if ([z.q,z.delay,z.tpot].some(v=>v===null)) z.issue='部分指标缺失、不适用、分母为零或统计口径不一致';
+    const applies=(p,k)=>!(k==='ttft90'&&p.phase==='纯D' || k==='tpot90'&&(p.phase==='纯P'||p.output===1));
+    const reasons=[];
+    for (const [k,label] of [['qps','QPS'],['ttft90','TTFT P90'],['tpot90','TPOT P90']]) {
+      if(!applies(a,k)||!applies(b,k))reasons.push(label+' 对此负载不适用');
+      else if (!compatible(k)) reasons.push(label+' 统计口径缺证或不同');
+      else if (![a[k],b[k]].every(Number.isFinite)) reasons.push(label+' 缺少原值');
+      else if (a[k]===0) reasons.push(label+' 起点为零');
+    }
+    z.issue=reasons.join('；');
+    const flags=[z.yieldFlag?'收益递减':'',z.delayFlag?'时延劣化':''].filter(Boolean);
+    if(z.gain===null)flags.push('收益待核');
+    if(z.delay===null)flags.push(applies(a,'ttft90')&&applies(b,'ttft90')?'时延待核':'时延不适用');
+    z.status=pressure.has(axis)?(flags.join(' / ')||'未触发'):'不适用 · 负载敏感性';
     return z;
   }
   function validAxis(p,axis) {
@@ -56,41 +70,81 @@ const PerformanceAnalysis = (() => {
     if (axis==='prefix') return x>=0 && x<=1;
     return x>0 && (axis==='rate' || Number.isSafeInteger(x));
   }
-  function groupKey(p,axis,strict,issues) {
-    const fields=['source','method','phase','scene','model','weights','version','device','path','deploy','quant','parallel','context',
-      'input','output','prefix','c','rate','cards','dataset','dp','prefixTest','think'];
-    const values=fields.filter(k=>k!==axis).map(k=>[k,p[k]]);
-    if (axis!=='cards') values.push(['roles',[p.pi,p.di,p.pc,p.dc]]);
-    else values.push(['topology',p.topology]);
-    if (axis!=='prefix') values.push(['G',p.g]);
-    else if (p.prefix>0 && p.g!==1) values.push(['positiveG',p.g]);
-    values.push(['scan',p.scanGroup],['env',p.env]);
-    if (strict) values.push(['sampling',[p.file,p.n,p.repeat,p.seed,p.n && p.c?p.n/p.c:null,p.ain,p.aout]]);
-    const unknown=v=>v===null || v===undefined || v==='' || (typeof v==='string' && /^(未知|待核|未提供|未采集|unknown|—)$/i.test(v));
-    const missing=values.filter(([k,v])=>k!=='scan' && k!=='env' && (Array.isArray(v)?v.some(unknown):unknown(v))).map(([k])=>k);
-    const names={weights:'权重标识',model:'模型',scene:'场景',version:'版本',device:'设备',path:'路径',deploy:'部署',quant:'量化',parallel:'并行策略',
-      context:'上下文',roles:'P/D 拓扑',topology:'角色拓扑',dataset:'数据集类型',dp:'数据并行',prefixTest:'前缀测试设置',think:'思考模式',G:'前缀数量',sampling:'采样策略'};
-    if (missing.length) issues.push('缺少 '+missing.map(k=>names[k]||axes[k]||k).join('、'));
-    if (!validAxis(p,axis)) issues.push('轴值不可比较');
-    if (strict && p.env.some(unknown)) issues.push('严格模式环境证据不足');
-    if (p.issues.length || missing.length || !validAxis(p,axis) || (strict && p.env.some(unknown))) values.push(['unverified',p.id]);
-    return JSON.stringify(values);
+  const coreFields={source:'来源模式',method:'执行方法',phase:'执行阶段',model:'模型',version:'软件版本',device:'设备',path:'路径',deploy:'部署',quant:'量化',parallel:'并行策略',context:'上下文',input:'输入',output:'输出',prefix:'公共前缀比例',c:'并发',rate:'请求速率',cards:'卡数'};
+  const environment=['镜像','Tokenizer','CANN','驱动','固件','产品组合','特性','缓存构造','D 阶段机制'];
+  const sampleFields=['采样策略','测试套来源','原始文件','seed','repeat','预热'];
+  function sample(p,axis) {
+    const strategy=axis==='c' && p.c>0 && p.n>0?p.n/p.c:axis==='rate'&&p.durationPolicy?p.durationPolicy:p.n;
+    return [strategy,p.suiteId??p.file,p.file,p.seed,p.repeat,p.warmup];
+  }
+  function describe(p,axis,strict) {
+    const key=[],problems=[...p.issues],notes=[];
+    function required(label,value) {key.push(value??null);if(unknown(value))problems.push(label+'待核');}
+    for (const [field,label] of Object.entries(coreFields)) if(field!==axis)required(label,p[field]);
+    if (p.method!=='fixed') required('测试场景',p.scene);
+    if(p.source==='trajectory')required('扫描组',p.scanGroup);
+    if(axis==='cards')required('角色拓扑',p.topology);
+    else for(const [i,label] of [['pi','P 实例'],['di','D 实例'],['pc','P 卡'],['dc','D 卡']])required(label,p[i]);
+    if(axis!=='prefix')required('前缀数量',p.g);
+    if(p.maxBudget!==undefined)required('W07 冻结预算',p.maxBudget);
+    if(!validAxis(p,axis))problems.push('分析轴值无效');
+    const zero=axis==='prefix' && p.prefix===0;
+    if(axis==='prefix' && (zero?p.g!==0:!(p.g>0)))problems.push('前缀比例与组数不匹配');
+    const labels=['权重标识','数据集类型','数据并行','前缀测试设置','思考模式',...environment];
+    const optional=[p.weights,zero?null:p.dataset,p.dp,zero?null:p.prefixTest,p.think,...environment.map((_,i)=>p.env?.[i])];
+    if(axis==='prefix'){labels.push('正前缀组数');optional.push(zero?null:p.g);}
+    const sampling=sample(p,axis);
+    if(strict)for(let i=0;i<5;i++)required(sampleFields[i],sampling[i]);
+    if(strict && !unknown(sampling[5]))key.push(sampling[5]);
+    optional.forEach((v,i)=>{if(unknown(v) && !(zero && [1,3,optional.length-1].includes(i)))notes.push(labels[i]+'未登记');});
+    if(strict && notes.length)problems.push('严格模式缺少环境证据');
+    return {p,key:JSON.stringify(key),optional:optional.map(v=>unknown(v)?null:v),labels,notes,problems,sampling};
   }
   function groups(points,axis,strict=false) {
-    const unique=new Set(), byKey=new Map();
-    for (const point of points) {
-      if (unique.has(point.id)) continue;
-      unique.add(point.id);
-      const issues=[...point.issues];
-      const key=groupKey(point,axis,strict,issues);
-      if (!byKey.has(key)) byKey.set(key,{key,issues,points:[],buckets:new Map()});
-      const group=byKey.get(key);group.points.push(point);
-      if (!validAxis(point,axis)) continue;
-      const x=point[axis];
-      if (!group.buckets.has(x)) group.buckets.set(x,[]);
-      group.buckets.get(x).push(point);
+    const partitions=new Map(), result=[];
+    const unique=new Map(points.map(p=>[p.id,p]));
+    function emit(rows,identity,blocked=false) {
+      rows.sort((a,b)=>a.p.id.localeCompare(b.p.id));
+      const notes=new Set(rows.flatMap(r=>[...r.problems,...r.notes]));
+      for(let i=0;i<sampleFields.length;i++) {
+        const values=rows.map(r=>r.sampling[i]);
+        if(new Set(values).size>1)notes.add(sampleFields[i]+'不同');
+        else if(unknown(values[0]))notes.add(sampleFields[i]+'未登记');
+      }
+      if(axis==='prefix' && rows.some(r=>r.p.prefix===0)&&rows.some(r=>r.p.prefix>0))notes.add('零前缀锚点与正前缀组数耦合');
+      if(rows.some(r=>['qps','ttft90','tpot90'].some(k=>Number.isFinite(r.p[k])&&unknown(r.p.scopes?.[k]))))notes.add('部分指标统计口径待核');
+      for(const k of ['qps','ttft90','tpot90'])if(new Set(rows.map(r=>r.p.scopes?.[k]).filter(v=>!unknown(v))).size>1)notes.add(metrics[k][0]+' 口径不同');
+      const g={key:JSON.stringify(identity),grade:blocked?'C':notes.size?'B':'A',issues:[...notes],points:rows.map(r=>r.p),buckets:new Map()};
+      for(const p of g.points)if(validAxis(p,axis)){if(!g.buckets.has(p[axis]))g.buckets.set(p[axis],[]);g.buckets.get(p[axis]).push(p);}
+      result.push(g);
     }
-    return [...byKey.values()].sort((a,b)=>b.buckets.size-a.buckets.size);
+    for(const p of unique.values()){
+      const r=describe(p,axis,strict);
+      if(r.problems.length){emit([r],['unverified',p.id],true);continue;}
+      if(!partitions.has(r.key))partitions.set(r.key,new Map());
+      const signatures=partitions.get(r.key),sig=JSON.stringify(r.optional);
+      if(!signatures.has(sig))signatures.set(sig,{values:r.optional,rows:[],sig});
+      signatures.get(sig).rows.push(r);
+    }
+    const agrees=(a,b)=>a.every((v,i)=>v===null||b[i]===null||v===b[i]);
+    for(const [key,map] of partitions){
+      const signatures=[...map.values()].sort((a,b)=>a.sig.localeCompare(b.sig)),usable=[];
+      for(const s of signatures){
+        const matches=signatures.filter(t=>agrees(s.values,t.values));
+        // An incomplete record cannot resolve two mutually exclusive known environments.
+        if(s.values.some((v,i)=>v===null && new Set(matches.map(t=>t.values[i]).filter(v=>v!==null)).size>1)){
+          for(const r of s.rows){r.problems.push('可匹配多个互斥环境，归属待核');emit([r],['unverified',r.p.id],true);}
+        }else usable.push(s);
+      }
+      const used=new Set();
+      for(const s of usable)if(!used.has(s)){
+        const cohort=usable.filter(t=>!used.has(t)&&agrees(s.values,t.values));
+        cohort.forEach(t=>used.add(t));
+        const resolved=s.values.map((_,i)=>cohort.find(t=>t.values[i]!==null)?.values[i]??null);
+        emit(cohort.flatMap(t=>t.rows),[key,resolved]);
+      }
+    }
+    return result.sort((a,b)=>b.buckets.size-a.buckets.size||a.key.localeCompare(b.key));
   }
   function target(point,slo) {
     if (slo.mode==='off') return null;
@@ -119,15 +173,18 @@ const PerformanceAnalysis = (() => {
     const peaks=observed.filter(l=>l.rep.qps===peak);
     const lastPass=levels.findLastIndex(l=>l.state==='达标');
     let boundary='证据不足';
+    const goals=levels.map(l=>l.rep && target(l.rep,slo));
+    const shared=goals.length>0 && goals.every(Boolean) && new Set(goals.map(t=>JSON.stringify([t?.id,t?.version,t?.ttft,t?.tpot]))).size===1;
     if (slo.mode==='off') boundary='关闭';
     else if (!pressure.has(axis)) boundary='非容量轴';
+    else if (!shared) boundary='参考目标不同或证据不足';
     else if (lastPass>=0) {
       if (levels.slice(0,lastPass).some(l=>l.state==='超限')) boundary='非单调，需复测';
       else if (levels[lastPass+1]?.state==='超限') boundary=levels[lastPass].x+'～'+levels[lastPass+1].x+'，待复测';
       else if (lastPass===levels.length-1) boundary='上界未测';
       else boundary='更高档证据不足';
     } else if (levels.length && levels.every(l=>l.state==='超限')) boundary='无已测达标档';
-    return {group,levels,intervals,peaks,boundary,lastPass:levels[lastPass],yieldAt:intervals.find(z=>z.yieldFlag),
+    return {group,levels,intervals,peaks,boundary,lastPass:shared&&pressure.has(axis)?levels[lastPass]:null,sharedTarget:shared?goals[0]:null,yieldAt:intervals.find(z=>z.yieldFlag),
       delayAt:intervals.find(z=>z.delayFlag),drop:intervals.find(z=>z.q!==null && z.q<0)};
   }
   function suggestions(result,axis,cap,sample) {
@@ -143,10 +200,10 @@ const PerformanceAnalysis = (() => {
       const mid=(z.x+z.y)/2, aligned=Math.round(mid/8)*8;
       add(aligned>z.x && aligned<z.y?aligned:Math.floor(mid),'缩小未测区间',z.a);
     }
-    if (cap && first.state==='达标' && !result.yieldAt && !result.delayAt && result.intervals.length && result.intervals.every(z=>z.gain!==null&&z.delay!==null))
+    if (cap && result.sharedTarget && levels.every(l=>l.state==='达标') && first.state==='达标' && !result.yieldAt && !result.delayAt && result.intervals.length && result.intervals.every(z=>z.gain!==null&&z.delay!==null))
       add(Math.ceil(last.x*1.35/16)*16,'上界探索，需独立复测',last.rep);
     return plans;
   }
-  return {axes,metrics,pressure,num,interval,groups,analyze,target,reference,suggestions};
+  return {axes,metrics,pressure,num,compatibleMetric,interval,groups,analyze,target,reference,suggestions};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=PerformanceAnalysis;

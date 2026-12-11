@@ -23,6 +23,7 @@ def fixture():
                                 seed=0,repeat=1,concurrency=level)
         run.update(published=True,values={**run['values'],'max_concurrency':level,'qps':rate,'ttft_p90':ttft,
                    'tpot_p90':8,'total_tps':level*9,'e2e_tps_per_card':level*2})
+        run['metricProvenance']={key:{'type':'原始导入','field':key} for key in run['values']}
         data['suites'].append(suite);data['results'].append(run)
     return data
 
@@ -40,6 +41,8 @@ def main():
         assert p.evaluate('S.view')=='performanceAnalysis'
         assert p.evaluate('paActive[0].levels.length')==3,p.evaluate('paAll.map(g=>g.issues)')
         assert p.evaluate('paActive[0].yieldAt.y')==20
+        assert '收益递减' in p.locator('#pa-intervals').text_content()
+        assert p.locator('.pa-chart').count()==4 and p.locator('.pa-advanced').get_attribute('open') is None
         p.locator('#pa-intervals').locator('..').locator('summary').click()
         gain=p.locator('[data-pa=gain]');gain.fill('50')
         assert p.evaluate('!paActive[0].yieldAt && document.activeElement.dataset.pa==="gain"')
@@ -80,9 +83,10 @@ def main():
           return {draw:performance.now()-t,count:paActive.reduce((n,a)=>n+a.levels.length,0),nodes:document.querySelectorAll('.pa-workbench *').length};}""")
         assert ms['count']==360,ms
         timings=[]
-        for v in ['48','50','55','60','65']:
+        for v in ['48','50','55','60','65']*4:
             start=perf_counter();gain.fill(v);p.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
             timings.append(round(1000*(perf_counter()-start)))
+        assert len(timings)==20 and ms['count']==360
         print('PA browser benchmark',ms,'input-to-frame wall ms',timings,flush=True)
         assert not errors,errors
         ctx.close();br.close()
