@@ -90,9 +90,12 @@ async function poll(){
     const current=await api('snapshot');if(current.snapshot!==analysis.catalog?.snapshot||current.aclRevision!==analysis.catalog?.aclRevision){await loadCatalog();notice('目录已更新，请核对条件后执行分析。');}
   }finally{polling=false;}
 }
-async function startAnalysis(){
+function analysisNavigation(){
   const navGroups=LAB_NAVIGATION.ordinary.map(([group,items])=>[group,items.filter(([id])=>session.role!=='guest'||id!=='design').map(([id,label,icon])=>[label,labUrl+'?view='+id,icon])]);
   nav([...navGroups,...LAB_NAVIGATION.opsNormal.map(([group,items])=>[group,items.map(([url,label,icon])=>[label,url,icon])])],'指标分析工作台');
+}
+async function startAnalysis(){
+  analysisNavigation();
   $('work').innerHTML=filterForm()+'<section class="panel"><div class="panelhead"><h2>分析结果</h2></div><div class="panelbody"><div id="executed" class="muted"></div><div class="tabs seg">'+[['trend','趋势图'],['compare','周期对比'],['detail','数据明细']].map(([k,n])=>'<button data-tab="'+k+'">'+n+'</button>').join('')+'</div><div class="tools"><label>布局 <select id="columns">'+opt(2,'双列')+opt(1,'单列')+'</select></label><label>视图 <select id="zoom">'+opt(0,'完整期间')+opt(7,'最近 7 个日期')+opt(14,'最近 14 个日期')+'</select></label><label><input id="hide" type="checkbox">隐藏非统计日及指标缺失</label><span id="memberOutput"></span></div><div id="detailTools" hidden><select aria-label="明细期间" id="period">'+opt('a','A 期')+opt('b','B 期')+'</select> <input id="filterRows" type="search" placeholder="筛选明细" aria-label="筛选明细"></div><div id="results"></div></div></section>';
   $('cancel').disabled=true;syncLayout();
   on('source',()=>setupGroups(),'change');on('model',()=>setupGroups(false),'change');on('metricSearch',filterMetrics,'input');on('range',presetDates,'change');

@@ -103,5 +103,5 @@ else if(['overview','cases','design','suites','results','history','compare','ver
 }
 applyRoute107(location.search);
 // Avoid leaving an uncommitted revision silently through the separate admin link.
-document.addEventListener('click',e=>{const a=e.target.closest('a.entry107');if(a&&typeof edit105!=='undefined'&&edit105){if(!confirm('放弃未保存的测试套修改并切换工作台？'))e.preventDefault();else abandonEdit105();}},true);
+document.addEventListener('click',e=>{const a=e.target.closest('a.entry107,a[data-ops-link]');if(a&&typeof edit105!=='undefined'&&edit105){if(!confirm('放弃未保存的测试套修改并切换工作台？'))e.preventDefault();else abandonEdit105();}},true);
 render();

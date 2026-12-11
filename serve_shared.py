@@ -68,11 +68,17 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
     if ops is not None:
         pages = {k: v.replace(b'<body ', b'<body data-ops-enabled ', 1) for k, v in pages.items()}
         guest_page = guest_page.replace(b'<body ', b'<body data-ops-enabled ', 1)
-        for name in (('operations-admin',) if admin else ('analysis', 'analysis-guest')):
+        document_roles = {"operations-admin": "admin"} if admin else {
+            "analysis": "local" if publisher else "lab", "analysis-guest": "guest"
+        }
+        for name, role in document_roles.items():
             doc = (dist / (name + '.html')).read_bytes()
+            # The HTTP handler selects this document only after resolving the caller's role.
+            attrs = f' data-ops-role="{role}"'
             if admin and normal_url:
                 from html import escape
-                doc = doc.replace(b'<body>', ('<body data-normal-url="' + escape(normal_url, quote=True) + '">').encode(), 1)
+                attrs += ' data-normal-url="' + escape(normal_url, quote=True) + '"'
+            doc = doc.replace(b'<body>', ('<body' + attrs + '>').encode(), 1)
             if admin:
                 from operations.presentation import renderer
                 admin_drawing = renderer(ops.engine.rt)

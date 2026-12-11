@@ -14,7 +14,7 @@
 /* V1.0 preset scan extension */
 .scan-config{border:1px solid #d5dee9;border-radius:9px;padding:16px;margin:18px 0;background:#f9fbfd}.scan-num{width:110px!important;min-width:85px}.scan-tabs{padding:0 0 12px;border-bottom:1px solid #dce3ec;margin-bottom:14px}.scan-chart{width:100%;max-height:345px;display:block;margin-top:15px;border:1px solid #e1e6ed;background:#fff;border-radius:6px}.scan-evidence{display:grid;gap:12px;margin:18px 0}.scan-evidence .inline-check{align-items:flex-start;white-space:normal}.scan-evidence input{margin-top:2px}.scan-config .tablewrap td{vertical-align:middle}.scan-config .field small{line-height:1.5}
 /* V1.0.2 lifecycle controls */
-.lc-actions{padding:10px 14px;flex-wrap:wrap;border-bottom:1px solid #e4e8ed;background:#fafbfd}.lc-panel .panelbody{padding:16px}.lc-panel .sectiontitle{margin:0 0 8px}.lc-panel .info{margin-top:10px}.lc-actions .danger,button[data-lc].danger{color:#a51f30;border:1px solid #e5b8c0;background:#fff5f5}.lc-actions .danger:hover,button[data-lc].danger:hover{background:#f8e1e5}.lc-actions .inline-check{white-space:nowrap}.lc-panel p{margin:4px 0}.side a{font-size:12px}
+.lc-actions{padding:10px 14px;flex-wrap:wrap;border-bottom:1px solid #e4e8ed;background:#fafbfd}.lc-panel .panelbody{padding:16px}.lc-panel .sectiontitle{margin:0 0 8px}.lc-panel .info{margin-top:10px}.lc-actions .danger,button[data-lc].danger{color:#a51f30;border:1px solid #e5b8c0;background:#fff5f5}.lc-actions .danger:hover,button[data-lc].danger:hover{background:#f8e1e5}.lc-actions .inline-check{white-space:nowrap}.lc-panel p{margin:4px 0}.side a:not(.nav){font-size:12px}
 
 /* V1.0.6 global row actions; selection is a distinct leading column. */
 .actions104{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:8px;white-space:nowrap;vertical-align:middle;width:max-content;max-width:none;}
@@ -164,4 +164,9 @@ body[data-shared-lab="public"] :is(button[data-v6="publish"], button[data-v6="pu
 }
 
 /* Shared sidebar links use the same compact nav component as buttons. */
-.side a.nav{font-family:inherit;font-size:inherit;text-decoration:none}
+.side a.nav{text-decoration:none}
+@media(max-width:680px){
+  .side .nav{vertical-align:top}
+  .topbar:has(.topright button) .crumb{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+}
+@media(max-width:410px){.topbar:has(.topright button) .crumb{flex-basis:100%}}

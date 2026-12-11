@@ -27,7 +27,7 @@ function chartSvg(item) {
     }
   }
   const ticks=new Set([0,Math.floor((pts.length-1)/2),pts.length-1]);
-  for(const i of ticks)if(pts[i])svg+='<text x="'+x(i)+'" y="176" text-anchor="middle" font-size="12">'+esc(pts[i].date)+'</text>';
+  for(const i of ticks)if(pts[i])svg+='<text x="'+x(i)+'" y="176" text-anchor="'+(pts.length>1&&i===pts.length-1?'end':'middle')+'" font-size="12">'+esc(pts[i].date)+'</text>';
   if(!values.length)svg+='<text x="300" y="93" text-anchor="middle">当前视图无有效数值</text>';
   return svg+'<line class="cursor" visibility="hidden" stroke="#8696ab" stroke-dasharray="3 3" y1="40" y2="154"/></svg>';
 }

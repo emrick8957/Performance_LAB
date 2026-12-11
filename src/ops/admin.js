@@ -9,6 +9,7 @@ function head(){
   const labGroups=[...LAB_NAVIGATION.adminBase,...LAB_NAVIGATION.adminManaged].map(([group,items])=>[group,items.map(([key,label,icon])=>[label,'/admin.html?view='+key,icon])]);
   const opsGroups=LAB_NAVIGATION.opsAdmin.map(([group,items])=>[group,items.map(([url,label,icon])=>[label,'?'+url.split('?')[1],icon])]);
   nav([...labGroups,...opsGroups],title,labUrl,true);
+  if(!astate.status)return;
   $('meta').textContent=astate.status.snapshot?'活动快照 '+astate.status.snapshot+'　修订 '+astate.status.revision:'尚无已发布运营快照';
   for(const link of document.querySelectorAll('nav a[href^="?view"]'))link.onclick=e=>{e.preventDefault();selectView(new URL(link.href).searchParams.get('view'));};
 }
@@ -177,6 +178,8 @@ function zipStored(files){
   }
   const [end,e]=header(22);e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,dirSize,true);e.setUint32(16,offset,true);return new Blob([...parts,...directory,end],{type:'application/zip'});
 }
+astate.view=new URLSearchParams(location.search).get('view')==='config'?'config':'report';
+head();
 boot(async()=>{
   if(session.role!=='admin')throw Error('需要本机管理员入口');await readActive();newConfig();astate.templates=await aapi('report-templates?includeDeleted=1');
   selectView(new URLSearchParams(location.search).get('view'),false);window.onpopstate=()=>selectView(new URLSearchParams(location.search).get('view'),false);

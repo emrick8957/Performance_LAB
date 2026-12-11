@@ -36,11 +36,16 @@ def shell_signature(page):
             const copy=n.cloneNode(true);copy.querySelector('.navico')?.remove();
             return [n.classList.contains('navgroup')?'group':'item',copy.textContent.trim(),icon];
         });
+        const bounds=sel=>{
+            const {x,y,width,height}=document.querySelector(sel).getBoundingClientRect();
+            return [x,y,width,height];
+        };
         return {menu, brand:document.querySelector('.brand').textContent.trim(),
             body:css('body',['fontFamily','fontSize','backgroundColor','color']),
             layout:css('.layout',['gridTemplateColumns']),
             side:css('.side',['backgroundImage','padding']),
-            header:css('.topbar',['height','padding']),
+            header:bounds('.topbar'), actions:document.querySelector('.topright').innerText.trim(),
+            sideBounds:bounds('.side'), contentOrigin:bounds('.content').slice(0,2),
             content:css('.content',['padding']),
             nav:css('.side .nav',['fontSize','lineHeight','padding','borderRadius']),
             accent:getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()};
@@ -70,14 +75,15 @@ def check(args):
         revision = active["acl_rev"]
         for role in ("lab","guest","local"):
             revision=access.configure(store,{"role":role,"revision":revision,"grants":[grant]})["revision"]
-        urls={}
-        for role in ("public","local","admin"):
-            app=make_app(lab,ROOT/"dist",admin=role=="admin",publisher=role=="local",ops=service)
-            server=make_server("127.0.0.1",0,app,handler_class=Quiet)
+        servers={role:make_server("127.0.0.1",0,None,handler_class=Quiet) for role in ("public","local","admin")}
+        urls={role:"http://127.0.0.1:"+str(server.server_port) for role,server in servers.items()}
+        for role,server in servers.items():
+            app=make_app(lab,ROOT/"dist",admin=role=="admin",publisher=role=="local",ops=service,
+                         normal_url=urls["local"]+"/index.html",admin_url=urls["admin"]+"/admin.html")
+            server.set_app(app)
             Thread(target=server.serve_forever,daemon=True).start()
             stack.callback(server.server_close)
             stack.callback(server.shutdown)
-            urls[role]="http://127.0.0.1:"+str(server.server_port)
         with sync_playwright() as pw:
             browser=pw.chromium.launch(executable_path=str(args.browser),headless=True)
             errors=[]
@@ -90,10 +96,27 @@ def check(args):
                 page.on("pageerror",lambda e: errors.append(str(e)))
                 page.goto(endpoint+("/admin.html" if role=="admin" else "/index.html"))
                 page.locator("[data-ops-link]").first.wait_for()
-                lab_shell=shell_signature(page)
+                widths=(1440,1280,980,390,420)
+                lab_shell={}
+                for width in widths:
+                    page.set_viewport_size({"width":width,"height":1000})
+                    lab_shell[width]=shell_signature(page)
+                # A remote session or snapshot may be slow. The menu must already occupy its final space.
+                pending=[]
+                page.route("**/api/ops/session",lambda route:pending.append(route),times=1)
                 page.locator("[data-ops-link]").first.click()
+                page.wait_for_selector('.side [aria-current="page"]')
+                assert shell_signature(page)==lab_shell[420], (role,"loading",shell_signature(page),lab_shell[420])
+                pending.pop().continue_()
                 page.wait_for_selector("#work .panel")
-                assert shell_signature(page)==lab_shell, (role,lab_shell,shell_signature(page))
+                def check_geometry():
+                    for width in widths:
+                        page.set_viewport_size({"width":width,"height":1000})
+                        actual=shell_signature(page)
+                        assert actual==lab_shell[width], (role,width,actual,lab_shell[width])
+                        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                    page.set_viewport_size({"width":1440,"height":1000})
+                check_geometry()
                 assert page.locator(".side .nav.active").count()==1
                 assert page.locator(".side .nav.active").get_attribute("aria-current")=="page"
                 evidence.append(role+" LAB/OPS 同菜单、品牌、字体、侧栏、页头和密度")
@@ -126,10 +149,11 @@ def check(args):
                         else: assert checksum==expected
                         del results,saved
                     page.locator('a[href="?view=config"]').click()
+                    check_geometry()
                     for n in range(5):page.locator('[data-config="'+str(n)+'"]').click()
                     page.locator('a[href="?view=report"]').click()
                     assert page.locator(".preview").is_visible()
-                    evidence.append("管理员原版报告分屏显示、四种导出、五个配置页签和返回归档")
+                    evidence.append("管理员原版报告分屏显示、六种导出、五个配置页签和返回归档")
                 else:
                     page.wait_for_function("document.querySelector('#metrics input') !== null")
                     assert page.locator("#raw").is_visible()==(role=="local")
@@ -144,6 +168,10 @@ def check(args):
                     page.locator("#execute").click()
                     page.wait_for_selector("svg.chart",timeout=60000)
                     assert page.locator("svg.chart").count()
+                    assert page.locator("svg.chart").first.evaluate('''svg=>{
+                        const dates=[...svg.querySelectorAll('text')].filter(n=>/^\\d{4}-\\d{2}-\\d{2}$/.test(n.textContent));
+                        return dates.length>0 && dates.every(n=>{const r=n.getBBox();return r.x>=0 && r.x+r.width<=svg.viewBox.baseVal.width;});
+                    }''')
                     page.locator("svg.chart").first.focus()
                     page.keyboard.press("ArrowRight")
                     assert page.locator(".hover").first.inner_text()
@@ -180,6 +208,29 @@ def check(args):
                         revision=access.configure(store,{"role":role,"revision":revision,"grants":[]})["revision"]
                         page.evaluate("poll()");assert "尚未执行" in page.locator("#executed").inner_text()
                     evidence.append(role+" 实际浏览器导航、真实查询、日期轴、A/B、明细与权限")
+                if role=="admin":
+                    page.locator(".topright a").click()
+                    assert page.url==urls["local"]+"/index.html"
+                else:
+                    page.locator('.side a[href*="view=history"]').click()
+                    page.wait_for_url(endpoint+"/index.html?view=history",wait_until="load")
+                    assert page.evaluate("S.view")=="history", (role,page.url,page.evaluate("S.view"))
+                    if role=="local":
+                        # Isolate the leave-page guard from revision eligibility, covered by the LAB suite.
+                        page.evaluate("edit105={id:'isolated-navigation-check'}")
+                        prompts=[]
+                        def cancel_switch(dialog):
+                            prompts.append(dialog.message)
+                            dialog.dismiss()
+                        link=page.locator("[data-ops-link]").first
+                        page.once("dialog",cancel_switch)
+                        link.click()
+                        assert len(prompts)==1 and page.evaluate("edit105.id")=="isolated-navigation-check"
+                        page.once("dialog",lambda d:d.accept())
+                        link.click()
+                        page.locator(".topright button").click()
+                        assert page.url==urls["admin"]+"/admin.html?view=review"
+                evidence.append(role+" 跨文档返回对应工作台和选中页面")
                 ctx.close()
             browser.close()
             assert not errors, errors

@@ -4,7 +4,7 @@ const esc = x => String(x ?? '').replace(/[&<>"']/g,c => ({'&':'&amp;','<':'&lt;
 const opt = (value,label=value) => '<option value="'+esc(value)+'">'+esc(label)+'</option>';
 const btn = (id,label,primary=false) => '<button type="button" id="'+id+'" class="'+(primary?'primary':'')+'">'+label+'</button>';
 const labUrl = document.body.dataset.normalUrl || '/index.html';
-let session;
+let session={role:document.body.dataset.opsRole};
 async function api(path,data,signal) {
   const raw = data instanceof File;
   const init = {method:data===undefined?'GET':'POST',cache:'no-store',credentials:'same-origin',signal};
@@ -24,15 +24,20 @@ function table(headers,rows){return '<div class="tablewrap"><table><thead><tr>'+
 function nav(groups,title,back=labUrl,admin=false){
   document.querySelector('nav.ops-nav').innerHTML=labMenuGroups(groups,([label,url,icon])=>
     '<a class="nav'+(title===label?' active':'')+'" '+(title===label?'aria-current="page" ':'')+'href="'+esc(url)+'">'+labNavIcon(icon)+esc(label)+'</a>');
-  $('return').href=back;
-  $('roleLabel').textContent=admin?'本机管理员控制台':session.role==='guest'?'游客 · 只读':'';
-  $('return').textContent=admin?'正常工作台 ↗':'返回工作台 ↗';
+  const actions=document.querySelector('.topright');
+  const root=admin?'<a href="/admin.html">管理员控制台</a>':'<a href="'+esc(back)+'" aria-label="返回正常工作台">Performance LAB</a>';
   if(admin){
+    actions.innerHTML='<span>本机管理员控制台</span><a class="entry107" href="'+esc(back)+'">正常工作台 ↗</a>';
     document.querySelector('.brand').innerHTML='<div class="mark">A</div><div><b>Performance LAB Admin</b><small>本地数据治理</small></div>';
     document.querySelector('.sidefoot').innerHTML='V1.1.0 · 管理员控制台<br>仅本机回环入口<br><a class="entry107" href="'+esc(back)+'">返回正常工作台 ↗</a>';
+  }else if(session.role==='local'){
+    actions.innerHTML='<button type="button">管理员 · 评审与证据</button><a class="entry107" href="/admin.html">管理员控制台 ↗</a>';
+    actions.querySelector('button').onclick=()=>location.assign('/admin.html?view=review');
+  }else{
+    actions.innerHTML=session.role==='guest'?'<span>游客 · 只读</span>':'';
   }
   $('title').textContent=title;
-  $('crumb').innerHTML=(admin?'管理员控制台':'Performance LAB')+' / 智算算力运营 / <strong>'+esc(title)+'</strong>';
+  $('crumb').innerHTML=root+' / 智算算力运营 / <strong>'+esc(title)+'</strong>';
 }
 function jsonView(value){return '<pre>'+esc(JSON.stringify(value,null,2))+'</pre>';}
 const sourceNames={daily:'日报源',master:'Data Master'};

@@ -1,6 +1,9 @@
 /* OPS layout adapters only. Colors, typography, nav, panel, button, table and drawer
    primitives are inherited from the same src/styles.css used by LAB. */
 .ops-nav{display:contents}
+.ops-layout .crumb{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ops-layout .crumb a{color:inherit;text-decoration:none}
+.ops-layout .crumb a:hover,.ops-layout .crumb a:focus-visible{text-decoration:underline}
 .ops-layout #work,.ops-layout .main{min-width:0}
 .ops-layout #notice:empty{display:none}
 .ops-layout #meta{overflow-wrap:anywhere}
