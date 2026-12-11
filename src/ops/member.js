@@ -1,4 +1,3 @@
-function csvCell(value){let s=String(value??'');if(/^\s*[=+@\-\t\r]/.test(s)&&typeof value!=='number')s="'"+s;return '"'+s.replaceAll('"','""')+'"';}
 async function memberExport(kind){
   const e=analysis.executed;if(!e)throw Error('请先执行分析');
   const nodes=[...document.querySelectorAll('#results article svg.chart')];
@@ -12,10 +11,15 @@ async function memberExport(kind){
   if(analysis.executed!==e||right.queryId!==e.queryId||right.snapshot!==e.snapshot)throw Error('结果已变化，请重试。');
   saveFile('指标分析_'+e.query.start+'_'+e.query.end+'_'+e.snapshot+'.'+kind,blob);
 }
+memberDownloads=allowed=>{
+  const output=$('memberOutput');
+  output.replaceChildren();
+  if(!allowed)return;
+  output.innerHTML=btn('csv','明细 CSV')+' '+btn('png','趋势 PNG');
+  on('csv',()=>memberExport('csv'));on('png',()=>memberExport('png'));
+};
 memberControls=()=>{
   $('memberTemplate').innerHTML=btn('saveTemplate','保存分析模板')+' '+btn('deleteTemplate','删除我的模板');
-  $('memberOutput').innerHTML=btn('csv','明细 CSV')+' '+btn('png','趋势 PNG');
-  on('csv',()=>memberExport('csv'));on('png',()=>memberExport('png'));
   on('saveTemplate',async()=>{const name=prompt('分析模板名称')?.trim();if(!name)return;
     const rec=analysis.templates.find(r=>r.name===name&&r.owner==='lab');
     if(rec&&!rec.deleted&&!confirm('覆盖该名称的当前修订？'))return;

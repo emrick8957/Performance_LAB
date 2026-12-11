@@ -48,7 +48,7 @@ class Engine:
         files={k:{**v,"path":str(self.store.object_path(v["hash"]))} for k,v in manifest["files"].items()}
         packet={"package":str(self.rt.package),"browser":str(self.browser),"temp":str(scratch),
                 "stage":str(scratch/"stage.sqlite"),"files":files,"config":manifest["config"],"report":report}
-        return execute([self.python,"-B","-X","utf8",HERE/"import_worker.py"],packet,scratch,420)
+        return execute([self.python,"-B","-X","utf8",HERE/"import_worker.py"],packet,scratch,420,compressed_report=report is not None)
 
     def validate(self,sid):
         with self.store.transaction() as db:

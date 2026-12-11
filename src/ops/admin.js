@@ -23,6 +23,22 @@ async function readActive(){astate.status=await aapi('status');astate.active=ast
 async function historyList(type){const items=[];let offset=0;do{const r=await aapi('history',{type,offset});items.push(...r.items);offset=r.next;}while(offset!==null);return items;}
 async function browseHistory(type){
   const rows=await historyList(type);detail(type==='reports'?'报告归档':'快照历史',table(['编号','状态','指纹','操作'],rows.map((r,i)=>[esc(r.id),esc(r.state||(r.confirmed?'已确认':'草稿')),esc(r.fingerprint),'<button data-history="'+i+'">打开</button>'])));
+  if(type==='reports'){
+    const files=await historyList('archives');
+    if(files.length){
+      $('detail').insertAdjacentHTML('beforeend','<h3>原工作区归档</h3>'+table(['原文件','SHA-256','操作'],files.map((f,i)=>[esc(f.name),esc(f.hash),'<button data-archive="'+i+'">下载原件</button>'])));
+      for(const button of $('detail').querySelectorAll('[data-archive]'))button.onclick=async()=>{
+        try{
+          const f=files[+button.dataset.archive];
+          const response=await fetch('/api/ops/admin/archives/read',{method:'POST',credentials:'same-origin',
+            headers:{'Content-Type':'application/json','X-Ops-CSRF':session.csrf},body:JSON.stringify({capture:f.capture,index:f.index})});
+          if(!response.ok)throw Error('读取历史原件失败');
+          const url=URL.createObjectURL(await response.blob()),link=document.createElement('a');
+          link.href=url;link.download=f.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+        }catch(error){notice(error.message);}
+      };
+    }
+  }
   for(const b of $('detail').querySelectorAll('[data-history]'))b.onclick=async()=>{try{const row=rows[+b.dataset.history];if(type==='reports'){await openReport(row.id);astate.stage=4;selectView('report');}
     else{if(astate.dirty&&!confirm('用选定快照替换当前配置草稿？'))return;const c=await aapi('inspect',{id:row.id});astate.texts={};astate.basedOn=c.id;astate.candidate=c;astate.files=structuredClone(c.inputs.files);astate.config=structuredClone(c.inputs.config);astate.base=c.baseRevision;astate.dirty=false;paint();}$('dialog').close();}catch(e){notice(e.message);}};
 }
@@ -73,17 +89,29 @@ async function managePublicTemplates(){
 async function openGaps(source){
   const query={snapshot:source.id,source:$('gapSource').value,start:$('gapStart').value,end:$('gapEnd').value};notice('正在读取原始工作簿…');
   const info=await aapi('integrity',query);notice('');
-  detail('指标完整性', '<label>指标 <select id="gapMetric">'+info.parents.map((p,i)=>opt(i,p.name+' · 已确认 '+p.confirmed+'/'+p.gaps)).join('')+'</select></label><div class="tools"><input id="gapFilter" placeholder="筛选模型"><label><input id="gapPending" type="checkbox">仅待确认</label><input id="gapAuthor" placeholder="确认人"></div><div id="gapGrid"></div><div class="tools">'+btn('gapSelected','确认勾选项')+btn('gapAll','确认全部筛选结果')+'</div>');
+  detail('指标完整性', '<label>指标 <select id="gapMetric">'+info.parents.map((p,i)=>opt(i,p.name+' · 已确认 '+p.confirmed+'/'+p.gaps)).join('')+'</select></label><div class="tools"><input id="gapFilter" placeholder="筛选模型"><label><input id="gapPending" type="checkbox">仅待确认</label><input id="gapAuthor" placeholder="确认人"></div><div id="gapGrid"></div><div class="tools">'+btn('gapSelected','确认勾选项')+btn('gapAll','确认全部筛选结果')+btn('gapCsv','导出明细 CSV')+'</div>');
   let offset=0,seq=0;const picked=new Set();
   const current=()=>({...query,metric:+$('gapMetric').value,filter:{model:$('gapFilter').value,pending:$('gapPending').checked}});
   async function list(){const ticket=++seq;const r=await aapi('integrity',{...current(),offset});if(ticket!==seq||!$('gapGrid'))return;
-    $('gapGrid').innerHTML=table(['选择','日期','模型','状态','原值','原表位置','确认记录'],r.records.map((v,i)=>[v.reviewKey&&!v.receipt?'<input type="checkbox" data-gapk="'+i+'" '+(picked.has(v.reviewKey)?'checked':'')+'>':'',esc(v.date),esc(v.model),esc(v.status),esc(fmt(v.value)),esc((v.sheet||'')+' '+(v.cell||'')),esc(v.receipt?v.receipt.author+' '+v.receipt.at:'')]))+'<div class="tools">'+btn('gapPrev','上一页')+' '+(offset+1)+' / '+r.total+' '+btn('gapNext','下一页')+'</div>';
+    $('gapGrid').innerHTML=table(['选择','日期','模型','状态','原值','原表位置','确认记录'],r.records.map((v,i)=>[v.reviewKey&&!v.receipt?'<input type="checkbox" data-gapk="'+i+'" '+(picked.has(v.reviewKey)?'checked':'')+'>':'',esc(v.date),esc(v.model),esc(v.status),esc(fmt(v.value)),esc((v.sheet||'')+' '+(v.cell||'')),esc(v.receipt?v.receipt.author+' '+v.receipt.at:'')]))+'<div class="tools">'+btn('gapPage','勾选本页待确认项')+btn('gapPrev','上一页')+' '+(r.total?offset+1:0)+' / '+r.total+' '+btn('gapNext','下一页')+'</div>';
     for(const n of $('gapGrid').querySelectorAll('[data-gapk]'))n.onchange=()=>{const k=r.records[+n.dataset.gapk].reviewKey;if(n.checked)picked.add(k);else picked.delete(k);};
+    on('gapPage',()=>{for(const n of $('gapGrid').querySelectorAll('[data-gapk]')){n.checked=true;picked.add(r.records[+n.dataset.gapk].reviewKey);}});
     $('gapPrev').disabled=!offset;$('gapNext').disabled=offset+40>=r.total;on('gapPrev',()=>{offset-=40;return list();});on('gapNext',()=>{offset+=40;return list();});}
   for(const id of ['gapMetric','gapFilter','gapPending'])on(id,()=>{picked.clear();offset=0;return list();},'change');
   async function confirmRows(all){if(!confirm('将复核决定保存到新候选？'))return;
     const r=await aapi('review-gaps',{...current(),author:$('gapAuthor').value,keys:all?'filtered':[...picked],revision:astate.status.revision});
     astate.candidate=await aapi('inspect',{id:r.id});astate.basedOn=r.id;astate.config=structuredClone(astate.candidate.inputs.config);astate.files=structuredClone(astate.candidate.inputs.files);astate.base=r.baseRevision;astate.texts={};astate.dirty=false;$('dialog').close();paint();notice('复核已保存到候选，可继续校验与发布。');}
+  on('gapCsv',async()=>{
+    const filters=current(),parts=['\uFEFF',['日期','模型','状态','原值','工作表','原表位置','确认人','确认时间'].map(csvCell).join(',')];
+    let start=0,total;
+    do{
+      const page=await aapi('integrity',{...filters,offset:start});
+      for(const v of page.records)parts.push('\r\n'+[v.date,v.model,v.status,v.value,v.sheet,v.cell,v.receipt?.author,v.receipt?.at].map(csvCell).join(','));
+      start+=page.records.length;total=page.total;
+      if(!page.records.length&&start<total)throw Error('明细分页不完整');
+    }while(start<total);
+    saveFile('指标完整性明细.csv',new Blob(parts,{type:'text/csv;charset=utf-8'}));
+  });
   on('gapSelected',()=>confirmRows(false));on('gapAll',()=>confirmRows(true));await list();
 }
 async function deferred(id,row,offset){
@@ -91,7 +119,7 @@ async function deferred(id,row,offset){
   $('older').disabled=!offset;$('newer').disabled=res.next===null;on('older',()=>deferred(id,row,Math.max(0,offset-100)));on('newer',()=>deferred(id,row,res.next));
 }
 async function openReport(id){
-  const r=await aapi('reports/read',{id}),snap=await aapi('inspect',{id:r.snapshot});const pages=window.opsReportPages(r,snap.inputs.files[r.source].hash);
+  const r=await aapi('reports/read',{id,view:'display'}),snap=await aapi('inspect',{id:r.snapshot});const pages=window.opsReportPages(r,snap.inputs.files[r.source].hash);
   astate.report=r;astate.pages=pages;astate.page=0;
 }
 function reportView(){
@@ -113,19 +141,19 @@ function reportView(){
     on('saveTpl',async()=>{const name=$('tplName').value.trim(),value=JSON.parse($('tplBody').value);const t=astate.templates.find(x=>x.name===name);
       const updated=await aapi('report-templates',{name,revision:t?.revision||0,value});astate.ref={name,revision:updated.revision};astate.reportName=name;astate.reportDirty=false;astate.templates=await aapi('report-templates?includeDeleted=1');reportView();notice('模板已保存，修订 '+updated.revision);});
   }else if(stage===2){h.innerHTML='<p>使用活动快照和已保存的模板修订进行核算。</p>'+btn('calc','计算与检查',true)+(r?jsonView(r.result.audit)+jsonView(r.result.dependencies):'');
-    on('calc',async()=>{if(astate.reportDirty||!astate.ref)throw Error('请先保存或选择报告模板修订');notice('正在使用私有原件计算报告…');const calculated=await aapi('reports/calculate',{snapshot:astate.status.snapshot,source:astate.source,templateRef:astate.ref});await openReport(calculated.id);paint();notice('报告已计算。');});
+    on('calc',async()=>{if(astate.reportDirty||!astate.ref)throw Error('请先保存或选择报告模板修订');notice('正在使用私有原件计算报告…');const calculated=await aapi('reports/calculate',{snapshot:astate.status.snapshot,source:astate.source,templateRef:astate.ref,view:'receipt'});await openReport(calculated.id);paint();notice('报告已计算。');});
   }else{
     h.innerHTML='<div class="tools">'+btn('archives','打开报告归档')+(r?'<select id="reportPage">'+astate.pages.map((p,i)=>opt(i,p.id+' '+p.title)).join('')+'</select>'+(stage===3?btn('confirmRep','确认当前报告',true):btn('htmlRep','HTML')+btn('pngRep','当前页 PNG')+btn('zipRep','逐页 PNG ZIP')+btn('longRep','长图 PNG')):'')+'</div><div id="preview"></div>';on('archives',()=>browseHistory('reports'));
     if(!r){$('preview').textContent='尚未载入报告。';return;}
     $('reportPage').value=astate.page;$('preview').innerHTML='<p>'+esc((r.confirmed?'已确认':'草稿')+' · '+r.snapshot+' · '+r.templateRef.name)+' · '+esc(r.fingerprint.slice(0,16))+'</p><img class="preview" alt="报告当前页">';
     $('preview').querySelector('img').src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(astate.pages[astate.page].svg);
     on('reportPage',()=>{astate.page=+$('reportPage').value;reportView();},'change');
-    if(stage===3){$('confirmRep').disabled=r.confirmed||r.result.audit.blockers.length>0;on('confirmRep',async()=>{if(!confirm('确认已核对当前报告及审查结果？'))return;await aapi('reports/confirm',{id:r.id,fingerprint:r.fingerprint,confirmed:true});await openReport(r.id);reportView();});}
+    if(stage===3){$('confirmRep').disabled=r.confirmed||Number(r.result.audit.blockers)>0;on('confirmRep',async()=>{if(!confirm('确认已核对当前报告及审查结果？'))return;await aapi('reports/confirm',{id:r.id,fingerprint:r.fingerprint,confirmed:true,view:'receipt'});await openReport(r.id);reportView();});}
     else for(const [id,kind] of [['htmlRep','html'],['pngRep','png'],['zipRep','zip'],['longRep','long']]){$(id).disabled=!r.confirmed;on(id,()=>exportReport(kind));}
   }
 }
 async function exportReport(kind){
-  const {report:r,pages,page}=astate,fresh=await aapi('reports/read',{id:r.id});if(!fresh.confirmed||fresh.fingerprint!==r.fingerprint)throw Error('报告尚未确认');
+  const {report:r,pages,page}=astate,fresh=await aapi('reports/read',{id:r.id,view:'receipt'});if(!fresh.confirmed||fresh.fingerprint!==r.fingerprint)throw Error('报告尚未确认');
   const name='运营报告_'+r.id+'_',svgs=pages.map(p=>p.svg);
   if(kind==='html'){const body='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>智算算力运营报告</title><style>svg{display:block;max-width:100%;height:auto;margin:12px auto}</style>'+svgs.join('')+'</html>';saveFile(name+'归档.html',new Blob([body],{type:'text/html;charset=utf-8'}));}
   else if(kind==='zip'){const files=[];for(const p of pages)files.push([p.id+'.png',new Uint8Array(await (await imageSheet([p.svg])).arrayBuffer())]);saveFile(name+'逐页.zip',zipStored(files));}

@@ -132,11 +132,17 @@ $env:LAB_SITE = $Site
 $env:LAB_GATEWAY_HASH = $hash
 $env:LAB_GUEST_AUTH_IMPORT = if (Test-Path -LiteralPath $guestAuth -PathType Leaf) { $guestAuth } else { 'guest-account-disabled-*.caddy' }
 $env:LAB_EDITOR_PORT = [string]$EditorPort
+$legacyRedirect = Join-Path $private 'ops-http-redirect.caddy'
+$env:LAB_LEGACY_REDIRECT_IMPORT = if ($Site -match '^https://' -and (Test-Path -LiteralPath $legacyRedirect -PathType Leaf)) {$legacyRedirect} else {'redirect-not-configured-*.caddy'}
+$tlsGlobal = Join-Path $private 'ops-tls-global.caddy'
+$tlsSite = Join-Path $private 'ops-tls.caddy'
+$env:LAB_TLS_GLOBAL_IMPORT = if (Test-Path -LiteralPath $tlsGlobal -PathType Leaf) {$tlsGlobal} else {'tls-global-not-configured-*.caddy'}
+$env:LAB_TLS_CONFIG_IMPORT = if (Test-Path -LiteralPath $tlsSite -PathType Leaf) {$tlsSite} else {'tls-not-configured-*.caddy'}
 try {
     & $caddy validate --config (Join-Path $source 'deploy\Caddyfile') --adapter caddyfile
     if ($LASTEXITCODE) { throw 'Candidate gateway configuration is invalid.' }
 } finally {
-    Remove-Item Env:\LAB_GATEWAY_HASH -ErrorAction SilentlyContinue
+    Remove-Item Env:\LAB_GATEWAY_HASH,Env:\LAB_TLS_GLOBAL_IMPORT,Env:\LAB_TLS_CONFIG_IMPORT,Env:\LAB_LEGACY_REDIRECT_IMPORT -ErrorAction SilentlyContinue
     Remove-Item Env:\LAB_GUEST_AUTH_IMPORT -ErrorAction SilentlyContinue
 }
 

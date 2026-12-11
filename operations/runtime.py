@@ -51,8 +51,10 @@ class Runtime:
         layout_contract = layout[:layout.index("function savedReportLayout(")]
         editor = self.asset("src/layout_editor.js")
         verify_layout = editor[editor.index("const signatureWithInputs="):editor.index("function layoutOptions(")]
+        rendering = self.asset("src/render.js")
+        number_formats = rendering[rendering.index("function dailyRequestScale("):rendering.index("function fittedText(")]
         helpers = (HERE / "kernel.js").read_text(encoding="utf8")
-        self.code = "\n".join([*(sources[k] for k in MODULES), mappings, validator, layout_contract, verify_layout, helpers])
+        self.code = "\n".join([*(sources[k] for k in MODULES), mappings, validator, layout_contract, verify_layout, number_formats, helpers])
         self.config = {k: self.asset("config/" + v + ".json") for k, v in (
             ("opsImportRules", "import-ruleset"), ("metricDirectory", "metric-dictionary"),
             ("businessPreset", "business-template"))}

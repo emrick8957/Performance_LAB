@@ -4,6 +4,7 @@ from datetime import datetime,timezone
 import json
 from pathlib import Path
 from threading import Lock
+from tempfile import TemporaryDirectory
 from .access import date_value
 from .process import execute
 from .runtime import HERE,encode
@@ -32,9 +33,10 @@ class Inspector:
         if found is None:
             for f in files.values():
                 path=Path(f["path"]);svc.store.verify(f["hash"],path.stat().st_size)
-            job={"scope":scope,"files":files,"package":str(svc.engine.rt.package),"browser":str(svc.engine.browser),
-                 "scratch":str(svc.store.temp),"calendar":manifest["config"].get("calendar",[]),"aliases":manifest["config"].get("aliases",{})}
-            found,_=execute([svc.engine.python,"-B","-X","utf8",HERE/"presence_worker.py"],job,svc.store.temp,240)
+            with TemporaryDirectory(dir=svc.store.temp) as scratch:
+                job={"scope":scope,"files":files,"package":str(svc.engine.rt.package),"browser":str(svc.engine.browser),
+                     "scratch":scratch,"calendar":manifest["config"].get("calendar",[]),"aliases":manifest["config"].get("aliases",{})}
+                found,_=execute([svc.engine.python,"-B","-X","utf8",HERE/"presence_worker.py"],job,scratch,240)
             if len(encode(found).encode())<8*1024**2:
                 with self.lock:
                     self.cache[key]=found

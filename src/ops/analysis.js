@@ -1,5 +1,5 @@
 const analysis={catalog:null,templates:[],executed:null,serial:0,request:null,tab:'trend',page:0,filter:'',period:'a'};
-let memberControls=null;
+let memberControls=null,memberDownloads=null;
 const groups=()=>analysis.catalog?.items||[];
 const activeGroups=()=>groups().filter(g=>g.source===$('source').value&&g.model===$('model').value);
 const distinct=list=>[...new Set(list)];
@@ -79,7 +79,7 @@ function filterForm(){
 }
 async function loadCatalog(){
   analysis.catalog=await api('catalog');$('source').innerHTML=distinct(groups().map(g=>g.source)).map(k=>opt(k,sourceNames[k])).join('');
-  setupGroups();$('raw').parentElement.hidden=session.role!=='local';await refreshTemplates();$('meta').textContent=analysis.catalog.snapshot?'活动快照 '+analysis.catalog.snapshot+' · 修订 '+analysis.catalog.revision:'当前账号没有可用的已发布数据。';
+  memberDownloads?.(analysis.catalog.canExport);setupGroups();$('raw').parentElement.hidden=session.role!=='local';await refreshTemplates();$('meta').textContent=analysis.catalog.snapshot?'活动快照 '+analysis.catalog.snapshot+' · 修订 '+analysis.catalog.revision:'当前账号没有可用的已发布数据。';
 }
 let polling=false;
 async function poll(){
@@ -87,7 +87,7 @@ async function poll(){
   try{
     if(e){try{const r=await api('visibility',{snapshot:e.snapshot,query:e.query});if(e===analysis.executed&&r.stale)notice('已有新快照，当前结果仍使用已执行版本。请刷新目录后重新分析。');}
       catch(error){if(e===analysis.executed){analysis.executed=null;$('dialog').close();$('detail').replaceChildren();renderResults();notice('无法确认当前结果的授权，请重新查询。');}}}
-    const current=await api('snapshot');if(current.snapshot!==analysis.catalog?.snapshot){await loadCatalog();notice('目录已更新，请核对条件后执行分析。');}
+    const current=await api('snapshot');if(current.snapshot!==analysis.catalog?.snapshot||current.aclRevision!==analysis.catalog?.aclRevision){await loadCatalog();notice('目录已更新，请核对条件后执行分析。');}
   }finally{polling=false;}
 }
 async function startAnalysis(){

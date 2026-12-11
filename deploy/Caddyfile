@@ -1,6 +1,7 @@
 {
 	admin off
 	persist_config off
+	import "{$LAB_TLS_GLOBAL_IMPORT:tls-global-not-configured-*.caddy}"
 }
 
 {$LAB_SITE:http://:8080} {
@@ -55,3 +56,5 @@
 		}
 	}
 }
+
+import "{$LAB_LEGACY_REDIRECT_IMPORT:redirect-not-configured-*.caddy}"

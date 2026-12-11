@@ -2,6 +2,7 @@
 from contextvars import ContextVar
 import ctypes
 from ctypes import wintypes as W
+import gzip
 import json
 import os
 import signal
@@ -17,6 +18,7 @@ cancellation = ContextVar("ops_cancel", default=None)
 SLOTS = BoundedSemaphore(1)
 MAX_INPUT = 96 * 1024**2
 MAX_OUTPUT = 32 * 1024**2
+MAX_REPORT_JSON = 128 * 1024**2
 
 
 def windows_job(proc):
@@ -52,7 +54,7 @@ def windows_job(proc):
     return finish
 
 
-def execute(args, packet, scratch, timeout):
+def execute(args, packet, scratch, timeout, *, compressed_report=False):
     data=encode(packet).encode()
     require(len(data)<=MAX_INPUT,"单次计算输入超过预算",413)
     require(SLOTS.acquire(blocking=False),"计算进程繁忙",503)
@@ -102,6 +104,13 @@ def execute(args, packet, scratch, timeout):
                 raise Problem(422,"引擎拒绝输入："+detail.split("    at ")[0][:300])
             require(out.tell()<=MAX_OUTPUT,"结果超过预算",413)
             out.seek(0)
-            return json.load(out),{"wallMs":round((time.monotonic()-start)*1000),"peakJobBytes":peak}
+            if compressed_report:
+                with gzip.GzipFile(fileobj=out,mode="rb") as compressed:
+                    raw=compressed.read(MAX_REPORT_JSON+1)
+                require(len(raw)<=MAX_REPORT_JSON,"报告明细超过预算",413)
+                result=json.loads(raw)
+            else:
+                result=json.load(out)
+            return result,{"wallMs":round((time.monotonic()-start)*1000),"peakJobBytes":peak}
     finally:
         SLOTS.release()

@@ -50,6 +50,10 @@ if (Test-Path -LiteralPath (Join-Path $appRoot 'dist\operations-admin.html')) {
     if ($env:OPS_GATEWAY_TOKEN -notmatch '^[A-Za-z0-9_-]{32,128}$' -or $env:OPS_WRITE_TOKEN -notmatch '^[A-Za-z0-9_-]{32,128}$' -or $env:OPS_GATEWAY_TOKEN -ceq $env:OPS_WRITE_TOKEN) { throw 'OPS requires distinct private gateway and CSRF secrets.' }
     $opsArguments = ' --ops-root "{0}" --ops-package "{1}" --ops-python "{2}" --ops-node "{3}" --ops-browser "{4}"' -f $paths.root,$paths.package,$paths.python,$paths.node,$paths.browser
 }
+$legacyRedirect = Join-Path $privateDirectory 'ops-http-redirect.caddy'
+$env:LAB_LEGACY_REDIRECT_IMPORT = if ($Site -match '^https://' -and (Test-Path -LiteralPath $legacyRedirect -PathType Leaf)) {$legacyRedirect} else {'redirect-not-configured-*.caddy'}
+$tlsGlobal = Join-Path $privateDirectory 'ops-tls-global.caddy'
+$env:LAB_TLS_GLOBAL_IMPORT = if (Test-Path -LiteralPath $tlsGlobal -PathType Leaf) {$tlsGlobal} else {'tls-global-not-configured-*.caddy'}
 $tlsFile = Join-Path $privateDirectory 'ops-tls.caddy'
 $env:LAB_TLS_CONFIG_IMPORT = if (Test-Path -LiteralPath $tlsFile -PathType Leaf) {$tlsFile} else {'tls-not-configured-*.caddy'}
 
@@ -88,7 +92,7 @@ try {
     if ($api -and -not $api.HasExited) { $api.Kill() }
     throw
 } finally {
-    Remove-Item Env:\OPS_GATEWAY_TOKEN,Env:\OPS_WRITE_TOKEN,Env:\LAB_TLS_CONFIG_IMPORT -ErrorAction SilentlyContinue
+    Remove-Item Env:\OPS_GATEWAY_TOKEN,Env:\OPS_WRITE_TOKEN,Env:\LAB_TLS_CONFIG_IMPORT,Env:\LAB_TLS_GLOBAL_IMPORT,Env:\LAB_LEGACY_REDIRECT_IMPORT -ErrorAction SilentlyContinue
     Remove-Item Env:\LAB_GATEWAY_HASH -ErrorAction SilentlyContinue
     Remove-Item Env:\LAB_GUEST_AUTH_IMPORT -ErrorAction SilentlyContinue
 }

@@ -119,7 +119,14 @@ def import_sources(job):
 
 if __name__ == "__main__":
     try:
-        print(encode(import_sources(json.load(sys.stdin))))
+        job=json.load(sys.stdin)
+        result=import_sources(job)
+        if job.get("report") is None:
+            print(encode(result))
+        else:
+            import gzip
+            with gzip.GzipFile(fileobj=sys.stdout.buffer,mode="wb",compresslevel=1,mtime=0) as out:
+                out.write(encode(result).encode("utf8"))
     except Exception as exc:
         # Private stderr; HTTP clients receive a separate, short diagnostic.
         print(str(exc),file=sys.stderr)

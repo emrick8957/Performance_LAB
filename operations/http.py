@@ -11,7 +11,7 @@ from .store import Problem, require
 READ = {"catalog","snapshot","session","analysis-templates"}
 PUBLIC_POST = {"query","lineage","export","visibility","analysis-templates"}
 ADMIN = {"reconcile","integrity","review-gaps","report-preset","upload","candidates","validate","inspect","publish","access","report-templates","public-templates",
-         "reports/calculate","reports/read","reports/confirm","status","deferred","reactivate","history"}
+         "reports/calculate","reports/read","reports/confirm","archives/read","status","deferred","reactivate","history"}
 # Accepted envelopes at the API boundary. Member schemas are checked by the domain functions.
 ENVELOPES = {
     "analysis-templates":{"name","revision","value"},
@@ -23,8 +23,9 @@ ENVELOPES = {
     "admin/publish":{"id","manifest","revision"}, "admin/reactivate":{"id","manifest","revision"},
     "admin/access":{"role","grants","revision"}, "admin/public-templates":{"name","revision","value"},
     "admin/report-templates":{"name","revision","value"}, "admin/history":{"type","offset"},
-    "admin/reports/calculate":{"snapshot","source","templateRef"}, "admin/reports/read":{"id"},
-    "admin/reports/confirm":{"id","fingerprint","confirmed"}
+    "admin/archives/read":{"capture","index"},
+    "admin/reports/calculate":{"snapshot","source","templateRef","view"}, "admin/reports/read":{"id","view"},
+    "admin/reports/confirm":{"id","fingerprint","confirmed","view"}
 }
 ADMIN_READ = {"report-preset","status","public-templates","report-templates","access"}
 
@@ -114,9 +115,16 @@ def request(service,mode,env):
         return service.engine.validate(body["id"])
     if route=="inspect":
         return service.inspect(body["id"],body.get("compareTo"))
+    if route=="archives/read":
+        from .migrate_workspace import archives
+        require(set(body)=={"capture","index"} and body["capture"] is not None,"归档参数无效")
+        return archives(service.store,body["capture"],body["index"])
     if route=="history":
         offset=body.get("offset",0)
         require(type(offset) is int and 0<=offset<=10_000_000,"历史分页无效")
+        if body.get("type")=="archives":
+            from .migrate_workspace import archives
+            return archives(service.store,offset=offset)
         with service.store.transaction() as db:
             if body.get("type")=="snapshots":
                 sql="SELECT id,parent,base,state,fingerprint FROM snapshots ORDER BY rowid DESC"
@@ -139,14 +147,38 @@ def request(service,mode,env):
         return access.configure(service.store,body)
     if route in ("report-templates","public-templates"):
         return service.templates(role,"report" if route=="report-templates" else "public",body,include_deleted)
-    if route=="reports/calculate":
-        return service.report(body)
-    return service.saved_report(body,route=="reports/confirm")
+    view=body.pop("view","full")
+    require(view in ("full","display","receipt"),"报告视图无效")
+    result=service.report(body) if route=="reports/calculate" else service.saved_report(body,route=="reports/confirm")
+    if view=="receipt":
+        return {k:result[k] for k in ("id","snapshot","fingerprint","confirmed") if k in result}
+    if view=="display":
+        # The original renderer uses usageConflicts from detail. The full immutable result retains every observation.
+        calculation=result["result"]["calculation"]
+        for group in ("results","blocks"):
+            for entry in calculation[group]:
+                entry.pop("evidence",None)
+                entry.pop("previousDetail",None)
+                detail=entry.pop("detail",None)
+                if isinstance(detail,dict) and "usageConflicts" in detail:
+                    entry["detail"]={"usageConflicts":detail["usageConflicts"]}
+    return result
 
 
 def dispatch(service,mode,env,start,reply):
     try:
         result=request(service,mode,env)
+        if mode=="admin" and env["PATH_INFO"]=="/api/ops/admin/archives/read":
+            from contextlib import closing
+            length=result.stat().st_size
+            stream=result.open("rb")
+            def chunks():
+                with closing(stream):
+                    yield from iter(lambda:stream.read(65536),b"")
+            start("200 OK",[("Content-Type","application/octet-stream"),("Content-Length",str(length)),
+                            ("Content-Disposition","attachment"),("Cache-Control","no-store"),
+                            ("Content-Security-Policy","sandbox; default-src 'none'"),("X-Content-Type-Options","nosniff")])
+            return chunks()
         code=200
     except Problem as e:
         code=e.status

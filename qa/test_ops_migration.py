@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from operations.capture_workspace import capture
-from operations.migrate_workspace import verify,import_capture,unpack
+from operations.migrate_workspace import verify,import_capture,unpack,archives,plan
 from operations.backup import backup,restore
 from operations.store import Store,Problem
 from shared_store import WorkspaceStore
@@ -37,6 +37,31 @@ def run(browser):
         fp,m=verify(bundle)
         assert summary=={"rows":2,"objects":2,"archives":1}
         assert "do-not-export" not in (bundle/"manifest.json").read_text(encoding="utf8")
+        # v0.7.3 persists dictionaries as parsed sheets, and its current report schema is V2.
+        namespace=m["databases"][0]["name"]
+        prefix="HCS_OPS:"+namespace.split(":",1)[1]
+        from copy import deepcopy
+        manifest=deepcopy(m)
+        sha=hashlib.sha256(b"historical spreadsheet").hexdigest()
+        base={"schema":"OPS_REPORT_TEMPLATE_V2","settings":{},"items":[],"manual":[]}
+        manifest["rows"].extend([
+            {"database":"localStorage","store":"","key":prefix,"value":json.dumps(base)},
+            {"database":"localStorage","store":"","key":prefix+":resource","value":json.dumps({"manual":[{"id":"saved"}]})},
+            {"database":namespace,"store":"books","key":{"root":"dictionary","nodes":[]},
+             "value":{"root":{"ref":0},"nodes":[{"type":"Object","entries":[["name","dictionary.xlsx"],["sha",sha],["raw",{"ref":1}]]},
+                                                {"type":"Object","entries":[["sha",sha],["sheets",{"ref":2}]]},
+                                                {"type":"Array","length":1,"entries":[["0","sheet"]]}]}}])
+        manifest["databases"][0]["stores"].append({"name":"books","count":1})
+        variant=root/"v2-capture"
+        import shutil
+        shutil.copytree(bundle,variant)
+        encoded=json.dumps(manifest).encode()
+        (variant/"manifest.json").write_bytes(encoded)
+        (variant/"manifest.sha256").write_text(hashlib.sha256(encoded).hexdigest(),encoding="ascii")
+        projection=plan(variant,namespace)
+        assert projection["originalsNeeded"]=={"dictionary":sha} and projection["files"]["dictionary"]["hash"]==sha
+        assert list(projection["templates"]["report"].values())==[{**base,"manual":[{"id":"saved"}]}]
+        assert projection["config"]["manual"]==[{"id":"saved"}]
         legacy=next(unpack(r["value"]) for r in m["rows"] if r["store"]=="migration")
         assert legacy["f"]["modified"]==100
         second=root/"repeat";capture(entry,root/"profile/Default",browser,second,[archive]);assert verify(second)[0]==fp
@@ -47,11 +72,13 @@ def run(browser):
         restore(root/"backup",root/"restore")
         reopened=Store(root/"restore/ops")
         assert import_capture(reopened,bundle)["alreadyImported"]
+        listed=archives(reopened)["items"]
+        assert len(listed)==1 and listed[0]["name"]==archive.name
+        assert archives(reopened,listed[0]["capture"],listed[0]["index"]).read_bytes()==archive.read_bytes()
         with reopened.transaction() as db:
             assert db.execute("select count(*) from legacy_entries").fetchone()[0]==2
             assert not db.execute("select snapshot from active").fetchone()[0]
         conflict=root/"conflict"
-        import shutil
         shutil.copytree(bundle,conflict)
         changed=json.loads((conflict/"manifest.json").read_bytes())
         local=next(r for r in changed["rows"] if r["database"]=="localStorage")

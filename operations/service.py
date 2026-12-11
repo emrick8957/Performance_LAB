@@ -41,7 +41,9 @@ class Service:
         with self.store.transaction() as db:
             live,row,grants,meta=self.visible(db,role)
             items=access.catalog(meta,grants) if meta else []
-            return {"snapshot":row["id"] if items else None,"revision":live["revision"] if items else None,"items":items}
+            return {"snapshot":row["id"] if items else None,"revision":live["revision"] if items else None,
+                    "aclRevision":live["acl_rev"],"canExport":role!="guest" and any(g["export"] for g in grants),
+                    "items":items}
 
     def calculate(self, role, body, action):
         if action == "query" and set(body) == {"cancel"}:

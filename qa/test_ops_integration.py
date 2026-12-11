@@ -120,6 +120,14 @@ def check(args):
                         for selector in ("#csv","#png"):
                             with page.expect_download(timeout=30000) as dl: page.locator(selector).click()
                             assert Path(dl.value.path()).stat().st_size>20
+                    if role=="lab":
+                        query=page.evaluate("()=>({snapshot:analysis.executed.snapshot,query:analysis.executed.query})")
+                        revision=access.configure(store,{"role":role,"revision":revision,
+                            "grants":[{**grant,"export":False}]})["revision"]
+                        page.evaluate("poll()")
+                        assert not page.locator("#csv,#png").count()
+                        assert ctx.request.post(endpoint+"/api/ops/export",data=query).status==403
+                        assert ctx.request.post(endpoint+"/api/ops/query",data=query).status==200
                     assert ctx.request.get(endpoint+"/ops/admin").status==404
                     assert ctx.request.get(endpoint+"/ops/report-renderer.js").status in (403,404)
                     if role=="guest":
