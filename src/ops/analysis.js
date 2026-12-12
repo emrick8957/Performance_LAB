@@ -324,7 +324,8 @@ function resultsPanel(){
         ${tabs.map(([k,n])=>'<button type="button" data-tab="'+k+'" aria-controls="results">'+n+'</button>').join('')}
       </div>
       <div class="tools" id="trendTools" hidden>
-        <label>布局 <select id="columns">${opt(2,'双列')}${opt(1,'单列')}</select></label>
+        <label class="ops-column-choice">布局 <select id="columns">${opt(2,'双列')}${opt(1,'单列')}</select></label>
+        <span class="ops-column-note muted">当前宽度仅支持单列</span>
         <label>视图 <select id="zoom">${opt(0,'完整期间')}${opt(7,'末 7 点')}${opt(14,'末 14 点')}</select></label>
         <label><input id="hide" type="checkbox">隐藏非统计日及指标缺失</label>
       </div>

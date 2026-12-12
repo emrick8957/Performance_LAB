@@ -132,6 +132,48 @@ def assert_png(path):
     assert width==900 and height>450,(width,height)
 
 
+def check_trend_layout(page, role):
+    columns=page.locator("#columns")
+    note=page.get_by_text("当前宽度仅支持单列",exact=True)
+    def check_cards(count):
+        cards=page.locator("#results .ops-trend-card")
+        a,b=cards.first.bounding_box(),cards.nth(1).bounding_box()
+        if count==2:
+            assert a["y"]==b["y"] and a["x"]+a["width"]<=b["x"],(role,a,b)
+        else:
+            assert a["x"]==b["x"] and a["y"]+a["height"]<=b["y"],(role,a,b)
+
+    expect(columns).to_have_value("2")
+    check_cards(2)
+    for width in (1024,980,901,390):
+        page.set_viewport_size({"width":width,"height":900})
+        expect(columns).to_be_hidden()
+        expect(note).to_be_visible()
+        expect(columns).to_have_value("2")
+        check_cards(1)
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    if role!="guest":
+        with page.expect_download() as dl:
+            page.locator("#png").click()
+        png=Path(dl.value.path()).read_bytes()
+        assert png[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">I",png[16:20])[0]==1800
+    page.set_viewport_size({"width":1085,"height":900})
+    expect(note).to_be_hidden()
+    expect(columns).to_be_visible()
+    expect(columns).to_have_value("2")
+    check_cards(2)
+    columns.select_option("1")
+    check_cards(1)
+    page.set_viewport_size({"width":980,"height":900})
+    expect(columns).to_be_hidden()
+    expect(note).to_be_visible()
+    page.set_viewport_size({"width":1440,"height":1000})
+    expect(columns).to_have_value("1")
+    check_cards(1)
+    columns.select_option("2")
+    check_cards(2)
+
+
 def check_compact_layout(page, role):
     page.set_viewport_size({"width":1406,"height":850})
     panel=page.locator(".ops-analysis-condition")
@@ -216,6 +258,7 @@ def check(browser, htmls):
         assert first.bounding_box()["y"]-page.locator("#resultPanel").bounding_box()["y"]<=90,role
         expect(page.locator("#trendTools")).to_be_visible()
         expect(page.locator("#detailTools")).to_be_hidden()
+        check_trend_layout(page,role)
         expect(first.locator(".ops-stat")).to_have_count(4)
         expect(first.locator(".ops-stat").nth(1)).to_contain_text("周期累计（部分）")
         expect(page.locator("#results .ops-trend-card").nth(1)).to_contain_text("日值平均")
@@ -300,6 +343,16 @@ def check(browser, htmls):
             page.locator("#saveTemplate").click()
             expect(page.locator("#templates option").last).to_have_text("QA saved")
             assert fake.writes[-1]["value"]["keys"]==["qa-token-day","qa-ttft"]
+            assert fake.writes[-1]["value"]["layout"]["cols"]==2
+            page.locator("#columns").select_option("1")
+            page.set_viewport_size({"width":980,"height":900})
+            page.locator("#applyTemplate").click()
+            expect(page.locator("#columns")).to_be_hidden()
+            expect(page.locator("#columns")).to_have_value("2")
+            page.set_viewport_size({"width":1440,"height":1000})
+            expect(page.locator("#columns")).to_be_visible()
+            cards=page.locator("#results .ops-trend-card")
+            assert cards.first.bounding_box()["y"]==cards.nth(1).bounding_box()["y"]
             page.once("dialog",lambda d:d.accept())
             page.locator("#deleteTemplate").click()
             expect(page.locator("#templates option").filter(has_text="QA saved")).to_have_count(0)

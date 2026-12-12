@@ -42,7 +42,6 @@
 .ops-drawer::backdrop{background:#0b1b2c70}
 .ops-drawer .drawerhead{flex:none}
 .ops-drawer .drawerbody{overflow:auto;min-height:0}
-@media(max-width:900px){.ops-layout .charts{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:680px){.ops-layout .ops-report-steps{grid-template-columns:repeat(3,minmax(0,1fr))}.ops-layout .fields>label{flex-basis:120px}.ops-layout .metrics{max-height:160px}}
 
 /* Analysis conditions: keep a complete control group on each grid cell. */
@@ -122,6 +121,7 @@
 #resultPanel .panelhead .tools,#compareCount{margin:0 0 0 auto;font-size:12px;gap:7px 12px;min-width:0}
 #resultPanel .tools label{flex-wrap:nowrap;gap:6px;white-space:nowrap;color:var(--muted);min-width:0}
 #resultPanel .tools label:has(#hide){color:var(--ink);cursor:pointer}
+#trendTools .ops-column-note{display:none}
 #resultPanel .tools select,#resultPanel #filterRows{height:28px;padding-block:2px;font-size:12px;min-width:0;max-width:100%;text-overflow:ellipsis}
 #detailMetric{width:145px}
 #filterRows{width:127px}
@@ -185,6 +185,9 @@
   #resultPanel .panelhead .tools{flex-basis:100%;margin:0}
   #executed{gap:4px 12px}
   #executed span:not(#comparisonPeriods){border:none;padding:0}
+  /* Keep the saved column preference for wider screens and PNG exports. */
+  #trendTools .ops-column-choice{display:none}
+  #trendTools .ops-column-note{display:inline}
   #resultPanel .charts{grid-template-columns:minmax(0,1fr)}
 }
 @container (max-width:701px){
