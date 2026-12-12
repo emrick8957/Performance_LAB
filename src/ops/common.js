@@ -29,7 +29,7 @@ function nav(groups,title,back=labUrl,admin=false){
   if(admin){
     actions.innerHTML='<span>本机管理员控制台</span><a class="entry107" href="'+esc(back)+'">正常工作台 ↗</a>';
     document.querySelector('.brand').innerHTML='<div class="mark">A</div><div><b>Performance LAB Admin</b><small>本地数据治理</small></div>';
-    document.querySelector('.sidefoot').innerHTML='V1.1.2 · 管理员控制台<br>仅本机回环入口<br><a class="entry107" href="'+esc(back)+'">返回正常工作台 ↗</a>';
+    document.querySelector('.sidefoot').innerHTML='V1.1.3 · 管理员控制台<br>仅本机回环入口<br><a class="entry107" href="'+esc(back)+'">返回正常工作台 ↗</a>';
   }else if(session.role==='local'){
     actions.innerHTML='<button type="button">管理员 · 评审与证据</button><a class="entry107" href="/admin.html">管理员控制台 ↗</a>';
     actions.querySelector('button').onclick=()=>location.assign('/admin.html?view=review');

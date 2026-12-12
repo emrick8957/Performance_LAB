@@ -100,7 +100,34 @@ body[data-shared-lab="public"] :is(button[data-v6="publish"], button[data-v6="pu
 .dual-toolbar,.dual-choices{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:8px 0}
 .dual-toolbar label,.dual-choices label{display:inline-flex;align-items:center;gap:5px}
 .dual-toolbar input,.dual-toolbar select{max-width:100%;padding:5px 7px;border:1px solid var(--line);border-radius:4px;background:white}
-.dual-pager{justify-content:flex-end}
+.dual-work-panel{container-type:inline-size}
+.dual-filters{gap:8px}
+.dual-filters label,.dual-search button{flex:none;white-space:nowrap}
+.dual-filters label{gap:6px}
+.dual-filters select[data-dual-quick="phase"]{width:86px}
+.dual-filters select[data-dual-quick="input_len"]{width:94px}
+.dual-filters select[data-dual-quick="prefix_ratio"]{width:75px}
+.dual-search{display:flex;align-items:center;gap:6px;flex:1 1 261px;min-width:0}
+.dual-search label{flex:1 1 147px;min-width:0}
+.dual-search input{flex:1 1 90px;min-width:0;height:30px}
+@container (max-width:755px){
+  .dual-filters .dual-search{flex-basis:100%}
+}
+@container (max-width:540px){
+  .dual-filters>label{flex:1 1 125px;flex-direction:column;align-items:stretch;gap:4px}
+  .dual-filters>label select[data-dual-quick]{width:100%}
+}
+.dual-pager{justify-content:flex-end;gap:8px;margin:8px 0 0}
+.dual-pager select[data-dual-size]{width:auto;min-width:88px;height:30px}
+.dual-page-nav{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.dual-page-nav button{height:30px}
+.b7query-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:14px}
+.b7query-actions>button{height:29px;white-space:nowrap}
+.b7query-actions .b7pager{flex-wrap:nowrap;white-space:nowrap}
+@media(max-width:560px){
+  .b7query-actions{width:100%;gap:5px}
+  .b7query-actions>button{margin-right:auto;padding-inline:6px}
+}
 .dual-panes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .dual-side{min-width:0;border:1px solid var(--line);border-radius:5px;padding:8px;overflow:hidden}
 .dual-side h3 small{display:inline-block;margin-left:5px}

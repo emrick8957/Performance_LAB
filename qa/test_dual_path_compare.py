@@ -220,6 +220,53 @@ def check_linked_loads(page, workspace):
     print("PASS BUG-V1.0.12-01 linked frozen execution, report corroboration, conflicts and offline parity",flush=True)
 
 
+def check_work_controls(page):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    original = page.viewport_size
+    size = page.get_by_role("combobox", name="每页条数")
+    assert size.locator("option").evaluate_all("opts=>opts.map(o=>[o.value,o.text])") == [
+        [str(n), f"{n} 条/页"] for n in (6, 12, 24, 50)]
+    assert size.input_value() == "12"
+    for width in (1085, 980, 390):
+        page.set_viewport_size({"width": width, "height": 850})
+        labels = page.locator(".dual-filters label").evaluate_all("""labels=>labels.map(label=>{
+            const range=document.createRange();
+            range.selectNodeContents(label.firstChild);
+            return [...range.getClientRects()].filter(rect=>rect.width).length;
+        })""")
+        assert labels == [1, 1, 1, 1], (width, labels)
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        assert page.locator(".dual-pager").bounding_box()["height"] <= 31
+        if width == 1085:
+            assert page.locator(".dual-filters").bounding_box()["height"] <= 31
+        else:
+            search = page.locator('[data-dual-quick="query"]').bounding_box()
+            assert search["y"] > page.locator('[data-dual-quick="phase"]').bounding_box()["y"]
+            assert abs(search["y"] - page.locator('[data-dual-action="search"]').bounding_box()["y"]) <= 1
+    page.set_viewport_size(original)
+    size.select_option("6")
+    assert page.locator("[data-dual-work]").count() == 6
+    page.locator('[data-dual-action="next"]').click()
+    assert page.locator(".dual-pager span").inner_text().startswith("2 / ")
+    size.select_option("12")
+    assert page.locator("[data-dual-work]").count() == 12
+    assert page.locator('[data-dual-action="previous"]').is_disabled()
+    search = page.locator('[data-dual-quick="query"]')
+    search.fill("工况 001")
+    page.locator('[data-dual-action="search"]').click()
+    assert page.locator("[data-dual-work]").count() == 1
+    search.fill("无匹配的工况")
+    search.press("Enter")
+    assert page.locator("[data-dual-work]").count() == 0
+    search.fill("工况 002")
+    page.locator('[data-dual-action="reset-work"]').click()
+    assert search.input_value() == ""
+    assert page.locator("[data-dual-work]").count() == 12
+    assert not errors, errors
+    print("PASS filter labels, responsive search, Enter, reset and numeric page sizes", flush=True)
+
+
 def offline(browser,stack,packet,projection_for_shared):
     server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=ROOT/"dist"))
     base=stack.enter_context(running(server))
@@ -233,6 +280,7 @@ def offline(browser,stack,packet,projection_for_shared):
     assert actual==projection_for_shared, [(a,b) for a,b in zip(actual["records"],projection_for_shared["records"]) if a!=b][:2]
     assert page.locator('[data-dual-work]').count()>0
     assert page.locator('[data-dual-action="pending"]').inner_text()=="负载参数待核 1 条"
+    check_work_controls(page)
     check_linked_loads(page,packet["workspace"])
     boundaries=page.evaluate("""([fixed,native])=>{
       const records=dualOfflineProjection().records;

@@ -404,9 +404,24 @@ def test_offline(browser, stack, previous):
     if previous:
         page.evaluate("()=>{t108Prefs.widths['baseline-query']={rate:150,config:180}; t108Prefs.filters['baseline-query']={rate:{kind:'number',min:'0'}}; t108Save();}")
         served[0] = ROOT/"dist"
-        page.reload()
+        # The previous build can have a newer mtime and trigger a stale HTTP 304 on reload.
+        assert page.goto(base+"/index.html?view=history&build=current").ok
         assert page.evaluate("()=>[t108Prefs.widths['baseline-query'].rate,t108Prefs.widths['baseline-query'].config,t108Prefs.filters['baseline-query'].rate.min]")==[150,180,"0"]
         page.locator('[data-t108-bar="baseline-query"] [data-t108-clear]').click()
+    original_viewport = page.viewport_size
+    for width in (1085, 390):
+        page.set_viewport_size({"width": width, "height": 850})
+        toolbar = page.locator(".b7tablehead")
+        export = toolbar.locator('button[data-b7="export"]').bounding_box()
+        pager = toolbar.locator(".b7pager").bounding_box()
+        assert export["x"] + export["width"] <= pager["x"]
+        assert abs(export["y"] - pager["y"]) <= 1
+        if width == 1085:
+            assert toolbar.bounding_box()["height"] < 50
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        assert page.locator(".baseline7 > .b7note").count() == 0
+    page.set_viewport_size(original_viewport)
+    print("PASS query export beside pagination and no trailing note", flush=True)
     query = page.locator(TABLE)
     fields = query.locator("thead th").evaluate_all("(cells)=>cells.map(n=>n.dataset.t108Field)")
     assert fields == FIELDS, fields
@@ -540,6 +555,13 @@ def test_shared(browser, stack, folder):
             else:
                 route.continue_()
         ctx.route("**/*",readonly)
+        guest=stack.enter_context(browser.new_context(extra_http_headers={"X-Performance-LAB-Access":"guest"}))
+        guest.route("**/*",readonly)
+        visitor=guest.new_page()
+        assert visitor.goto(public+"/?view=history").ok
+        assert visitor.evaluate("LAB_SHARED.guest")
+        assert visitor.locator(".b7tablehead .b7pager").is_visible()
+        assert not visitor.locator('[data-b7="export"]').count()
         page=ctx.new_page()
         for base,mode in ((public,"public"),(local,"local")):
             assert page.goto(base+"/?view=history").ok

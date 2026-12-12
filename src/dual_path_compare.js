@@ -447,9 +447,9 @@ function dualQuick(view) {
     const name=DUAL_LOAD.find(c=>c[0]===key)[1];
     return '<label>'+esc(name)+' <select data-dual-quick="'+key+'"><option value="">全部</option>'+
       values.map(v=>'<option value="'+esc(v)+'"'+(dual.quick[key]===v?' selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>';
-  }).join('')+'<label>工况搜索 <input type="search" data-dual-quick="query" value="'+esc(dual.quick.query)+
-    '" placeholder="工况编号 / Token / N/C/R/G"></label>'+
-    dualButton('搜索','search')+dualButton('重置','reset-work');
+  }).join('')+'<div class="dual-search"><label>工况搜索 <input type="search" data-dual-quick="query" value="'+esc(dual.quick.query)+
+    '" placeholder="编号、Token 等" title="工况编号 / Token / N/C/R/G"></label>'+
+    dualButton('搜索','search')+dualButton('重置','reset-work')+'</div>';
 }
 
 function dualWorkPanel(view) {
@@ -459,12 +459,12 @@ function dualWorkPanel(view) {
     DUAL_WORK_COLUMNS.map(([key])=>dualTableCell(dualWorkValue(group,key))).join('')+'</tr>').join('');
   const types={unavailable:'对比数据暂不可用，请刷新。',ungoverned:'当前工作区尚未启用基线治理。'};
   const empty=types[view.projection.state]||(view.groups.length?'无匹配工况':'暂无可归组的有效基线');
-  return '<section class="b7card dual-panel"><h2>工况选择</h2><div class="dual-toolbar">'+dualQuick(view)+'</div><p class="dual-summary">共 '+
+  return '<section class="b7card dual-panel dual-work-panel"><h2>工况选择</h2><div class="dual-toolbar dual-filters">'+dualQuick(view)+'</div><p class="dual-summary">共 '+
     view.groups.length+' 个工况 · 当前 '+view.ordered.length+' 个'+(view.pending.length?' · '+dualButton('负载参数待核 '+view.pending.length+' 条','pending'):'')+'</p>'+
-    dualTable('work',DUAL_WORK_COLUMNS,body,empty)+'<div class="dual-toolbar dual-pager"><label>每页 <select data-dual-size>'+
-    [6,12,24,50].map(n=>'<option '+(n===dual.size?'selected':'')+'>'+n+'</option>').join('')+'</select></label>'+
+    dualTable('work',DUAL_WORK_COLUMNS,body,empty)+'<div class="dual-toolbar dual-pager"><select data-dual-size aria-label="每页条数">'+
+    [6,12,24,50].map(n=>'<option value="'+n+'"'+(n===dual.size?' selected':'')+'>'+n+' 条/页</option>').join('')+'</select><div class="dual-page-nav">'+
     dualButton('上一页','previous',dual.page===1?'disabled':'')+'<span>'+dual.page+' / '+view.pages+'</span>'+
-    dualButton('下一页','next',dual.page===view.pages?'disabled':'')+'</div></section>';
+    dualButton('下一页','next',dual.page===view.pages?'disabled':'')+'</div></div></section>';
 }
 
 function dualPairPanel(view) {
@@ -633,7 +633,7 @@ document.addEventListener('visibilitychange',dualRefreshVisible);
 
 document.addEventListener('change',event=>{
   const el=event.target;
-  if (el.dataset.dualQuick!==undefined) {dual.quick[el.dataset.dualQuick]=el.value.trim();dual.page=1;}
+  if (el.matches('select[data-dual-quick]')) {dual.quick[el.dataset.dualQuick]=el.value.trim();dual.page=1;}
   else if (el.dataset.dualSize!==undefined) {dual.size=Number(el.value);dual.page=1;}
   else if (el.dataset.dualWork!==undefined) {dual.work=el.dataset.dualWork;dualClearPair();}
   else if (el.dataset.dualRun!==undefined) dual[el.dataset.dualSide]=el.dataset.dualRun;
@@ -643,8 +643,16 @@ document.addEventListener('change',event=>{
   } else return;
   render();
 });
+// Let the search/reset button handle the click before replacing its input and buttons.
+document.addEventListener('focusout',event=>{
+  const el=event.target;
+  if (!el.matches('[data-dual-quick="query"]')||event.relatedTarget?.closest('.dual-search')) return;
+  if (el.value.trim()!==dual.quick.query) {
+    dual.quick.query=el.value.trim();dual.page=1;render();
+  }
+});
 document.addEventListener('keydown',event=>{
-  if (event.key==='Enter'&&event.target.matches('[data-dual-quick="query"]')) {
+  if (event.key==='Enter'&&!event.isComposing&&event.target.matches('[data-dual-quick="query"]')) {
     event.preventDefault();
     dual.quick.query=event.target.value.trim();dual.page=1;render();
   }

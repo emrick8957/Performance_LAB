@@ -280,7 +280,32 @@ function v7table(rs,cols=V7FIELDS,{check=false,sort=false,max='650px',tableId=''
   const title=item?baselineLoadDescription(item):k==='seq'?v7disp(r.input)+'/'+v7disp(r.output):k==='path'?v7route(r):v7disp(r[k]);
   return `<td class="${k==='model'?'model':''}" title="${esc(title)}">${v7cell(r,k)}</td>`;
 }).join('')}</tr>`).join('')||`<tr><td colspan="${cols.length+(check?1:0)}" class="b7empty">暂无匹配记录</td></tr>`}</tbody></table></div>`}
-function v7history(){let rs=v7rows(),f=B7.h,found=v7queryRows(),pages=Math.max(1,Math.ceil(found.length/B7.size));B7.page=Math.max(1,Math.min(B7.page,pages));let pg=found.slice((B7.page-1)*B7.size,B7.page*B7.size);return `<section class="b7card"><div class="b7filter">${v7select('模型','model',v7all(rs,'model','全部模型'),f.model,'h',true)}${v7select('版本','version',v7all(rs,'version','全部版本'),f.version)}${v7select('场景','scene',v7all(rs,'scene','全部场景'),f.scene)}${v7select('测试方式','phase',v7all(rs,'phase','全部测试方式'),f.phase)}${v7select('设备','device',v7all(rs,'device','全部设备'),f.device,'h',true)}${v7select('卡数','cards',v7all(rs,'cards','全部卡数'),f.cards)}${v7select('测试路径','path',[['','全部路径'],...V7ROUTES],f.path)}<div class="b7field wide"><label>关键词</label><input type="text" data-b7input="q" value="${esc(f.q)}" placeholder="模型、配置、Case…"></div>${v7btn('⌕ 查询','query','',true)}${v7btn('↻ 重置','reset')}</div><div style="display:flex;justify-content:flex-end;margin-top:9px">${v7btn('↓ 导出 CSV','export')}</div></section><section class="b7card flush"><div class="b7tablehead"><strong>共 ${found.length} 条 <span class="b7mut">/ ${rs.length} 条事实</span></strong><div class="b7pager">${v7btn('‹','prev',B7.page<=1?'disabled':'')}<span>第 ${B7.page} / ${pages} 页</span>${v7btn('›','next',B7.page>=pages?'disabled':'')}<select data-b7sel="pagesize" aria-label="每页条数">${[20,50,100].map(n=>`<option ${n===B7.size?'selected':''} value="${n}">${n} 条/页</option>`).join('')}</select></div></div>${v7table(pg,V7FIELDS,{sort:true})}</section>${v7note()}`}
+function v7history(){
+  const rs=v7rows(),f=B7.h,found=v7queryRows(),pages=Math.max(1,Math.ceil(found.length/B7.size));
+  B7.page=Math.max(1,Math.min(B7.page,pages));
+  const pg=found.slice((B7.page-1)*B7.size,B7.page*B7.size);
+  return `<section class="b7card"><div class="b7filter">
+    ${v7select('模型','model',v7all(rs,'model','全部模型'),f.model,'h',true)}
+    ${v7select('版本','version',v7all(rs,'version','全部版本'),f.version)}
+    ${v7select('场景','scene',v7all(rs,'scene','全部场景'),f.scene)}
+    ${v7select('测试方式','phase',v7all(rs,'phase','全部测试方式'),f.phase)}
+    ${v7select('设备','device',v7all(rs,'device','全部设备'),f.device,'h',true)}
+    ${v7select('卡数','cards',v7all(rs,'cards','全部卡数'),f.cards)}
+    ${v7select('测试路径','path',[['','全部路径'],...V7ROUTES],f.path)}
+    <div class="b7field wide"><label>关键词</label><input type="text" data-b7input="q" value="${esc(f.q)}" placeholder="模型、配置、Case…"></div>
+    ${v7btn('⌕ 查询','query','',true)}${v7btn('↻ 重置','reset')}
+  </div></section>
+  <section class="b7card flush"><div class="b7tablehead">
+    <strong>共 ${found.length} 条 <span class="b7mut">/ ${rs.length} 条事实</span></strong>
+    <div class="b7query-actions">
+      ${v7btn('↓ 导出 CSV','export','title="导出全部筛选结果，按当前排序"')}
+      <div class="b7pager">
+        ${v7btn('‹','prev',B7.page<=1?'disabled':'')}<span>第 ${B7.page} / ${pages} 页</span>${v7btn('›','next',B7.page>=pages?'disabled':'')}
+        <select data-b7sel="pagesize" aria-label="每页条数">${[20,50,100].map(n=>`<option ${n===B7.size?'selected':''} value="${n}">${n} 条/页</option>`).join('')}</select>
+      </div>
+    </div>
+  </div>${v7table(pg,V7FIELDS,{sort:true})}</section>`;
+}
 function v7multi(label,key,opts){let arr=B7.compare[key]||[];return `<details class="b7multi" data-b7menu="${key}"><summary>${label}${arr.length?` · 已选 ${arr.length} 项`:' · 全部'}</summary><div class="b7drop"><div style="display:flex;justify-content:space-between;padding:3px 2px 6px">${v7btn('全选','multi-all',`data-k="${key}"`)}${v7btn('全部 / 清空','multi-clear',`data-k="${key}"`)}</div>${opts.map(o=>{let a=Array.isArray(o)?o:[o,o];return `<label><input type="checkbox" data-b7check="multi" data-k="${key}" data-value="${esc(a[0])}" ${arr.includes(String(a[0]))?'checked':''}>${esc(a[1])}</label>`}).join('')}</div></details>`}
 const V7MULTI=[['模型','model'],['版本','version'],['硬件','device'],['卡数','cards'],['场景','scene'],['输入','input'],['输出','output'],['公共前缀比例','prefixRatio'],['方式','phase'],['测试路径','path']];
 function v7cmpOptions(k){
