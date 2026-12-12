@@ -91,7 +91,7 @@ def make_install(install, runtime_source, repo, data, work):
     input_dir = work / "inputs"
     extract_inputs(data, input_dir)
     command([python, "-X", "utf8", repo / "build.py", "--data-dir", input_dir], work / "build-initial.log")
-    supplemental = ("config_catalog.py", "src/config_catalog_seed.json", "baseline_governance.py", "baseline_key.py",
+    supplemental = ("build-support/nav-shell.json", "config_catalog.py", "src/config_catalog_seed.json", "baseline_governance.py", "baseline_key.py",
                     "dual_path_projection.py", "dist/analysis.html", "dist/analysis-guest.html", "dist/operations-admin.html")
     if (repo / "operations").is_dir():
         shutil.copytree(repo / "operations", install / "app/operations", dirs_exist_ok=True)

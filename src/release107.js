@@ -25,13 +25,6 @@ go=function(v){
  }
  go107Before(v);
 };
-const shell107Before=lcAdminShell;
-lcAdminShell=function(){
- shell107Before();const side=document.querySelector('.side'),foot=side.querySelector('.sidefoot');
- foot.insertAdjacentHTML('beforebegin',labMenuGroups(LAB_NAVIGATION.adminManaged,([k,t,icon])=>'<button class="nav '+(lcAdminTab===k?'active':'')+'" data-lc="admin-tab" data-key="'+labNavEsc(k)+'">'+labNavIcon(icon)+labNavEsc(t)+'</button>'));
- foot.innerHTML='V1.1.2 · 管理员控制台<br>'+(LAB_SHARED.mode?'仅本机回环入口':'仅本地前端隔离，未实现身份认证')+'<br><a class="entry107" href="'+esc(normalEntry107())+'">返回正常工作台 ↗</a>';
- document.querySelector('.topright').innerHTML='<span>'+(LAB_SHARED.mode?'本机管理员控制台':'本地管理员入口（未鉴权）')+'</span><a class="entry107" href="'+esc(normalEntry107())+'">正常工作台 ↗</a>';
-};
 const adminRender107Before=lcAdminRender;
 lcAdminRender=function(){
  if(!isManaged107(lcAdminTab)){S.view='overview';adminRender107Before();return;}

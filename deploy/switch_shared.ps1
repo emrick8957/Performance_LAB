@@ -60,6 +60,7 @@ $files = @('serve_shared.py','shared_store.py','requirements-shared.txt','dist\i
            $launcherFile,'deploy\Caddyfile')
 $catalogFiles = @('config_catalog.py', 'src\config_catalog_seed.json')
 $baselineFiles = @('baseline_governance.py', 'baseline_key.py', 'dual_path_projection.py')
+$optionalFiles = $baselineFiles + @('build-support\nav-shell.json')
 $opsFiles = @('dist\analysis.html','dist\analysis-guest.html','dist\operations-admin.html') +
     @('__init__.py','access.py','backup.py','engine.py','governance.py','http.py','import_worker.py','kernel.js','presence.py','presence_worker.py','presentation.py','process.py','runtime.py','service.py','store.py','worker.cjs','migrate_workspace.py') |
     ForEach-Object {if ($_ -like 'dist\*') {$_} else {'operations\'+$_}}
@@ -88,7 +89,7 @@ if ($previousOps) { $previousFiles += $opsFiles }
 if ($candidateOps) { $candidateFiles += $opsFiles }
 if ($oldHasCatalog) { $previousFiles += $catalogFiles }
 if ($newHasCatalog) { $candidateFiles += $catalogFiles }
-foreach ($file in $baselineFiles) {
+foreach ($file in $optionalFiles) {
     if (Test-Path -LiteralPath (Join-Path $app $file) -PathType Leaf) { $previousFiles += $file }
     if (Test-Path -LiteralPath (Join-Path $source $file) -PathType Leaf) { $candidateFiles += $file }
 }
@@ -107,7 +108,7 @@ function Copy-ReleaseFiles($folder, $destination, $paths) {
 
 function Install-ReleaseFiles($folder, $paths) {
     Copy-ReleaseFiles $folder $app $paths
-    foreach ($file in ($catalogFiles + $baselineFiles + $opsFiles)) {
+    foreach ($file in ($catalogFiles + $optionalFiles + $opsFiles)) {
         $target = Join-Path $app $file
         if ($file -notin $paths -and (Test-Path -LiteralPath $target -PathType Leaf)) {
             Remove-Item -LiteralPath $target -Force
@@ -240,14 +241,12 @@ function Test-Release([string] $Address, $live, [bool] $hasCatalog) {
         throw 'The launcher returned an unexpected admin endpoint.'
     }
     $admin = $actualAdmin.GetLeftPart([UriPartial]::Authority)
-    $expectedPage = ([regex]'<body>').Replace([IO.File]::ReadAllText((Join-Path $app 'dist\index.html')), '<body data-shared-lab="public">', 1)
     $guest = Invoke-WebRequest -Uri "$Address/" -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
     if ($guest.StatusCode -ne 401 -or ($guest.Headers['X-Performance-LAB'] -join '') -ne 'shared-single-operator') {
         throw "The endpoint does not identify the Performance LAB gateway."
     }
     $hasOps = Test-Path -LiteralPath (Join-Path $app 'dist\operations-admin.html')
     if ($hasOps) {
-        $expectedPage = $expectedPage.Replace('<body data-shared-lab="public">','<body data-ops-enabled data-shared-lab="public">')
         $ordinary = Invoke-WebRequest -Uri "$Address/ops/analysis" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 10
         $restricted = Invoke-WebRequest -Uri "$Address/ops/admin" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 10
         $status = Invoke-RestMethod -Uri "$admin/api/ops/admin/status" -NoProxy -TimeoutSec 10
@@ -256,7 +255,19 @@ function Test-Release([string] $Address, $live, [bool] $hasCatalog) {
     $editor = Invoke-WebRequest -Uri "$Address/" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
     $denied = Invoke-WebRequest -Uri "$Address/admin.html" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
     $local = Invoke-WebRequest -Uri $actualAdmin -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
-    if ($editor.StatusCode -ne 200 -or $editor.Content -cne $expectedPage -or $denied.StatusCode -ne 404 -or $local.StatusCode -ne 200) {
+    $manifest = Join-Path $app 'build-support\nav-shell.json'
+    if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+        $variant = if ($hasOps) { 'public-ops' } else { 'public' }
+        $expectedHash = (Get-Content -Raw -Encoding UTF8 -LiteralPath $manifest | ConvertFrom-Json).public.$variant
+        $actualHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($editor.RawContentStream.ToArray()))
+        $matchesBuild = $actualHash -ieq $expectedHash
+    } else {
+        # A rollback may start a version predating role-specific shells.
+        $body = if ($hasOps) { '<body data-ops-enabled data-shared-lab="public">' } else { '<body data-shared-lab="public">' }
+        $expectedPage = ([regex]'<body>').Replace([IO.File]::ReadAllText((Join-Path $app 'dist\index.html')), $body, 1)
+        $matchesBuild = $editor.Content -ceq $expectedPage
+    }
+    if ($editor.StatusCode -ne 200 -or -not $matchesBuild -or $denied.StatusCode -ne 404 -or $local.StatusCode -ne 200) {
         throw 'Workbench build or admin routing verification failed.'
     }
     $after = (& $python -X utf8 $serve --db $db status) | ConvertFrom-Json

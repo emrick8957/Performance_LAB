@@ -1,13 +1,15 @@
 """Run the public workbench and the separate loopback administration entry."""
 import argparse
 from contextlib import ExitStack, closing
+import hashlib
+from html import escape
 import json
 import os
 import sys
 from pathlib import Path
 import sqlite3
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from baseline_governance import BaselineForbidden
 from shared_store import (ForbiddenChange, InvalidWorkspace, WorkspaceConflict,
@@ -48,17 +50,40 @@ def body_json(env):
         raise InvalidWorkspace("请求 JSON 无效") from error
 
 
+def navigation_page(dist, mode, ops_enabled, normal_url):
+    """Prepare trusted role variants once. Only the view can vary per request."""
+    name = "admin.html" if mode == "admin" else "index.html"
+    document = (dist / name).read_bytes()
+    manifest = json.loads((dist.parent / "build-support/nav-shell.json").read_bytes())
+    if manifest["pages"][name] != hashlib.sha256(document).hexdigest():
+        raise ValueError("Navigation manifest does not match " + name)
+    before, _, remainder = document.partition(b"<!--lab-shell-->")
+    _, marker, after = remainder.partition(b"<!--/lab-shell-->")
+    if not marker or b"<!--lab-shell-->" in remainder or b"<!--/lab-shell-->" in after:
+        raise ValueError("Expected a single navigation shell")
+    shared = "public" if mode == "guest" else mode
+    attrs = ' data-ops-enabled' if ops_enabled else ''
+    if mode == "admin":
+        if normal_url:
+            attrs += f' data-normal-url="{escape(normal_url)}"'
+        attrs += ' data-admin-entry="true"'
+    attrs += f' data-shared-lab="{shared}"'
+    if mode == "guest":
+        attrs += ' data-guest="true"'
+    body = b'<body data-admin-entry="true">' if mode == "admin" else b'<body>'
+    before = before.replace(body, f"<body{attrs}>".encode(), 1)
+    variant = mode + ("-ops" if ops_enabled else "")
+    shells = manifest["shells"][variant]
+    if mode == "admin" and normal_url:
+        shells = {key: value.replace('href="index.html"', f'href="{escape(normal_url)}"')
+                  for key, value in shells.items()}
+    return before + b"<!--lab-shell-->", shells, b"<!--/lab-shell-->" + after
+
+
 def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admin_url=None, ops=None):
     dist = Path(dist)
     mode = "admin" if admin else "local" if publisher else "public"
-    marker = f'data-shared-lab="{mode}"'.encode()
-    if admin:
-        page = (dist / "admin.html").read_bytes().replace(
-            b'<body data-admin-entry="true">', b'<body data-admin-entry="true" ' + marker + b'>', 1)
-        if normal_url:
-            page = page.replace(b'<body ', f'<body data-normal-url="{normal_url}" '.encode(), 1)
-    else:
-        page = (dist / "index.html").read_bytes().replace(b"<body>", b"<body " + marker + b">", 1)
+    before, shells, after = navigation_page(dist, mode, ops is not None, normal_url)
     if mode == "local" and os.environ.get("LAB_PA_APPROVED_CAPS"):
         # This optional operator-owned file is outside the workspace and only available on loopback.
         with Path(os.environ["LAB_PA_APPROVED_CAPS"]).open(encoding="utf-8-sig") as handle:
@@ -68,15 +93,21 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             raise ValueError("Invalid local PA approval list")
         content = json.dumps([{k: row[k] for k in fields} for row in approvals], ensure_ascii=True).replace("<", "\\\\u003c")
         element = b'<script type="application/json" id="pa-approved-caps">' + content.encode() + b'</script>'
-        page = page.replace(b"</head>", element + b"</head>", 1)
-    pages = {"/": page, ("/admin.html" if admin else "/index.html"): page}
-    guest_page = page.replace(b'<body data-shared-lab="public">', b'<body data-shared-lab="public" data-guest="true">', 1)
+        before = before.replace(b"</head>", element + b"</head>", 1)
+    pages = {"/", "/admin.html" if admin else "/index.html"}
+    guest_parts = navigation_page(dist, "guest", ops is not None, None) if mode == "public" else None
+
+    def lab_page(guest, query):
+        prefix, variants, suffix = guest_parts if guest else (before, shells, after)
+        default = "published" if admin else "overview"
+        view = parse_qs(query, keep_blank_values=True).get("view", [default])[0]
+        if not admin and view == "caseCompare":
+            view = "compare"
+        return prefix + variants.get(view, variants[default]).encode() + suffix
 
     docs = {}
     admin_drawing = None
     if ops is not None:
-        pages = {k: v.replace(b'<body ', b'<body data-ops-enabled ', 1) for k, v in pages.items()}
-        guest_page = guest_page.replace(b'<body ', b'<body data-ops-enabled ', 1)
         document_roles = {"operations-admin": "admin"} if admin else {
             "analysis": "local" if publisher else "lab", "analysis-guest": "guest"
         }
@@ -85,7 +116,6 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             # The HTTP handler selects this document only after resolving the caller's role.
             attrs = f' data-ops-role="{role}"'
             if admin and normal_url:
-                from html import escape
                 attrs += ' data-normal-url="' + escape(normal_url, quote=True) + '"'
             doc = doc.replace(b'<body>', ('<body' + attrs + '>').encode(), 1)
             if admin:
@@ -126,7 +156,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         if guest and (method not in {"GET", "HEAD"} or path not in {"/", "/index.html", "/api/workspace"}):
             return reply(start, "403 Forbidden", {"error": "游客账号仅可浏览"}, method)
         if method in {"GET", "HEAD"} and path in pages:
-            return reply(start, "200 OK", guest_page if guest else pages[path], method, "text/html; charset=utf-8")
+            return reply(start, "200 OK", lab_page(guest, env.get("QUERY_STRING", "")), method, "text/html; charset=utf-8")
         if method in {"GET", "HEAD"}:
             if admin and path == "/index.html" and normal_url:
                 return redirect(start, normal_url, env.get("QUERY_STRING", ""))

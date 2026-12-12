@@ -2,6 +2,7 @@
 /data/*
 !/data/README.md
 /dist/
+/build-support/
 /private_workspace/
 /baselines/
 /reference/

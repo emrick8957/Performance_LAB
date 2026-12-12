@@ -32,9 +32,6 @@ if (LAB_SHARED.guest) {
 
   const browse = go;
   go = view => browse(views.has(view) ? view : 'overview');
-  const badge = document.createElement('span');
-  badge.textContent = '游客 · 只读';
-  document.querySelector('.topright').append(badge);
   if (!views.has(S.view)) go('overview');
   removeEditingControls();
   const observer = new MutationObserver(removeEditingControls);

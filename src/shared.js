@@ -31,11 +31,15 @@ const LAB_SHARED = (() => {
   return data;
  }
  function load(){
-  try{server=request('GET');return localCopy();}
+  try{
+   server=request('GET');
+   if(!server.workspace || !keys.every(key=>Array.isArray(server.workspace[key])))throw Error('工作区数据不完整');
+   return localCopy();
+  }
   catch(error){
    const content=document.getElementById('content');
    if(content)content.textContent='无法读取共享工作区，请检查服务后刷新。'+error.message;
-   throw error;
+   return null;
   }
  }
  function refresh(){
@@ -107,9 +111,6 @@ const LAB_SHARED = (() => {
   return reply;
  }
  function isLocked(id){return publicEntry&&(server?.lockedSuites||[]).includes(id);}
- if(publicEntry){
-  for(const element of document.querySelectorAll('a[href="admin.html"],button[data-view="review"]'))element.remove();
- }
  return {mode,publicEntry,guest,load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,
   revision:()=>server?.revision, comparison:()=>server?.dualPath};
 })();

@@ -104,10 +104,9 @@ class SharedTest(unittest.TestCase):
         self.assertEqual(self.store.get()["workspace"]["suites"][0]["rows"][0]["repeat"], 1)
 
     def test_public_endpoint_allowlist_and_local_host(self):
-        (self.root / "index.html").write_bytes(b"<body>public</body>")
-        (self.root / "admin.html").write_bytes(b'<body data-admin-entry="true">admin</body>')
-        public = make_app(self.store, self.root)
-        local = make_app(self.store, self.root, admin=True)
+        dist = Path(__file__).resolve().parents[1] / "dist"
+        public = make_app(self.store, dist)
+        local = make_app(self.store, dist, admin=True)
 
         def request(app, path, method="GET", host="127.0.0.1:8080", origin=None):
             statuses = []

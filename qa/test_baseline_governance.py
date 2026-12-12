@@ -304,8 +304,7 @@ class GovernanceTests(unittest.TestCase):
                 self.store.save(current["revision"],current["workspace"],**role)
         with self.assertRaises(ForbiddenChange):
             self.preview(["A"],"migrate")
-        dist=Path(self.temp.name)
-        (dist/"index.html").write_text("<body></body>",encoding="utf-8")
+        dist=Path(__file__).resolve().parents[1] / "dist"
         for header in ({},{"HTTP_X_PERFORMANCE_LAB_ACCESS":"guest"}):
             statuses=[]
             make_app(self.store,dist)({"REQUEST_METHOD":"POST","PATH_INFO":"/api/baselines",

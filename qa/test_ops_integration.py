@@ -13,6 +13,8 @@ from wsgiref.simple_server import make_server, WSGIRequestHandler
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "qa"))
+from test_nav_first_render import WorkspaceResponse, check_navigation, check_ops_failure
 from operations import access
 from operations.engine import Engine
 from operations.service import Service
@@ -77,10 +79,12 @@ def check(args):
             revision=access.configure(store,{"role":role,"revision":revision,"grants":[grant]})["revision"]
         servers={role:make_server("127.0.0.1",0,None,handler_class=Quiet) for role in ("public","local","admin")}
         urls={role:"http://127.0.0.1:"+str(server.server_port) for role,server in servers.items()}
+        controls = {}
         for role,server in servers.items():
             app=make_app(lab,ROOT/"dist",admin=role=="admin",publisher=role=="local",ops=service,
                          normal_url=urls["local"]+"/index.html",admin_url=urls["admin"]+"/admin.html")
-            server.set_app(app)
+            controls[role] = WorkspaceResponse(app)
+            server.set_app(controls[role])
             Thread(target=server.serve_forever,daemon=True).start()
             stack.callback(server.server_close)
             stack.callback(server.shutdown)
@@ -92,6 +96,8 @@ def check(args):
                 headers={"X-Ops-Upstream":service.gateway_token,"X-Ops-Account":role,
                          "X-Performance-LAB-Access":"guest" if role=="guest" else ""}
                 ctx=browser.new_context(extra_http_headers=headers if role in ("guest","lab") else {})
+                check_navigation(ctx, endpoint, role, controls.get(role, controls["public"]))
+                check_ops_failure(ctx, endpoint, role)
                 page=ctx.new_page()
                 page.on("pageerror",lambda e: errors.append(str(e)))
                 page.goto(endpoint+("/admin.html" if role=="admin" else "/index.html"))
