@@ -213,7 +213,7 @@ def main():
         try:
             ready(local + "/healthz", 200, (backend, gateway))
             ready(site, 401, (backend, gateway))
-            for path in ("/admin.html", "/build-support/nav-shell.json", "/workspace.sqlite", "/private_workspace/backup.json")
+            for path in ("/admin.html", "/build-support/nav-shell.json", "/workspace.sqlite", "/private_workspace/backup.json"):
                 try:
                     urlopen(Request(site + path, headers=headers), timeout=3).close()
                 except HTTPError as error:
