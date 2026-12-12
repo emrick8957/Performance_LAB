@@ -263,8 +263,55 @@ def check_work_controls(page):
     page.locator('[data-dual-action="reset-work"]').click()
     assert search.input_value() == ""
     assert page.locator("[data-dual-work]").count() == 12
+    search_button = page.locator('[data-dual-action="search"]')
+    reset = page.locator('[data-dual-action="reset-work"]')
+    pending = page.locator('[data-dual-action="pending"]')
+
+    def check_search(text, count):
+        page.wait_for_function("([q,n])=>dual.quick.query===q && dual.view.ordered.length===n",
+                               arg=[text, count], timeout=3000)
+        assert search.input_value() == text
+        assert page.locator("[data-dual-work]").count() == min(12, count)
+
+    total = page.evaluate("dual.view.ordered.length")
+    search.fill("工况 001")
+    search.dispatch_event("keydown", {"key": "Enter", "isComposing": True})
+    assert page.evaluate("dual.quick.query") == ""
+    search.press("Tab")
+    assert search_button.evaluate("el=>el===document.activeElement")
+    page.keyboard.press("Tab")
+    assert reset.evaluate("el=>el===document.activeElement")
+    assert page.evaluate("dual.quick.query") == ""
+    page.keyboard.press("Tab")
+    check_search("工况 001", 1)
+    assert pending.evaluate("el=>el===document.activeElement")
+    search.fill("工况 002")
+    search.press("Tab")
+    page.locator(".dual-work-panel .dual-summary").click()
+    check_search("工况 002", 1)
+    search.fill("工况 003")
+    search.press("Shift+Tab")
+    check_search("工况 003", 1)
+    assert page.locator('[data-dual-quick="prefix_ratio"]').evaluate("el=>el===document.activeElement")
+    search.fill("工况 001")
+    search.press("Tab")
+    page.keyboard.press("Enter")
+    check_search("工况 001", 1)
+    search.fill("未提交")
+    search.press("Tab")
+    page.keyboard.press("Tab")
+    page.keyboard.press("Enter")
+    check_search("", total)
+    # A held mouse press must reach the outside control even if the search changed.
+    search.fill("工况")
+    page.locator('[data-dual-action="next"]').click(delay=120)
+    assert page.evaluate("dual.page") == 2
+    assert page.evaluate("dual.quick.query") == "工况"
+    reset.click()
+    check_search("", total)
     assert not errors, errors
     print("PASS filter labels, responsive search, Enter, reset and numeric page sizes", flush=True)
+    print("PASS dual search focus exit, Shift+Tab, IME, keyboard actions and held page click", flush=True)
 
 
 def offline(browser,stack,packet,projection_for_shared):

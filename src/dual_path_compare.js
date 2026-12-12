@@ -643,13 +643,26 @@ document.addEventListener('change',event=>{
   } else return;
   render();
 });
-// Let the search/reset button handle the click before replacing its input and buttons.
+// Tab can leave via either button. Only commit when focus leaves the whole search group.
 document.addEventListener('focusout',event=>{
-  const el=event.target;
-  if (!el.matches('[data-dual-quick="query"]')||event.relatedTarget?.closest('.dual-search')) return;
-  if (el.value.trim()!==dual.quick.query) {
-    dual.quick.query=el.value.trim();dual.page=1;render();
+  const group=event.target.closest('.dual-search'), next=event.relatedTarget;
+  if (!group||group.contains(next)) return;
+  const query=group.querySelector('[data-dual-quick="query"]').value.trim();
+  if (query===dual.quick.query) return;
+  function commit() {
+    dual.quick.query=query;
+    dual.page=1;
   }
+  // Outside actions (e.g. Next) need the new filter, but must receive their click
+  // before render replaces the target. A render may itself blur a removed control.
+  if (next) commit();
+  function repaint() {
+    if (!group.isConnected||S.view!=='caseCompare') return;
+    if (next?.matches(':active')) return requestAnimationFrame(repaint);
+    if (!next) commit();
+    render();
+  }
+  setTimeout(repaint,0);
 });
 document.addEventListener('keydown',event=>{
   if (event.key==='Enter'&&!event.isComposing&&event.target.matches('[data-dual-quick="query"]')) {
