@@ -4,6 +4,7 @@ No customer inputs or production data. This is a UI contract test, not an engine
 oracle or a substitute for test_ops_integration.py with approved private inputs.
 """
 import argparse
+import csv
 from datetime import date, timedelta
 import hashlib
 import json
@@ -131,6 +132,31 @@ def assert_png(path):
     assert width==900 and height>450,(width,height)
 
 
+def check_compact_layout(page, role):
+    page.set_viewport_size({"width":1406,"height":850})
+    panel=page.locator(".ops-analysis-condition")
+    assert panel.bounding_box()["height"]<=(220 if role=="local" else 180),role
+    assert page.locator("#resultPanel").bounding_box()["height"]<=110,role
+    expect(panel.locator(".panelhead #templates")).to_be_visible()
+    expect(page.get_by_text("尚未执行分析",exact=True)).to_have_count(1)
+    expect(page.locator("#resultActions")).to_be_hidden()
+    expect(page.locator("#trendTools")).to_be_hidden()
+    expect(page.locator("[data-tab=trend]")).to_be_disabled()
+    for width in (1406,1085,390):
+        page.set_viewport_size({"width":width,"height":850})
+        quick=page.locator(".ops-quick").bounding_box()
+        assert quick["y"]+quick["height"]<=page.locator("#start").bounding_box()["y"],(role,width)
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),(role,width)
+    page.set_viewport_size({"width":1440,"height":1000})
+
+
+def download_csv(page):
+    with page.expect_download() as dl:
+        page.locator("#csv").click()
+    with Path(dl.value.path()).open(encoding="utf-8-sig",newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
 def check(browser, htmls):
     evidence=[]
     for role in ("lab","guest","local"):
@@ -142,6 +168,7 @@ def check(browser, htmls):
         page.wait_for_function("analysis.catalog !== null && analysis.templates.length > 0")
         expect(page.locator("#metricPicker")).not_to_have_attribute("open","")
         expect(page.locator("#raw")).to_be_visible() if role=="local" else expect(page.locator("#raw")).to_be_hidden()
+        check_compact_layout(page,role)
         page.locator("#metricPicker summary").click()
         page.locator("#clearMetrics").click()
         page.locator("#metricGroup").select_option("load")
@@ -186,6 +213,9 @@ def check(browser, htmls):
         page.locator("#execute").click()
         expect(page.locator("#results .ops-trend-card")).to_have_count(6,timeout=15000)
         first=page.locator("#results .ops-trend-card").first
+        assert first.bounding_box()["y"]-page.locator("#resultPanel").bounding_box()["y"]<=90,role
+        expect(page.locator("#trendTools")).to_be_visible()
+        expect(page.locator("#detailTools")).to_be_hidden()
         expect(first.locator(".ops-stat")).to_have_count(4)
         expect(first.locator(".ops-stat").nth(1)).to_contain_text("周期累计（部分）")
         expect(page.locator("#results .ops-trend-card").nth(1)).to_contain_text("日值平均")
@@ -200,10 +230,21 @@ def check(browser, htmls):
         expect(page.locator("#sourceDates")).to_contain_text("2026-12-08")
         expect(page.locator("#executed")).to_contain_text("6 项指标")
         page.locator("[data-tab=compare]").click()
+        expect(page.locator("#compareCount")).to_be_visible()
+        expect(page.locator("#trendTools")).to_be_hidden()
+        page.set_viewport_size({"width":1085,"height":850})
+        assert page.locator(".ops-execution").bounding_box()["height"]<=36,role
+        page.set_viewport_size({"width":1440,"height":1000})
+        if role!="guest":
+            expect(page.locator("#csv")).to_have_text("对比 CSV")
+            rows=download_csv(page)
+            assert len(rows)==6 and {"指标","窗口","单位","A期","B期"}<=rows[0].keys()
         expect(page.locator("#comparisonPeriods")).to_contain_text("2026-11-11")
         expect(page.locator("#comparisonPeriods")).to_contain_text("2026-11-24")
         expect(page.locator("#results th").filter(has_text="单位").first).to_be_visible()
         page.locator("[data-tab=detail]").click()
+        expect(page.locator("#compareCount")).to_be_hidden()
+        expect(page.locator("#detailTools")).to_be_visible()
         page.locator("#period").select_option("both")
         page.locator("#detailMetric").select_option("qa-token-shift")
         page.locator("#detailStatus").select_option("指标缺失")
@@ -211,6 +252,10 @@ def check(browser, htmls):
         expect(detail).to_have_count(2)
         assert {row.locator("td").nth(1).inner_text() for row in detail.all()}=={"A","B"}
         assert all("8-18h" in row.inner_text() for row in detail.all())
+        if role!="guest":
+            rows=download_csv(page)
+            assert len(rows)==2 and {r["期间"] for r in rows}=={"A","B"}
+            assert all(r["状态"]=="指标缺失" and r["窗口"]=="8-18h" for r in rows)
         page.locator("[data-tab=trend]").click()
         assert first.locator("[data-axis-date]").count()>3
         page.locator("#hide").check()
@@ -229,6 +274,14 @@ def check(browser, htmls):
         page.keyboard.press("Escape")
         page.locator("[data-recent='7']").click()
         expect(page.locator("#draftStatus")).to_contain_text("条件已修改")
+        expect(page.locator("#start")).to_have_value("2026-12-02")
+        page.locator("#showConditions").click()
+        facts=page.locator("#dialog[open] .ops-executed-facts")
+        expect(facts).to_contain_text("2026-11-25")
+        expect(facts).not_to_contain_text("2026-12-02")
+        expect(facts).to_contain_text("QA-0001")
+        expect(facts.locator("li")).to_have_count(6)
+        page.keyboard.press("Escape")
         assert len(fake.query)==1 and page.evaluate("JSON.stringify(analysis.executed)")==original
         if role=="guest":
             assert not page.locator("#csv,#png,#saveTemplate,[data-chart-png]").count()
@@ -275,6 +328,8 @@ def check(browser, htmls):
         fake.revoked=True;fake.acl+=1
         page.evaluate("poll()")
         expect(page.locator("#executed")).to_have_text("尚未执行分析")
+        expect(page.locator("#resultActions")).to_be_hidden()
+        expect(page.locator("#trendTools")).to_be_hidden()
         assert page.locator("#results .ops-trend-card").count()==0
         if role=="lab":
             fake.revoked=False;fake.acl+=1

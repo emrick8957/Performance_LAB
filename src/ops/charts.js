@@ -82,7 +82,9 @@ function coverageLabel(summary){
 function chartCard(item,i,enlarged=false){
   const d=item.spec,s=item.a.summary,reasons=(s.reasons||[]).join('、')||(s.partial?'部分应统计日无有效值':'');
   const canPNG=!!memberExportSingle&&!!analysis.catalog?.canExport;
-  return '<article class="panel ops-trend-card" data-chart="'+i+'"><div class="panelhead"><div><h3>'+esc(d.name)+' <small>'+esc(d.unit)+'</small></h3><p class="muted ops-metric-definition">'+esc([d.window,d.grain,d.agg,d.op].filter(Boolean).join(' · '))+'</p></div><div class="row">'+
+  const duplicate=analysis.executed?.result.some(({spec})=>spec.key!==d.key&&spec.name===d.name&&spec.window===d.window);
+  const definition=enlarged||duplicate?[d.window,d.grain,d.agg,d.op,duplicate?d.id:'']:[d.window,d.grain];
+  return '<article class="panel ops-trend-card" data-chart="'+i+'"><div class="panelhead"><div><h3>'+esc(d.name)+' <small>'+esc(d.unit)+'</small></h3><p class="muted ops-metric-definition" title="'+esc(metricName(d))+'">'+esc(definition.filter(Boolean).join(' · '))+'</p></div><div class="row">'+
     (enlarged?'':'<button type="button" data-expand="'+i+'">放大</button>')+(canPNG?'<button type="button" data-chart-png="'+i+'">PNG</button>':'')+'</div></div>'+
     '<div class="panelbody"><div class="ops-stat-grid">'+chartStats(item).map(k=>'<div class="ops-stat"><span>'+esc(k.label)+'</span><strong class="ops-'+k.tone+'">'+esc(metricFmt(k.value))+'</strong><small>'+esc(k.date)+'</small></div>').join('')+'</div>'+
     chartSvg(item)+'<div class="hover sr" aria-live="polite"></div><div class="ops-chart-foot"><div class="ops-legend"><span class="ops-dot">日值</span><span class="ops-ref">可视日均</span></div><span class="'+(s.partial?'ops-analysis-warning':'muted')+'" title="'+esc(reasons)+'">'+esc(coverageLabel(s))+'</span></div>'+

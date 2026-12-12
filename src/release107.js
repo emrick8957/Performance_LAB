@@ -56,7 +56,7 @@ document.addEventListener('click',e=>{
 function exportWorkspaceBackup(){
  try{
   const workspace=LAB_SHARED.mode==='admin' ? LAB_SHARED.backup() : DB;
-  download('Performance_LAB_V1.1.3_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
+  download('Performance_LAB_V1.1.4_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
  }catch(error){toast('备份失败：'+error.message);}
 }
 

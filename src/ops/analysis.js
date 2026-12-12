@@ -74,6 +74,7 @@ function setupGroups(changeModel=true,initialize=false){
   renderMetricPicker();
   setKeys(initialize&&oldKeys.length===0?[...analysis.specs.keys()].slice(0,1):oldKeys);
   if(oldRaw&&!raw.includes(oldRaw))selectionNotice([$('selectionNotice').textContent,'原始模型选择已失效，已切换为全部获准原名。'].filter(Boolean).join(' '));
+  $('model').title=$('model').value;
   presetDates();
 }
 function applyDefaultMetrics(){
@@ -150,9 +151,11 @@ function detailRows(filtered=true){
   }))));
   return rows.filter(r=>(!status||r.status===status)&&(!q||[r.name,r.window,r.date,r.status].join(' ').toLowerCase().includes(q))).sort((a,b)=>a.date.localeCompare(b.date));
 }
+function periodSpan({points},separator=' 至 '){
+  return [points[0]?.date,points.at(-1)?.date].filter(Boolean).join(separator)||'—';
+}
 function executedPeriods(item){
-  const span=side=>[item[side].points[0]?.date,item[side].points.at(-1)?.date].filter(Boolean).join(' 至 ');
-  return 'A 期 '+span('a')+'　 B 期 '+span('b');
+  return 'A 期 '+periodSpan(item.a)+'　 B 期 '+periodSpan(item.b);
 }
 function comparisonNote(s){
   return s.comparison.reasons.join('、')||(s.comparison.zeroBase?'B 期为零，变化率不可算':'可比');
@@ -175,19 +178,60 @@ async function showLineage(key,date,period){
     evidence.textContent=error.status===403?'当前账号没有来源明细权限。':error.message;
   }
 }
+function showExecutedConditions(){
+  const e=analysis.executed;
+  if(!e)return;
+  const q=e.query;
+  const rows=[
+    ['分析来源',sourceNames[q.source]||q.source],['分析模型',q.model],
+    ...(q.raw?[['原始模型',q.raw]]:[]),
+    ['分析周期',executedPeriods(e.result[0])],
+    ['对比方式',q.customB?'自定义 B 期':'上一等长周期'],
+    ['统计日历',calendarName(q.calendar)],['执行快照',e.snapshot]
+  ];
+  const metrics=e.result.map(({spec})=>'<li>'+esc(metricName(spec))+'<small>'+esc(spec.key)+'</small></li>').join('');
+  detail('本次分析条件','<dl class="ops-executed-facts">'+
+    rows.map(([name,value])=>'<dt>'+name+'</dt><dd>'+esc(value)+'</dd>').join('')+
+    '<dt>分析指标</dt><dd><ol>'+metrics+'</ol></dd></dl>');
+}
+function renderResultHeader(e){
+  const tab=analysis.tab;
+  for(const t of document.querySelectorAll('[data-tab]')){
+    t.disabled=!e;
+    t.setAttribute('aria-pressed',String(t.dataset.tab===tab));
+  }
+  $('trendTools').hidden=!e||tab!=='trend';
+  $('detailTools').hidden=!e||tab!=='detail';
+  $('compareCount').hidden=!e||tab!=='compare';
+  $('resultActions').hidden=!e;
+  $('emptyHint').hidden=!!e;
+  $('results').hidden=!e;
+  $('resultPanel').classList.toggle('ops-empty',!e);
+  updateDraftStatus();
+  if(!e){
+    $('executed').textContent='尚未执行分析';
+    $('compareCount').textContent='';
+    return;
+  }
+  if($('csv'))$('csv').textContent=tab==='compare'?'对比 CSV':'明细 CSV';
+  if(tab==='compare'){
+    const count=e.result.filter(s=>Number.isFinite(s.comparison.delta)).length;
+    $('compareCount').textContent='可计算差额 '+count+' / '+e.result.length+' 项';
+  }
+  const totals=e.result.reduce(([used,expected],s)=>[used+s.a.summary.observed,expected+s.a.summary.expected],[0,0]);
+  const {a,b}=e.result[0];
+  $('executed').innerHTML='<span id="comparisonPeriods"><span><b>A 期</b>'+esc(periodSpan(a,'～'))+'</span>'+
+    '<span><b>B 期</b>'+esc(periodSpan(b,'～'))+'</span></span>'+
+    '<span>'+esc(calendarName(e.query.calendar))+'</span><span>'+e.result.length+' 项指标</span>'+
+    '<span><b>A 期有效点</b> '+totals.join('/')+'</span>';
+}
 function renderResults(){
   const e=analysis.executed,host=$('results');
-  if(e){
-    const totals=e.result.reduce((v,s)=>[v[0]+s.a.summary.observed,v[1]+s.a.summary.expected],[0,0]);
-    $('executed').textContent='已执行　'+sourceNames[e.query.source]+' · '+e.query.model+'　'+executedPeriods(e.result[0])+'　'+calendarName(e.query.calendar)+'　'+e.result.length+' 项指标 · 有效点 '+totals.join('/')+'　快照 '+e.snapshot;
-  }else $('executed').textContent='尚未执行分析';
-  updateDraftStatus();
-  for(const t of document.querySelectorAll('[data-tab]'))t.setAttribute('aria-selected',String(t.dataset.tab===analysis.tab));
-  if($('csv'))$('csv').textContent=analysis.tab==='compare'?'周期对比 CSV':'明细 CSV';
-  if(!e){host.innerHTML='<div class="empty"><h3>尚未执行分析</h3><p>选择模型、指标和期间后开始分析。</p></div>';return;}
+  renderResultHeader(e);
+  if(!e){host.replaceChildren();return;}
   if(analysis.tab==='trend'){host.innerHTML='<div class="charts" style="--cols:'+layout.cols+'">'+e.result.map((item,i)=>chartCard(item,i)).join('')+'</div>';linkCharts(host,e.result);}
   else if(analysis.tab==='compare'){
-    host.innerHTML='<p id="comparisonPeriods">'+esc(executedPeriods(e.result[0]))+'　可计算差额 '+e.result.filter(s=>Number.isFinite(s.comparison.delta)).length+' / '+e.result.length+' 项</p>'+
+    host.innerHTML=
       table(['指标','窗口','单位','A 期','B 期','差值','差值单位','变化率','覆盖 A / B','说明'],e.result.map(s=>[s.spec.name,s.spec.window,s.spec.unit,fmt(s.a.summary.value),fmt(s.b.summary.value),fmt(s.comparison.delta),s.comparison.deltaUnit,s.comparison.rate==null?'—':fmt(s.comparison.rate)+'%',s.a.summary.observed+'/'+s.a.summary.expected+' · '+s.b.summary.observed+'/'+s.b.summary.expected,comparisonNote(s)].map(esc)));
   }
   else {
@@ -201,17 +245,37 @@ function filterForm(){
   const field=(label,id,inner,cls='')=>'<label class="'+cls+'">'+label+'<select id="'+id+'">'+inner+'</select></label>';
   const date=(label,id)=>'<input type="date" aria-label="'+label+'" id="'+id+'">';
   const dates=(p)=>'<div class="ops-date-pair">'+date(p+' 期开始',p==='A'?'start':'bStart')+'<span>至</span>'+date(p+' 期结束',p==='A'?'end':'bEnd')+'</div>';
-  return '<section class="panel ops-analysis-condition"><div class="panelhead"><h2>分析条件</h2><div class="row"><span id="memberTemplate"></span>'+btn('resetAnalysis','重置')+'</div></div><div class="panelbody">'+
-    '<div class="ops-analysis-fields">'+
-      '<div class="ops-model-field">'+field('分析模型','model','')+field('原始模型','raw','')+'</div>'+
-      '<div class="ops-period-field"><span class="ops-field-label">分析周期 · A 期</span>'+dates('A')+
-        '<div class="ops-quick"><span class="muted">最近</span>'+[7,14,30,90].map(n=>'<button type="button" data-recent="'+n+'" aria-pressed="false">'+n+' 天</button>').join('')+
-        '<select id="range" aria-label="快捷周期" hidden>'+[7,14,30,90].map(n=>'<option value="'+n+'" '+(n===14?'selected':'')+'>'+n+'</option>').join('')+opt('custom','自定义')+'</select></div></div>'+
-      '<div>'+field('统计日历','calendar',opt('cn_workday','中国工作日历')+opt('natural','自然日'))+'</div>'+
-      '<div>'+field('对比周期 · B 期','customB',opt('0','上一等长周期')+opt('1','自定义 B 期'))+'</div>'+
-      '<div>'+field('分析来源','source','')+'<small id="sourceDates" class="muted"></small></div>'+
-    '</div><div id="bDates" class="ops-b-period" hidden><span class="ops-field-label">自定义 B 期</span>'+dates('B')+'</div>'+
-    '<div class="ops-template-row">'+field('分析模板','templates',opt('','选择模板'))+btn('applyTemplate','套用模板')+'</div>'+
+  return `<section class="panel ops-analysis-condition">
+    <div class="panelhead">
+      <div class="ops-condition-title"><h2>分析条件</h2><small id="sourceDates" class="muted"></small></div>
+      <div class="ops-template-row">
+        <div class="ops-template-choice">${field('分析模板','templates',opt('','选择模板'))}${btn('applyTemplate','套用模板')}</div>
+        <span id="memberTemplate"></span>${btn('resetAnalysis','重置')}
+      </div>
+    </div>
+    <div class="panelbody">
+      <div class="ops-analysis-fields">
+        ${field('分析来源','source','')}
+        ${field('分析模型','model','','ops-model-field')}
+        <div class="ops-period-field">
+          <div class="ops-period-title">
+            <span class="ops-field-label">分析周期 · A 期</span>
+            <div class="ops-quick" role="group" aria-label="最近天数">
+              <span class="muted">最近</span>
+              ${[7,14,30,90].map(n=>'<button type="button" data-recent="'+n+'" aria-pressed="false">'+n+' 天</button>').join('')}
+              <select id="range" aria-label="快捷周期" hidden>
+                ${[7,14,30,90].map(n=>'<option value="'+n+'" '+(n===14?'selected':'')+'>'+n+'</option>').join('')}
+                ${opt('custom','自定义')}
+              </select>
+            </div>
+          </div>
+          ${dates('A')}
+        </div>
+        ${field('统计日历','calendar',opt('cn_workday','中国工作日历')+opt('natural','自然日'),'ops-calendar-field')}
+        ${field('对比周期 · B 期','customB',opt('0','上一等长周期')+opt('1','自定义 B 期'),'ops-compare-field')}
+        ${field('原始模型','raw','','ops-raw-field')}
+        <div id="bDates" hidden><span class="ops-field-label">自定义 B 期</span>${dates('B')}</div>
+      </div>`+
     '<div class="ops-metric-row"><b class="ops-field-label">分析指标</b><details id="metricPicker" class="ops-picker"><summary>＋ 选择指标 <b id="selectedCount">0</b></summary>'+
       '<div class="ops-picker-panel"><div class="ops-picker-search">'+
         '<label>搜索指标<input id="metricSearch" type="search" placeholder="名称、窗口、单位"></label>'+field('指标分类','metricGroup',opt('','全部分类'))+'</div>'+
@@ -251,9 +315,42 @@ function analysisNavigation(){
   const navGroups=LAB_NAVIGATION.ordinary.map(([group,items])=>[group,items.filter(([id])=>session.role!=='guest'||id!=='design').map(([id,label,icon])=>[label,labUrl+'?view='+id,icon])]);
   nav([...navGroups,...LAB_NAVIGATION.opsNormal.map(([group,items])=>[group,items.map(([url,label,icon])=>[label,url,icon])])],'指标分析工作台');
 }
+function resultsPanel(){
+  const tabs=[['trend','趋势图'],['compare','周期对比'],['detail','数据明细']];
+  return `<section class="panel" id="resultPanel">
+    <div class="panelhead">
+      <h2>分析结果</h2>
+      <div class="tabs seg" role="group" aria-label="分析视图">
+        ${tabs.map(([k,n])=>'<button type="button" data-tab="'+k+'" aria-controls="results">'+n+'</button>').join('')}
+      </div>
+      <div class="tools" id="trendTools" hidden>
+        <label>布局 <select id="columns">${opt(2,'双列')}${opt(1,'单列')}</select></label>
+        <label>视图 <select id="zoom">${opt(0,'完整期间')}${opt(7,'末 7 点')}${opt(14,'末 14 点')}</select></label>
+        <label><input id="hide" type="checkbox">隐藏非统计日及指标缺失</label>
+      </div>
+      <span id="compareCount" class="muted" hidden></span>
+      <div id="detailTools" class="tools" hidden>
+        <label>明细期间<select id="period">${opt('both','A 和 B 期')}${opt('a','A 期')}${opt('b','B 期')}</select></label>
+        <label>明细指标<select id="detailMetric"></select></label>
+        <label>数据状态<select id="detailStatus"></select></label>
+        <input id="filterRows" type="search" placeholder="筛选明细" aria-label="筛选明细">
+      </div>
+    </div>
+    <div class="panelbody">
+      <div class="ops-execution">
+        <div id="executed" class="muted"></div>
+        <span id="emptyHint" class="muted">确认上方条件后，点击「开始分析」查看结果。</span>
+        <div class="ops-result-actions" id="resultActions" hidden><span id="memberOutput"></span>${btn('showConditions','查看分析条件 ›')}</div>
+      </div>
+      <p id="draftStatus" class="ops-analysis-warning" role="status"></p>
+      <div id="results"></div>
+    </div>
+  </section>`;
+}
 async function startAnalysis(){
   analysisNavigation();
-  $('work').innerHTML=filterForm()+'<section class="panel"><div class="panelhead"><h2>分析结果</h2></div><div class="panelbody"><div id="executed" class="muted"></div><p id="draftStatus" class="ops-analysis-warning" role="status"></p><div class="tabs seg">'+[['trend','趋势图'],['compare','周期对比'],['detail','数据明细']].map(([k,n])=>'<button data-tab="'+k+'">'+n+'</button>').join('')+'</div><div class="tools"><label>布局 <select id="columns">'+opt(2,'双列')+opt(1,'单列')+'</select></label><label>视图 <select id="zoom">'+opt(0,'完整期间')+opt(7,'末 7 点')+opt(14,'末 14 点')+'</select></label><label><input id="hide" type="checkbox">隐藏非统计日及指标缺失</label><span id="memberOutput"></span></div><div id="detailTools" class="tools" hidden><label>明细期间<select id="period">'+opt('both','A 和 B 期')+opt('a','A 期')+opt('b','B 期')+'</select></label><label>明细指标<select id="detailMetric"></select></label><label>数据状态<select id="detailStatus"></select></label> <input id="filterRows" type="search" placeholder="筛选明细" aria-label="筛选明细"></div><div id="results"></div></div></section>';
+  $('work').innerHTML=filterForm()+resultsPanel();
+  on('showConditions',showExecutedConditions);
   $('cancel').disabled=true;$('cancel').hidden=true;$('execute').disabled=true;syncLayout();
   on('source',()=>{setupGroups();draftChanged();},'change');on('model',()=>{setupGroups(false);draftChanged();},'change');
   on('raw',draftChanged,'change');on('calendar',draftChanged,'change');
@@ -274,7 +371,7 @@ async function startAnalysis(){
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('metricPicker').open){e.preventDefault();closePicker();$('metricPicker').querySelector('summary').focus();}});
   on('execute',executeQuery);on('cancel',async()=>{await cancelQuery();notice('已取消计算。');});
   on('templates',()=>memberTemplateState?.(),'change');on('applyTemplate',applyTemplate);on('resetAnalysis',resetConditions);
-  for(const n of document.querySelectorAll('[data-tab]'))n.onclick=()=>{analysis.tab=n.dataset.tab;$('detailTools').hidden=analysis.tab!=='detail';renderResults();};
+  for(const n of document.querySelectorAll('[data-tab]'))n.onclick=()=>{analysis.tab=n.dataset.tab;renderResults();};
   for(const id of ['columns','zoom','hide'])on(id,()=>{layout.cols=+$('columns').value;layout.zoom=+$('zoom').value;layout.hideAxisGaps=$('hide').checked;renderResults();},'change');
   on('filterRows',()=>{analysis.filter=$('filterRows').value;analysis.page=0;renderResults();},'input');for(const id of ['period','detailMetric','detailStatus'])on(id,()=>{analysis.period=$('period').value;analysis.page=0;renderResults();},'change');
   memberControls?.();renderResults();await loadCatalog();setInterval(()=>poll().catch(error=>notice(error.message)),10000);
