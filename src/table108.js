@@ -30,10 +30,11 @@ function t108Matches(v,f){if(!f)return true;const missing=t108Missing(v);if(f.bl
 function t108Rules(id){return t108Prefs.filters[id]||{};}
 function t108Active(id){return Object.keys(t108Rules(id)).length>0;}
 const T108_NUM=new Set(['pi','di','pc','dc','cards','context','input','output','prefix','designPrefix','prefixRatio','cttft','ctpot','ain','aout','n','c','sysc','rate','prefixCount','ttft','ttft90','tpot','tpot90','time','in','perin','out','perout','total','pertotal','qps','reqIn','reqOut','prefill','success','joint','actualcache','goodput']);
-const t108BaseValue=(r,k)=>k==='path'?v7route(r):k==='seq'?`${v7disp(r.input)} / ${v7disp(r.output)}`:k==='features'?(r.features||'查看明细'):k==='config'?(r.config||null):r[k];
+const t108BaseValue=(r,k)=>k===T108_SEQ_INPUT?r.input:k===T108_SEQ_OUTPUT?r.output:k==='path'?v7route(r):k==='seq'?`${v7disp(r.input)} / ${v7disp(r.output)}`:k==='features'?(r.features||'查看明细'):k==='config'?(r.config||null):r[k];
 const t108Q0=v7queryRows,t108C0=v7cmpRows;
-function t108BaseMatch(r,id){
+function t108BaseMatch(r,id,except){
   return Object.entries(t108Rules(id)).every(([k,f])=>{
+    if(k===except)return true;
     const item=r.loadEvidence?.[k];
     if (item && f.blank==='na') return item.status==='notApplicable';
     if (item && f.blank==='empty') return item.value===null && item.status!=='notApplicable';
@@ -72,11 +73,12 @@ function t108ColumnKind(field,label,values){if(field==='remark')return 'text';if
  const a=values.filter(v=>!t108Missing(v));if(a.length&&a.every(v=>t108Num(v)!==null))return 'number';if(/吞吐|并发|请求数|Token|卡数|次数|步长|SLO率|成功率|QPS|TTFT|TPOT|Prefix|复用率|缓存率|Seed|速率/i.test(label)&&!/[\/]/.test(label)&&a.every(v=>t108Num(v)!==null))return 'number';return /备注|说明|原因|参数|文件/.test(label)?'text':'multi';}
 function t108ExtraFields(row,col){const s=t108Suite(row);if(s){let a=suiteState(s);const map={model:s.profile.model,device:s.profile.device,cards:s.profile.cards,covered:a.covered,runs:a.runs,pub:a.pub,name:s.name,id:s.id,version:s.profile.version,created:createdTime9(s.created),mode:s.profile.mode==='fixed'?'固定负载':'固定SLO',remark:s.remark??''};return map[col];}return undefined;}
 function t108Record(row){try{return JSON.parse(row.dataset.t108Record||'{}');}catch(_){return {};}}
-function t108Get(info,row,key){if(info.paged){const r=info.byKey.get(row.dataset.t108Row);if(r)return t108BaseValue(r,key);}if(key.startsWith('sub:')){const k=key.slice(4),s=t108ExtraFields(row,k);if(s!==undefined)return s;const p=info.subs.get(key);if(p){const cell=row.cells[p.index],v=t108Raw(cell);if(p.part!=null)return String(v??'').split(/\s*\/\s*/)[p.part]??null;}const m=k.match(/^part:(.+):(\d+)$/),raw=t108Record(row);if(m&&Object.hasOwn(raw,m[1]))return String(raw[m[1]]??'').split(/\s*\/\s*/)[Number(m[2])]??null;return null;}
+function t108Get(info,row,key){if(info.paged||([T108_SEQ_INPUT,T108_SEQ_OUTPUT].includes(key)&&info.t.classList.contains('b7table'))){const r=info.byKey.get(row.dataset.t108Row);if(r)return t108BaseValue(r,key);}if(key.startsWith('sub:')){const k=key.slice(4),s=t108ExtraFields(row,k);if(s!==undefined)return s;const p=info.subs.get(key);if(p){const cell=row.cells[p.index],v=t108Raw(cell);if(p.part!=null)return String(v??'').split(/\s*\/\s*/)[p.part]??null;}const m=k.match(/^part:(.+):(\d+)$/),raw=t108Record(row);if(m&&Object.hasOwn(raw,m[1]))return String(raw[m[1]]??'').split(/\s*\/\s*/)[Number(m[2])]??null;return null;}
  const i=info.fields.findIndex(c=>c.key===key);if(i<0)return t108Record(row)[key];const f=info.fields[i];if(f.key==='remark'){const s=t108Suite(row);return s?.remark??'';}if(row.dataset.t108Row){const r=info.byKey.get(row.dataset.t108Row);if(r&&row.cells[i]?.closest('.b7table'))return t108BaseValue(r,key);}return t108Raw(row.cells[i]);}
 function t108Options(info,key){if(info.controlled)return dualTableOptions(info.controlled,key);if(info.paged)return info.all.map(r=>t108BaseValue(r,key));return info.rows.map(r=>t108Get(info,r,key));}
 function t108Subfields(info){for(const f of info.fields){let arr=[];
  if(info.rows.some(r=>t108Suite(r))){if(f.label==='模型 / 设备')arr=[['model','模型','multi'],['device','设备','multi'],['cards','卡数','number']];if(f.label==='覆盖 / Run / 已发布')arr=[['covered','覆盖','number'],['runs','Run','number'],['pub','已发布','number']];if(f.label==='测试套名称 / ID')arr=[['name','测试套名称','text'],['id','测试套ID','text']];}
+ if(f.key==='seq'&&info.t.classList.contains('b7table'))arr=[['part:seq:0','输入长度','number',0],['part:seq:1','输出长度','number',1]];
  if(!arr.length&&!info.paged&&/^(输入\s*\/\s*输出|请求数\s*\/\s*并发|计划请求数\s*\/\s*并发|P\s*\/\s*D卡数|P\s*\/\s*D实例|有效\s*\/\s*异常\s*\/\s*重复|卡TTFT\s*\/\s*卡TPOT)/.test(f.label)){let parts=f.label.split('/');arr=parts.map((s,i)=>['part:'+f.key+':'+i,t108Clean(s),'number',i]);}
  for(const [k,label,kind,part] of arr){let key='sub:'+k;info.subs.set(key,{key,label,kind,index:f.index,part});f.subs.push(key);}
  }}
@@ -92,10 +94,34 @@ function t108Attach(t,root,ordinal){t108AddRemarks(t);const h=t.tHead.rows[0];le
  // Widths must survive changes in visible fields; measure original natural layout before applying colgroup.
  if(t.getBoundingClientRect().width>0)t108ApplyWidths(info);t108FilterRows(info);
 }
+function t108RuleSummary(info,key,f){
+  if(t108LengthField(info,key))return t108LengthSummary(f);
+  if(f.blank==='na')return '不适用';
+  if(f.blank==='empty')return '空白';
+  if(f.blank==='nonempty')return '非空白';
+  if(f.kind==='multi'){
+    const label=key==='seq'&&info.t.classList.contains('b7table')?t108PairLabel:v=>v||'空白';
+    return f.values.length?f.values.map(label).join('、'):'无选项';
+  }
+  if(f.kind==='text')return f.q||'非空白';
+  return [f.min||'不限',f.max||'不限'].join('～');
+}
 function t108DataRows(info){return info.paged?(info.id==='baseline-query'?v7queryRows():v7cmpRows()):t108Visible(info.t);}
 function t108FilterRows(info){const filters=info.filterable?t108Rules(info.id):{};if(!info.paged&&!info.controlled){for(const r of info.rows)r.hidden=!Object.entries(filters).every(([k,f])=>{const v=t108Get(info,r,k);if(!info.fields.some(x=>x.key===k)&&!info.subs.has(k)&&!Object.hasOwn(t108Record(r),k)&&!k.startsWith('sub:part:'))return false;return t108Matches(v,f);});let empty=info.t.querySelector('tr.t108-empty');if(info.rows.length&&!t108Visible(info.t).length){if(!empty){empty=document.createElement('tr');empty.className='t108-empty';let td=document.createElement('td');td.colSpan=info.fields.length;td.textContent='列筛选无匹配记录';empty.append(td);info.t.tBodies[0].append(empty);}}else empty?.remove();}
  const active=Object.keys(filters);for(const f of info.fields){const b=info.h.cells[f.index].querySelector('.t108-filter');if(b){const on=active.includes(f.key)||f.subs.some(k=>active.includes(k));b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));}}
- const bar=info.bar;if(bar){const total=info.paged?info.all.length:info.rows.length,n=info.paged?t108DataRows(info).length:t108Visible(info.t).length;bar.querySelector('.t108-count').textContent=`显示 ${n} / ${total} 条${info.paged?'（全量）':info.id.startsWith('versions|')||info.id.startsWith('hardware|')?' · 明细筛选，不改变上方图表':''}`;bar.querySelector('.t108-chips').replaceChildren(...active.map(k=>{let f=filters[k],label=info.fields.find(x=>x.key===k)?.label||info.subs.get(k)?.label||('隐藏列 '+([...compactCols,...fullCols].find(c=>c[0]===k)?.[1]||k));const b=document.createElement('button');b.type='button';b.className='t108-chip';b.dataset.t108Remove=k;b.textContent=label+'：'+(f.blank==='na'?'不适用':f.blank==='empty'?'空白':f.blank==='nonempty'?'非空白':f.kind==='multi'?(f.values.length?f.values.map(x=>x||'空白').join('、'):'无选项'):f.kind==='text'?(f.q||'非空白'):[f.min||'不限',f.max||'不限'].join('～'))+' ×';b.title=b.textContent;return b;}));bar.querySelector('[data-t108-clear]').disabled=!active.length;bar.querySelector('[data-t108-widthreset]').disabled=!Object.keys(t108Prefs.widths[info.id]||{}).length;}
+ const bar=info.bar;if(bar){const total=info.paged?info.all.length:info.rows.length,n=info.paged?t108DataRows(info).length:t108Visible(info.t).length;bar.querySelector('.t108-count').textContent=`显示 ${n} / ${total} 条${info.paged?'（全量）':info.id.startsWith('versions|')||info.id.startsWith('hardware|')?' · 明细筛选，不改变上方图表':''}`;
+  bar.querySelector('.t108-chips').replaceChildren(...active.map(k=>{
+    const label=info.fields.find(x=>x.key===k)?.label||info.subs.get(k)?.label||
+      ('隐藏列 '+([...compactCols,...fullCols].find(c=>c[0]===k)?.[1]||k));
+    const b=document.createElement('button');
+    b.type='button';b.className='t108-chip';b.dataset.t108Remove=k;
+    b.title=b.textContent=label+'：'+t108RuleSummary(info,k,filters[k])+' ×';
+    return b;
+  }));
+  bar.querySelector('[data-t108-clear]').disabled=!active.length;
+  bar.querySelector('[data-t108-widthreset]').disabled=!Object.keys(t108Prefs.widths[info.id]||{}).length;
+  t108LengthEmpty(info,filters,n);
+ }
  // Change actual bulk selection targets, not merely the visual rows. Explicit scope is the current visible filtered rows.
  if(info.root.id==='content'&&!info.controlled)t108UpdateSelections(info);
 }
@@ -115,14 +141,22 @@ const t108Eligible0=lcPublishedEligible;lcPublishedEligible=function(s){const a=
 function t108FilteredResultRows(s){let rows=resultsFor(s);const info=t108FindMain(x=>x.t.classList.contains('resulttable'));if(S.view!=='resultDetail'||!info||!t108Active(info.id)||s.id!==selectedSuite)return rows;const ids=new Set(t108Visible(info.t).map(r=>r.querySelector('button[data-v6="run6"]')?.dataset.key).filter(Boolean));return rows.filter(r=>ids.has(r.id));}
 // Matrix export and default plan use the same filtered rows as the table. Standard export is explicitly full library.
 const t108Matrix0=matrixRows;matrixRows=function(){let rs=t108Matrix0(),i=t108FindMain(x=>x.h.querySelector('[data-action="select-all"]'));if(t108Rendering||!i||!t108Active(i.id)||lcAdminTab!=='matrix')return rs;let ids=new Set(t108Visible(i.t).map(r=>r.querySelector('button[data-action="matrix-detail"]')?.dataset.key));return rs.filter(r=>ids.has(rowKey(r)));};
-function t108CloseMenu(){t108Menu?.node?.remove();t108Menu=null;}
+function t108CloseMenu(){t108Menu?.resize?.disconnect();t108Menu?.node?.remove();t108Menu=null;}
 function t108Clear(id,renderNow=true){delete t108Prefs.filters[id];t108Save();if(renderNow)render();}
 function t108ApplyRule(info,key,rule){let map=t108Prefs.filters[info.id]||{};if(rule)map[key]=rule;else delete map[key];if(Object.keys(map).length)t108Prefs.filters[info.id]=map;else delete t108Prefs.filters[info.id];if(info.controlled==='work')dual.page=1;if(info.paged){if(info.id==='baseline-query')B7.page=1;else{B7.cmpPage=1;const eligible=new Set(v7cmpRows().map(r=>r.key));for(const k of [...B7.picked])if(!eligible.has(k))B7.picked.delete(k);}}t108Save();t108CloseMenu();if(info.root.id==='drawerbody'){t108FilterRows(info);}else render();}
 function t108MenuOpen(info,f,button){t108CloseMenu();const menu=document.createElement('div');menu.className='t108-pop';menu.setAttribute('role','dialog');menu.setAttribute('aria-label','列筛选 '+f.label);document.body.append(menu);let key=f.key;
  const sub=f.subs.map(k=>info.subs.get(k)),choices=[{key:f.key,label:f.label,kind:f.kind},...sub];const existing=choices.find(c=>t108Rules(info.id)[c.key]);if(existing)key=existing.key;
  const rect=button.getBoundingClientRect();menu.style.left=Math.max(8,Math.min(rect.left,innerWidth-326))+'px';menu.style.top=Math.max(8,Math.min(rect.bottom+4,innerHeight-365))+'px';t108Menu={node:menu,button,info};
+ if(t108LengthField(info,key)||(f.key==='seq'&&info.t.classList.contains('b7table'))){
+   // A longer value list can replace a short range panel while the menu is open.
+   const resize=new ResizeObserver(()=>{
+     menu.style.top=Math.max(8,Math.min(parseFloat(menu.style.top),innerHeight-menu.offsetHeight-8))+'px';
+   });
+   resize.observe(menu);
+   t108Menu.resize=resize;
+ }
  function body(){let item=choices.find(x=>x.key===key),kind=item.kind,old=t108Rules(info.id)[key]||{},opts=[...new Set(t108Options(info,key).map(t108Text))].sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}));if(kind==='multi'&&opts.length>500){kind='text';}let selected=new Set((info.controlled||old.kind==='multi')&&Array.isArray(old.values)?old.values:opts),blank=old.blank||'',search='';
- menu.replaceChildren();const title=document.createElement('div');title.className='t108-pop-head';title.textContent='筛选 · '+f.label;menu.append(title);
+ menu.classList.remove('t108-length-pop');menu.replaceChildren();const title=document.createElement('div');title.className='t108-pop-head';title.textContent='筛选 · '+f.label;menu.append(title);
  if(info.controlled){const group=document.createElement('div');group.className='t108-option-actions';for(const [dir,label] of [[1,'升序'],[-1,'降序']]){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>dualSetSort(info.controlled,key,dir);group.append(b);}menu.append(group);}
  if(sub.length){const sel=document.createElement('select');sel.setAttribute('aria-label','筛选子字段');for(const c of choices){const o=document.createElement('option');o.value=c.key;o.textContent=c.label;sel.append(o);}sel.value=key;sel.onchange=()=>{key=sel.value;body();};menu.append(sel);}
   const blankSel=document.createElement('select');blankSel.setAttribute('aria-label','空值条件');
@@ -130,9 +164,29 @@ function t108MenuOpen(info,f,button){t108CloseMenu();const menu=document.createE
   const blankOptions=loadField?[['','全部'],['empty','仅未知'],['nonempty','仅有数值'],['na','仅不适用']]:
     [['','全部（含空值）'],['empty','仅空白'],['nonempty','仅非空白']];
   for(const [v,l] of blankOptions){const o=document.createElement('option');o.value=v;o.textContent=l;blankSel.append(o);}blankSel.value=blank;menu.append(blankSel);
+ if(t108LengthField(info,key))return t108LengthMenu(info,key,menu,old,blankSel);
+ const optionLabel=v=>key==='seq'&&info.t.classList.contains('b7table')?t108PairLabel(v):v;
  let q,lo,hi,renderOpts;
  if(kind==='multi'||(info.controlled&&kind==='number')){
-  q=document.createElement('input');q.type='search';q.placeholder='搜索筛选值';q.setAttribute('aria-label','搜索筛选值');menu.append(q);const group=document.createElement('div');group.className='t108-option-actions';const all=document.createElement('button'),none=document.createElement('button');all.textContent='全选';none.textContent='清空';all.type=none.type='button';group.append(all,none);menu.append(group);const box=document.createElement('div');box.className='t108-options';menu.append(box);renderOpts=()=>{box.replaceChildren();for(const v of opts.filter(x=>(x||'空白').toLowerCase().includes(search.toLowerCase()))){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=selected.has(v);c.value=v;c.setAttribute('aria-label',v||'空白');c.onchange=()=>{if(c.checked)selected.add(v);else selected.delete(v);};const sp=document.createElement('span');sp.textContent=v||'（空白）';l.append(c,sp);box.append(l);}};q.oninput=()=>{search=q.value;renderOpts();};all.onclick=()=>{for(const v of opts.filter(x=>(x||'空白').toLowerCase().includes(search.toLowerCase())))selected.add(v);renderOpts();};none.onclick=()=>{selected.clear();renderOpts();};renderOpts();
+  q=document.createElement('input');q.type='search';q.placeholder='搜索筛选值';q.setAttribute('aria-label','搜索筛选值');menu.append(q);
+  const group=document.createElement('div');group.className='t108-option-actions';
+  const all=document.createElement('button'),none=document.createElement('button');
+  all.textContent='全选';none.textContent='清空';all.type=none.type='button';group.append(all,none);menu.append(group);
+  const box=document.createElement('div');box.className='t108-options';menu.append(box);
+  const visibleOptions=()=>opts.filter(v=>(optionLabel(v)||'空白').toLowerCase().includes(search)||v.toLowerCase().includes(search));
+  renderOpts=()=>{
+    box.replaceChildren();
+    for(const v of visibleOptions()){
+      const l=document.createElement('label'),c=document.createElement('input');
+      c.type='checkbox';c.checked=selected.has(v);c.value=v;c.setAttribute('aria-label',optionLabel(v)||'空白');
+      c.onchange=()=>{if(c.checked)selected.add(v);else selected.delete(v);};
+      const sp=document.createElement('span');sp.textContent=optionLabel(v)||'（空白）';sp.title=v;l.append(c,sp);box.append(l);
+    }
+  };
+  q.oninput=()=>{search=q.value.toLowerCase();renderOpts();};
+  all.onclick=()=>{for(const v of visibleOptions())selected.add(v);renderOpts();};
+  none.onclick=()=>{selected.clear();renderOpts();};
+  renderOpts();
  }else if(kind==='text'){q=document.createElement('input');q.type='search';q.placeholder='包含关键词';q.setAttribute('aria-label','包含关键词');q.value=old.q||'';menu.append(q);}
  if(kind==='number'||kind==='date'){let group=document.createElement('div');group.className='t108-range';lo=document.createElement('input');hi=document.createElement('input');lo.type=hi.type=kind==='date'?'date':'number';if(kind==='number')lo.step=hi.step='any';lo.placeholder='最小值';hi.placeholder='最大值';lo.setAttribute('aria-label','下界');hi.setAttribute('aria-label','上界');lo.value=old.min??'';hi.value=old.max??'';group.append(lo,hi);menu.append(group);}
  const err=document.createElement('div');err.className='t108-error';menu.append(err);const foot=document.createElement('div');foot.className='t108-pop-foot';const clear=document.createElement('button'),cancel=document.createElement('button'),apply=document.createElement('button');clear.type=cancel.type=apply.type='button';clear.textContent='清除本字段';cancel.textContent='取消';apply.textContent='应用';apply.className='primary';foot.append(clear,cancel,apply);menu.append(foot);clear.onclick=()=>t108ApplyRule(info,key,null);cancel.onclick=t108CloseMenu;apply.onclick=()=>{let f={kind,blank:blankSel.value};if(kind==='multi'){f.values=[...selected];if(opts.every(v=>selected.has(v))&&selected.size===opts.length&&!f.blank)f=null;}else if(kind==='text'){f.q=q.value.trim();if(!f.q&&!f.blank)f=null;}else{f.min=lo.value;f.max=hi.value;if((lo.value&&hi.value)&&(kind==='number'?Number(lo.value)>Number(hi.value):lo.value>hi.value)){err.textContent='下界不能大于上界';return;}if(info.controlled&&kind==='number'&&!(opts.every(v=>selected.has(v))&&selected.size===opts.length))f.values=[...selected];if(!lo.value&&!hi.value&&!f.blank&&!f.values)f=null;}t108ApplyRule(info,key,f);};}

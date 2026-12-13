@@ -342,8 +342,20 @@ function dualFiltered(value,rule) {
   return t108Matches(value,{...rule,blank:''});
 }
 
-function dualMatches(id,get) {
-  return Object.entries(t108Rules(id)).every(([key,rule])=>dualFiltered(get(key),rule));
+function dualMatches(id,get,except) {
+  return Object.entries(t108Rules(id)).every(([key,rule])=>key===except||dualFiltered(get(key),rule));
+}
+
+function dualWorkMatches(group,except) {
+  const get=key=>dualWorkValue(group,key);
+  if (!['phase','input_len','prefix_ratio'].every(key=>!dual.quick[key]||String(get(key))===dual.quick[key]))return false;
+  const query=dual.quick.query.trim().toLowerCase();
+  if (/^(?:\d+(?:\.\d+)?|\.\d+)\s*k$/.test(query)) {
+    let length;
+    try {length=t108ParseLength(query,'K');} catch {return false;}
+    if (!['input_len','output_len'].some(key=>String(get(key))===length))return false;
+  } else if (![group.label,...DUAL_LOAD.map(([key])=>get(key))].join(' ').toLowerCase().includes(query))return false;
+  return dualMatches(DUAL_TABLE.work,get,except);
 }
 
 function dualClearPair() {
@@ -392,10 +404,7 @@ function dualPrepare() {
       if (matching.length===1) dual.work=matching[0].key;
     }
   }
-  const filtered=groups.filter(group=>['phase','input_len','prefix_ratio'].every(key=>!dual.quick[key]||
-    String(dualWorkValue(group,key))===dual.quick[key])&&
-    [group.label,...DUAL_LOAD.map(([key])=>dualWorkValue(group,key))].join(' ').toLowerCase().includes(dual.quick.query.toLowerCase())&&
-    dualMatches(DUAL_TABLE.work,key=>dualWorkValue(group,key)));
+  const filtered=groups.filter(group=>dualWorkMatches(group));
   const ordered=dualSort(filtered,dual.sort.work,dualWorkValue);
   const work=filtered.find(group=>group.key===dual.work);
   if (!work&&dual.work!==null) {dual.work=null;dualClearPair();}
@@ -441,9 +450,11 @@ function dualTable(side,columns,body,empty) {
     (body||'<tr><td colspan="'+(columns.length+1)+'" class="empty">'+esc(empty)+'</td></tr>')+'</tbody></table></div>';
 }
 
-function dualTableCell(value) {
+function dualTableCell(value,key) {
   const rendered=dualLabel(value);
-  return '<td data-t108-value="'+esc(JSON.stringify(value??null))+'" title="'+esc(rendered)+'">'+esc(rendered)+'</td>';
+  const short=key==='input_len'||key==='output_len'?v7short(value):null;
+  const title=short&&short!==String(value)?short+' = '+rendered+' Token':rendered;
+  return '<td data-t108-value="'+esc(JSON.stringify(value??null))+'" title="'+esc(title)+'">'+esc(rendered)+'</td>';
 }
 
 function dualButton(label,action,extra='') {
@@ -455,9 +466,10 @@ function dualQuick(view) {
     const values=[...new Set(view.groups.map(group=>String(dualWorkValue(group,key))))].sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}));
     const name=DUAL_LOAD.find(c=>c[0]===key)[1];
     return '<label>'+esc(name)+' <select data-dual-quick="'+key+'"><option value="">全部</option>'+
-      values.map(v=>'<option value="'+esc(v)+'"'+(dual.quick[key]===v?' selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>';
+      values.map(v=>'<option value="'+esc(v)+'"'+(dual.quick[key]===v?' selected':'')+'>'+
+        esc(key==='input_len'&&v7short(v)!==v?v+' ('+v7short(v)+')':v)+'</option>').join('')+'</select></label>';
   }).join('')+'<div class="dual-search"><label>工况搜索 <input type="search" data-dual-quick="query" value="'+esc(dual.quick.query)+
-    '" placeholder="编号、Token 等" title="工况编号 / Token / N/C/R/G"></label>'+
+    '" placeholder="编号、Token 等" title="工况编号 / Token（支持 128K） / N/C/R/G"></label>'+
     dualButton('搜索','search')+dualButton('重置','reset-work')+'</div>';
 }
 
@@ -465,7 +477,7 @@ function dualWorkPanel(view) {
   const body=view.ordered.slice((dual.page-1)*dual.size,dual.page*dual.size).map(group=>
     '<tr class="'+(view.work?.key===group.key?'dual-selected':'')+'"><td><input type="radio" name="dual-work" data-dual-work="'+
     esc(group.key)+'" aria-label="选择'+group.label+'" '+(view.work?.key===group.key?'checked':'')+'></td>'+
-    DUAL_WORK_COLUMNS.map(([key])=>dualTableCell(dualWorkValue(group,key))).join('')+'</tr>').join('');
+    DUAL_WORK_COLUMNS.map(([key])=>dualTableCell(dualWorkValue(group,key),key)).join('')+'</tr>').join('');
   const types={unavailable:'对比数据暂不可用，请刷新。',ungoverned:'基线管理尚未启用，请管理员核对初始化状态。'};
   const empty=types[view.projection.state]||(view.groups.length?'无匹配工况':'暂无满足同工况对比条件的基线');
   return '<section class="b7card dual-panel dual-work-panel"><h2>工况选择</h2><div class="dual-toolbar dual-filters">'+dualQuick(view)+'</div><p class="dual-summary">共 '+

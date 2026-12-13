@@ -402,11 +402,26 @@ def test_offline(browser, stack, previous):
     page = ctx.new_page()
     assert page.goto(base+"/index.html?view=history").ok
     if previous:
-        page.evaluate("()=>{t108Prefs.widths['baseline-query']={rate:150,config:180}; t108Prefs.filters['baseline-query']={rate:{kind:'number',min:'0'}}; t108Save();}")
+        page.evaluate("""()=>{
+          t108Prefs.widths['baseline-query']={rate:150,config:180};
+          t108Prefs.filters['baseline-query']={rate:{kind:'number',min:'0'},
+            input:{kind:'number',min:'16',max:'16'},output:{kind:'number',min:'1024',max:'1024'}};
+          t108Save();
+        }""")
         served[0] = ROOT/"dist"
         # The previous build can have a newer mtime and trigger a stale HTTP 304 on reload.
         assert page.goto(base+"/index.html?view=history&build=current").ok
         assert page.evaluate("()=>[t108Prefs.widths['baseline-query'].rate,t108Prefs.widths['baseline-query'].config,t108Prefs.filters['baseline-query'].rate.min]")==[150,180,"0"]
+        expect(page.locator('[data-t108-remove="input"]')).to_contain_text("16 Token")
+        expect(page.locator('[data-t108-remove="output"]')).to_contain_text("1K")
+        page.locator(f'{TABLE} [data-t108-filter="input"]').click()
+        expect(page.get_by_label("长度单位")).to_have_value("Token")
+        expect(page.get_by_label("下界")).to_have_value("16")
+        page.keyboard.press("Escape")
+        page.get_by_role("button",name="改为 16K").click()
+        assert page.evaluate("v7queryRows().length>0 && v7queryRows().every(r=>r.input===16384&&r.output===1024)")
+        assert page.evaluate("t108Rules('baseline-query').output.min")=="1024"
+        print("PASS old Token bounds retained until explicit correction, widths and other filters unchanged")
         page.locator('[data-t108-bar="baseline-query"] [data-t108-clear]').click()
     original_viewport = page.viewport_size
     for width in (1085, 390):
@@ -561,6 +576,11 @@ def test_shared(browser, stack, folder):
         assert visitor.goto(public+"/?view=history").ok
         assert visitor.evaluate("LAB_SHARED.guest")
         assert visitor.locator(".b7tablehead .b7pager").is_visible()
+        visitor.locator(f'{TABLE} [data-t108-filter="output"]').click()
+        visitor.get_by_role("checkbox", name="1K", exact=True).check()
+        visitor.get_by_role("button", name="应用", exact=True).click()
+        expect(visitor.locator('[data-t108-remove="output"]')).to_contain_text("1K")
+        assert visitor.evaluate("v7queryRows().length>0 && v7queryRows().every(r=>r.output===1024)")
         assert not visitor.locator('[data-b7="export"]').count()
         page=ctx.new_page()
         for base,mode in ((public,"public"),(local,"local")):

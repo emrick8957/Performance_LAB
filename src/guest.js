@@ -19,6 +19,10 @@ if (LAB_SHARED.guest) {
     if (view) return views.has(view);
     if (element.closest(".pa-workbench,#drawerbody .pa-read") && element.hasAttribute("data-pa-read")) return true;
     if (element.matches("a[data-ops-link]") || element.matches(readingFields)) return true;
+    // Length filters operate on the visible projection only, including the empty-state shortcut.
+    if (element.closest('.t108-length-pop,.t108-length-empty')) return true;
+    if (element.closest('.b7table') && ['input','output','context','seq'].includes(element.dataset.t108Filter)) return true;
+    if (element.matches('[data-t108-remove]') && element.closest('.baseline7 .t108-bar')) return true;
     if (element.closest('.dual-path-scope,.dual-panel') && element.matches('[data-dual-action],[data-dual-quick],[data-dual-size],[data-dual-work],[data-dual-run],[data-dual-metric],[data-t108-filter],[data-t108-remove]')) return true;
     return Object.entries(readingActions).some(([attribute, values]) =>
       values.includes(element.dataset[attribute]));
