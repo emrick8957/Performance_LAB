@@ -47,6 +47,15 @@ def main():
                 assert page.locator('[data-pa=source] option').count()==(2 if role=='local' else 1)
                 assert bool(page.locator('[data-pa-export]').count())==(role=='local')
                 assert page.evaluate("paCache.points.every(p=>p.status==='PUBLISHED'&&p.versionId==='1.0')")
+                page.locator('#pa-intervals').locator('..').locator('summary').click()
+                page.locator('[data-pa-calc=gain]').first.click()
+                assert '计算公式' in page.locator('#drawerbody').inner_text()
+                page.keyboard.press('Escape')
+                page.locator('[data-pa=showOverall]').check()
+                page.locator('[data-pa-calc=overall]').first.click()
+                assert '吞吐保持率' in page.locator('#drawerhead').inner_text()
+                assert bool(page.locator('[data-pa-export]').count())==(role=='local')
+                page.keyboard.press('Escape')
                 before=page.evaluate('paCache.stamp')
                 store.revision+=1
                 if role=='local':

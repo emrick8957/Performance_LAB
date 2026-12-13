@@ -69,7 +69,11 @@ function paExport(kind) {
 function paRule(el,normalize) {
   const k=el.dataset.pa, fallback=k==='gain'?60:50,cap=k==='gain'?100:1000,raw=el.value;
   const n=raw.trim()!==''&&Number.isFinite(Number(raw))?Number(raw):fallback;
-  paState.rules[k]=Math.min(cap,Math.max(0,n));if(normalize)el.value=String(paState.rules[k]);
+  const next=Math.min(cap,Math.max(0,n));
+  if(normalize)el.value=String(next);
+  // On blur the input event already updated the page. Replacing a pressed button here loses its click.
+  if(next===paState.rules[k])return;
+  paState.rules[k]=next;
   paRegroup(false);paRenderResults(true);
 }
 document.addEventListener('input',event=>{
@@ -79,6 +83,7 @@ document.addEventListener('change',event=>{
   const el=event.target;if(!el.closest('.pa-workbench'))return;
   const k=el.dataset.pa;
   if(k==='gain'||k==='delay'){paRule(el,true);return;}
+  if(k==='showOverall'){paState.showOverall=el.checked;paRenderIntervalTable();return;}
   if(el.hasAttribute('data-pa-filter')){
     const field=el.dataset.paFilter,set=paState.filters[field]??=new Set();
     if(el.checked)set.add(el.value);else set.delete(el.value);
@@ -92,7 +97,7 @@ document.addEventListener('change',event=>{
     const p=paPlans[+el.dataset.paPlan];if(el.checked)paState.checks.add(p.key);else paState.checks.delete(p.key);document.querySelector('[data-pa-export=plans]').disabled=!paState.checks.size;return;
   } else if(k==='allRuns'){paState.allRuns=el.checked;paState.curvePage=0;paRenderCharts();return;
   } else if(k==='source'){paState=Object.assign(paInitial(),{source:el.value});paCache=null;render();return;
-  } else if(k==='axis'||k==='strict'||k==='multi'){paState[k]=k==='axis'?el.value:el.checked;paState.chosen=null;paState.reps.clear();paState.checks.clear();
+  } else if(k==='axis'||k==='strict'||k==='multi'){if(k==='axis')paState.showOverall=false;paState[k]=k==='axis'?el.value:el.checked;paState.chosen=null;paState.reps.clear();paState.checks.clear();
   } else if(k==='target')paState.slo.target=el.value;
   else if(k==='slo')paState.slo.mode=el.value;
   else if(k==='ttarget'||k==='ptarget'){const n=PA.num(el.value);paState.slo[k==='ttarget'?'ttft':'tpot']=n>0?n*(k==='ttarget'?1000:1):null;}
@@ -107,6 +112,7 @@ document.addEventListener('click',event=>{
   if(paFocus && el?.dataset.action==='close-drawer') {const old=paFocus;paFocus=null;queueMicrotask(()=>old.isConnected&&old.focus());}
   if(!el || (!ws && !el.closest('#drawerbody .pa-read')))return;
   if(el.dataset.paExport){paExport(el.dataset.paExport);return;}
+  if(el.dataset.paCalc){paShowCalculation(el);return;}
   const id=el.dataset.paPoint??el.dataset.paDot;
   if(id){const p=paCache.points.find(r=>r.id===id);if(p){paHideTip();paDetails(p,el.dataset.paDot?paNearby(el):[]);}return;}
   const k=el.dataset.pa;if(!k)return;
