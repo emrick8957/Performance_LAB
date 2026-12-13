@@ -81,6 +81,9 @@ function t108LengthMenu(info,key,menu,old,blank){
   menu.classList.add('t108-length-pop');
   const values=t108LengthCandidates(info,key).map(t108Text).filter(Boolean);
   const selected=new Set(old.values||[]);
+  // An explicit empty checklist used to match nothing. Only a user edit
+  // may replace it with the new checklist's unrestricted default.
+  let keepEmpty=info.controlled==='work'&&Array.isArray(old.values)&&!selected.size;
   const options=[...new Set([...values,...selected])].sort((a,b)=>Number(a)-Number(b));
   const hasBounds=old.kind==='number'&&(old.min||old.max);
   let mode=hasBounds?'range':'list';
@@ -110,7 +113,7 @@ function t108LengthMenu(info,key,menu,old,blank){
   const buttons=panel.querySelectorAll('[data-mode]');
   let visible=[];
   function tally(){
-    counter.textContent=selected.size?'已选 '+selected.size+' 项':'未勾选时不限';
+    counter.textContent=keepEmpty?'原筛选无选项，清空后不限':selected.size?'已选 '+selected.size+' 项':'未勾选时不限';
   }
   function showOptions(){
     const query=search.value.trim().replace(/[,\s]/g,'').toLowerCase();
@@ -122,7 +125,7 @@ function t108LengthMenu(info,key,menu,old,blank){
       const short=t108LengthLabel(value),n=t108Num(value);
       check.type='checkbox';check.checked=selected.has(value);check.value=value;
       check.setAttribute('aria-label',short);
-      check.onchange=()=>{if(check.checked)selected.add(value);else selected.delete(value);tally();};
+      check.onchange=()=>{keepEmpty=false;if(check.checked)selected.add(value);else selected.delete(value);tally();};
       raw.textContent=n!==null&&short.endsWith('K')?n.toLocaleString('en-US')+' Token':'';
       line.append(check,short,raw);box.append(line);
     }
@@ -130,8 +133,8 @@ function t108LengthMenu(info,key,menu,old,blank){
     tally();
   }
   search.oninput=showOptions;
-  find('[data-all]').onclick=()=>{visible.forEach(v=>selected.add(v));showOptions();};
-  find('[data-none]').onclick=()=>{selected.clear();showOptions();};
+  find('[data-all]').onclick=()=>{if(visible.length)keepEmpty=false;visible.forEach(v=>selected.add(v));showOptions();};
+  find('[data-none]').onclick=()=>{keepEmpty=false;selected.clear();showOptions();};
   const bounds=()=>[lo,hi].map(box=>t108ParseLength(box.value,unit));
   function previewBounds(){
     preview.textContent='';error.textContent='';
@@ -156,7 +159,6 @@ function t108LengthMenu(info,key,menu,old,blank){
   };
   // The original dual-path control allowed combining a value list and bounds.
   const legacy=hasBounds&&Array.isArray(old.values);
-  if(legacy)find('.t108-legacy').textContent='同时按原勾选值筛选。可切换到按值选择调整。';
   function switchMode(next){
     mode=next;
     const onlyBlank=['empty','na'].includes(blank.value);
@@ -164,6 +166,8 @@ function t108LengthMenu(info,key,menu,old,blank){
     list.hidden=mode!=='list';range.hidden=mode!=='range';
     for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.mode===mode));
     error.textContent='';
+    find('.t108-legacy').textContent=keepEmpty?'原筛选无选项，当前不会匹配工况。请切换到按值选择调整或清空。':
+      legacy&&selected.size?'同时按原勾选值筛选。可切换到按值选择调整。':'';
     if(mode==='range')previewBounds();else showOptions();
   }
   buttons.forEach(b=>b.onclick=()=>switchMode(b.dataset.mode));
@@ -175,7 +179,9 @@ function t108LengthMenu(info,key,menu,old,blank){
     if(!panel.hidden&&mode==='range'){
       const parsed=previewBounds();if(!parsed)return;
       Object.assign(rule,parsed,{unit});
-      if(legacy&&selected.size)rule.values=[...selected];
+      if(keepEmpty||(legacy&&selected.size))rule.values=[...selected];
+    }else if(!panel.hidden&&keepEmpty){
+      return t108ApplyRule(info,key,{...old,blank:blank.value});
     }else if(!panel.hidden&&selected.size){
       rule.kind='multi';rule.values=options.filter(v=>selected.has(v));
     }

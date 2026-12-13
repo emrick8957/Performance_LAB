@@ -4,10 +4,12 @@ from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
-from shared_store import empty_workspace
+from shared_store import WorkspaceStore, empty_workspace
 from test_baseline_query_fields import TABLE, STORAGE, export_query, fixture_pair
+from test_dual_path_compare import open_filter, publish_fixture
 from test_v1093_config import new_context
 from test_workload_catalog import QuietFiles, running
 
@@ -186,6 +188,46 @@ def check_related(page,base):
     print("PASS independent input/output filters in comparison, version and hardware detail tables")
 
 
+def check_saved_work_filters(browser, stack, base, errors):
+    """Before V1.1.6, clearing the checklist could persist an explicit empty set."""
+    with TemporaryDirectory() as folder:
+        state = publish_fixture(WorkspaceStore(Path(folder) / "test.sqlite"))["workspace"]
+    ctx = new_context(stack, browser, errors)
+    page = ctx.new_page()
+    page.goto(base+"/?view=caseCompare")
+    page.evaluate("data=>localStorage.setItem(STORAGE,JSON.stringify(data))", state)
+    page.reload()
+    ids = "()=>dual.view.ordered.map(g=>g.key)"
+    original = page.evaluate(ids)
+    assert len(original) == 17 and len(set(original)) == len(original)
+    for key, value in (("input_len", "16384"), ("output_len", "1024")):
+        for low, selected in (("", []), ("1", []), ("1", [value]), (str(int(value)+1), [value])):
+            page.evaluate("""([key,min,values])=>{
+                t108Prefs.filters[DUAL_TABLE.work]={[key]:{kind:'number',blank:'',min,max:'',values}};
+                t108Save();
+            }""", [key, low, selected])
+            page.reload()
+            expected = original if selected and low == "1" else []
+            assert page.evaluate(ids) == expected
+            pop = open_filter(page, "work", key)
+            button(pop, "应用").click()
+            assert page.evaluate(ids) == expected, (key, low, selected)
+            page.reload()
+            assert page.evaluate(ids) == expected
+            pop = open_filter(page, "work", key)
+            if not selected:
+                button(pop, "按值选择").click()
+                expect(pop.locator(".t108-option-actions span")).to_contain_text("无选项")
+                pop.locator(".t108-options input").first.check()
+                button(pop, "应用").click()
+                assert page.evaluate(ids) == original
+                pop = open_filter(page, "work", key)
+            button(pop, "清除本字段").click()
+            page.reload()
+            assert page.evaluate(ids) == original
+    print("PASS legacy dual input/output empty sets, range intersection, edit, clear and reload")
+
+
 def check():
     with sync_playwright() as pw, ExitStack() as stack:
         browser=pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"))
@@ -204,6 +246,7 @@ def check():
         check_ranges(page)
         check_options(page)
         check_related(page,base)
+        check_saved_work_filters(browser,stack,base,errors)
         assert not errors,errors
         assert page.evaluate("localStorage.getItem(STORAGE)")==original
         print("PASS workspace unchanged")
