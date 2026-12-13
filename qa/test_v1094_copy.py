@@ -340,8 +340,8 @@ def run_slo_and_max(stack,browser,errors,base,history,receipt):
     install(missing,base,history,"pending",1)
     wizard(missing,"clone-suite",SOURCE)
     assert missing.locator('input[data-edit="seed"]').first.input_value() == ""
-    missing.get_by_text("CONF字段待绑定",exact=False).click()
-    assert "seed 未绑定" in missing.locator(".wizardbody").inner_text()
+    missing.get_by_text("待补充的执行参数",exact=False).click()
+    assert "请填写随机种子（seed）" in missing.locator(".wizardbody").inner_text()
     write_json(receipt.directory/"缺失执行参数验证.json",{"seedNullOrMissing":True})
 
 

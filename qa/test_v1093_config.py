@@ -256,7 +256,7 @@ def run_config(args, result, browser, stack, errors):
         assert "已存在" in controller.locator("#config-form-error").inner_text()
         controller.locator("#config-value").fill("未知")
         tool(controller,"submit",scope="#drawerfoot").click()
-        assert "合法" in controller.locator("#config-form-error").inner_text()
+        assert "不可填写未知、待定等临时值" in controller.locator("#config-form-error").inner_text()
         tool(controller,"close",scope="#drawerfoot").click()
         copy_id = add_item(controller,"version","QA.1-rca","QA 大小写独立版",action="copy",key=identifiers["version"])
         assert copy_id != identifiers["version"]

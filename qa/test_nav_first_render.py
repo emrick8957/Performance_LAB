@@ -190,7 +190,8 @@ def check_ops_failure(context, endpoint, role):
         before = page.locator(".side .nav").all_text_contents()
         assert pending, (role, path)
         pending.pop().fulfill(status=500, json={"error": "QA unavailable"})
-        page.wait_for_function("document.querySelector('#notice').textContent.includes('QA unavailable')")
+        page.wait_for_function("document.querySelector('#notice').textContent.includes('检查连接后重试')")
+        assert "QA unavailable" not in page.locator("body").inner_text()
         assert page.locator(".side .nav").all_text_contents() == before
         assert page.locator(".side .active").get_attribute("href") == expected
     page.close()

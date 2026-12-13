@@ -179,7 +179,21 @@ def feature_drawers(page, *, has_load=False):
                 has=page.locator("span").filter(has_text=re.compile(r"^(请求速率\(req/s\)|前缀数量)$")))
             assert load_rows.count()==2
             load_rows.evaluate_all("rows=>rows.forEach(row=>row.remove())")
-        details[key] = digest(page.locator("#drawerbody").inner_text().encode())
+        content = page.locator("#drawerbody").inner_text()
+        # Only the two approved labels differ from the 1.0.9.2 snapshot.
+        # Require their exact replacements and retain the full digest for all other text.
+        labels = [("参照补图33–37的配置浮窗交互重建。已知字段来自V1.2或用户发布结果。"
+                   "没有逐条绑定证据的开关显示未采集，不将截图中某条记录的开关复制给其他行。",
+                   "未记录的开关显示为未采集。")]
+        if key == "feature":
+            labels.append(("PCP / DCP / DSA-CP（原图特性字段）", "PCP / DCP / DSA-CP"))
+        for previous, current in labels:
+            if has_load:
+                assert previous not in content and content.count(current) == 1
+            else:
+                assert content.count(previous) == 1
+                content = content.replace(previous, current)
+        details[key] = digest(content.encode())
         page.evaluate("closeDrawer()")
     return details
 
