@@ -12,13 +12,27 @@ async function api(path,data,signal) {
     init.headers={'Content-Type':raw?'application/octet-stream':'application/json','X-Ops-CSRF':session?.csrf||''};
     init.body=raw?data:JSON.stringify(data);
   }
-  const response=await fetch('/api/ops/'+path,init);
-  const result=await response.json();
-  if (!response.ok) { const error=new Error(result.error||String(response.status));error.status=response.status;throw error; }
+  const reading=data===undefined||['query','visibility','lineage','export'].includes(path);
+  const failure=reading?'暂时无法获取数据，请检查连接后重试。':'无法确认操作结果，请先查看最新记录，避免重复提交。';
+  let response,result;
+  try {
+    response=await fetch('/api/ops/'+path,init);
+    result=await response.json();
+  } catch(error) {
+    if(error.name==='AbortError')throw error;
+    throw Object.assign(Error(failure),{status:response?.status});
+  }
+  if(!response.ok || !result || typeof result!=='object' ||
+      (path==='visibility' && typeof result.stale!=='boolean') ||
+      (path==='query' && (!Array.isArray(result.result)||!result.snapshot))) {
+    const fallback=[401,403].includes(response.status)?'当前账号无权访问，请核对登录身份。':failure;
+    const message=result?.code&&result?.requestId?result.error+'（查询号 '+result.requestId+'）':fallback;
+    throw Object.assign(Error(message),{status:response.status,code:result?.code});
+  }
   return result;
 }
 function notice(msg=''){ $('notice').textContent=msg; }
-function on(id,handler,type='click') { $(id).addEventListener(type, async e=>{try{await handler(e);}catch(error){if(error.name!=='AbortError')notice(error.message);}}); }
+function on(id,handler,type='click') { $(id).addEventListener(type, async e=>{try{await handler(e);}catch(error){if(error.name!=='AbortError')notice(error instanceof SyntaxError?'内容格式有误，请检查文件或高级编辑中的 JSON。':error.message);}}); }
 function detail(title,html){$('detailTitle').textContent=title;$('detail').innerHTML=html;if(!$('dialog').open)$('dialog').showModal();}
 function table(headers,rows){return '<div class="tablewrap"><table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';}
 function nav(groups,title,back=labUrl,admin=false){
@@ -29,9 +43,9 @@ function nav(groups,title,back=labUrl,admin=false){
   if(admin){
     actions.innerHTML='<span>本机管理员控制台</span><a class="entry107" href="'+esc(back)+'">正常工作台 ↗</a>';
     document.querySelector('.brand').innerHTML='<div class="mark">A</div><div><b>Performance LAB Admin</b><small>本地数据治理</small></div>';
-    document.querySelector('.sidefoot').innerHTML='V1.1.4 · 管理员控制台<br>仅本机回环入口<br><a class="entry107" href="'+esc(back)+'">返回正常工作台 ↗</a>';
+    document.querySelector('.sidefoot').innerHTML='V1.1.5 · 管理员控制台<br>仅本机回环入口<br><a class="entry107" href="'+esc(back)+'">返回正常工作台 ↗</a>';
   }else if(session.role==='local'){
-    actions.innerHTML='<button type="button">管理员 · 评审与证据</button><a class="entry107" href="/admin.html">管理员控制台 ↗</a>';
+    actions.innerHTML='<button type="button">系统说明与数据管理</button><a class="entry107" href="/admin.html">管理员控制台 ↗</a>';
     actions.querySelector('button').onclick=()=>location.assign('/admin.html?view=review');
   }else{
     actions.innerHTML=session.role==='guest'?'<span>游客 · 只读</span>':'';

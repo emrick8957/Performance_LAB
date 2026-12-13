@@ -321,6 +321,9 @@ def check_editor_imports(before, after):
                 {(row.get("name"), row.get("case_id")) for row in suite["rows"]},
             )
         fingerprints, run_cases = frozen[suite["id"]]
+        from baseline_governance import result_download
+        if result_download(run.get("raw")):
+            raise InvalidWorkspace("结果导出表仅供查阅，请使用现场回填文件")
         identity = run.get("identity")
         kind = run.get("publicationKind")
         allowed_kinds = {"fixed"} if suite["profile"].get("mode") == "fixed" else {"process", "existing"}

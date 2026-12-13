@@ -49,12 +49,14 @@ function baselineOfflineFingerprint(run) {
 }
 
 function baselineOfflineCandidate(run, operation, request) {
-  if (!run?.valid || run.prefixConflict) throw Error('Run 无发布资格');
+  if (!run?.valid) throw Error('Run 无发布资格');
+  if (run.prefixConflict) throw Error('公共前缀配置冲突');
   const {suite, row} = baselineRunConfig(run);
   if (['RUN-000043','RUN-000044'].includes(run.id) && suite.id === 'TS-000040') throw Error('历史关联待核');
-  if (pendingPrefixConflict(suite, run.identity, run.configVersion) || !maxResult106(suite, row, run).publishable) {
-    throw Error('前缀配置或 W07 发布资格待核');
+  if (pendingPrefixConflict(suite, run.identity, run.configVersion)) {
+    throw Error('公共前缀配置冲突');
   }
+  if (!maxResult106(suite,row,run).publishable) throw Error('W07 既有发布资格');
   const legacy = operation === 'migrate', classification = operation === 'classify';
   if (legacy && !run.published) throw Error('当前不是旧发布记录');
   let kind = classification ? 'existing' : baselineType103(run);
@@ -342,9 +344,10 @@ function baselineOpen(request, alreadyConfirmed = false) {
     }
     baselineDialog = {request,preview,requestId:crypto.randomUUID()};
     const migration = request.operation === 'migrate';
-    const heading = migration?'核对现有基线':withdrawal?'确认移除活动基线':'选择代表 Run';
-    const summary = preview.groups.length + ' 个核心配置 · ' + preview.groups.filter(group=>group.current).length +
-      ' 个已有代表 · ' + preview.blocked.length + ' 条待核';
+    const heading = migration?'核对历史发布':withdrawal?'确认移除当前基线':'选择要发布的测试结果';
+    const total=preview.groups.reduce((count,g)=>count+g.candidates.length,0);
+    const summary = total+' 条可选记录 · '+preview.groups.length+' 个工况 · '+
+      preview.groups.filter(group=>group.current).length+' 个工况已有基线 · '+preview.blocked.length+' 条暂不可选';
     const groups = preview.groups.map((group,index) => {
       const [,w,env,path] = JSON.parse(group.key);
       const spec = [env[0],env[1],env[2],env[3]+'卡',env[4],env[5],routeText(path),w[1],
@@ -359,20 +362,21 @@ function baselineOpen(request, alreadyConfirmed = false) {
           (selected?' checked':'')+'> '+esc([item.runId,run?.baselineSource||run?.file,baselineMetrics(run),
             item.certificate?'Goodput '+fmt(item.certificate.representative_goodput,4):run?.slo].filter(Boolean).join(' · '))+'</label>';
       }).join('');
-      const preserve = prior && !withdrawal ? '<label class="checkline"><input type="radio" name="bg-'+index+'" value="" checked> 保留当前</label>' : '';
-      const notes = prior || withdrawal ? '<input class="finput" type="text" data-bg-reason="'+index+'" placeholder="替换或撤销原因">' : '';
+      const preserve = prior && !withdrawal ? '<label class="checkline"><input type="radio" name="bg-'+index+'" value="" checked> 保留当前基线（不变更）</label>' : '';
+      const notes = prior || withdrawal ? '<input class="finput" type="text" maxlength="2000" data-bg-reason="'+index+'" placeholder="替换或撤销原因">' : '';
       const review = prior && !withdrawal && group.current.kind === 'final' && group.candidates.some(item=>item.kind==='existing') ?
         '<label class="checkline"><input type="checkbox" data-bg-approval="'+index+'"> 管理员已完成专项审核</label>'+
-        '<input class="finput" type="text" data-bg-evidence="'+index+'" placeholder="实际证据引用">' : '';
+        '<input class="finput" type="text" maxlength="2000" data-bg-evidence="'+index+'" placeholder="实际证据引用">' : '';
       const extras = baselineExtras(group);
       return '<section class="panel"><div class="panelbody"><p>'+esc(spec)+'</p>'+old+preserve+candidates+
-        (extras?'<p class="muted">补充差异 '+esc(extras)+'</p>':'')+notes+review+'</div></section>';
+        (extras?'<p class="muted">其他配置差异 '+esc(extras)+'</p>':'')+notes+review+'</div></section>';
     }).join('');
-    const blocked = preview.blocked.length ? note(preview.blocked.map(item=>esc(item.runId+' · '+item.fields.join('、'))).join('<br>'),'warning') : '';
+    const blocked = preview.blocked.length ? note(preview.blocked.map(item=>esc(item.runId+' · '+baselineIssue(item))).join('<br>'),'warning') : '';
     const acknowledge = migration && preview.blocked.length ?
       '<label class="checkline"><input id="bg-pending" type="checkbox"> 保留 '+preview.blocked.length+' 条待核旧发布的历史</label>' : '';
-    openDrawer(heading,summary,groups+blocked+acknowledge,b6('取消','close6')+
-      '<button class="primary" type="button" id="bg-confirm" data-v6="publish-now">确认发布</button>');
+    openDrawer(heading,summary,groups+blocked+acknowledge+'<p id="bg-status" role="status"></p>',b6('取消','close6')+
+      '<button class="primary" type="button" id="bg-confirm" data-v6="publish-now" disabled>确认发布</button>');
+    baselineSelection();
   } catch (error) { toast(error.message); }
 }
 
@@ -386,33 +390,83 @@ async function baselineSubmit(request, preview, requestId, choices) {
   lcSelected.clear();
   baselineViewSync(reply);
   const count = reply.receipt.publications?.length || 0;
-  toast(count ? '已发布 '+count+' 条，可在基线查询查看' : '已提交基线操作');
+  toast(count ? '已发布 '+count+' 条，可在基线查询查看' : '已完成基线变更');
 }
 
+function baselineIssue(item) {
+  const fields=item.fields.join('、'), run=DB.results.find(r=>r.id===item.runId);
+  if(fields.includes('历史关联'))return '历史测试结果与原配置的关联尚未确认。请管理员核对原版本、用例和当前基线。';
+  if(fields.includes('冲突'))return fields+'。请核对回填记录和测试配置，原记录保留。';
+  if(/前缀|prefix/i.test(fields)){
+    const cells=prefixCells(run?.raw);
+    if(cells.some(c=>c.ratio===null))return '回填的公共前缀比例格式或范围无效，请核对原表单位。';
+    if(new Set(cells.map(c=>c.ratio)).size>1)return '回填中的公共前缀比例互相冲突，请核对原文件。';
+    if(cells.length)return '回填中已有公共前缀比例，尚无法确认原测试配置。请管理员核对已有资料和版本。';
+    return '未找到可确认的公共前缀比例，请先核对原配置与回填记录。';
+  }
+  if(fields.includes('W07'))return '该长序列结果未满足发布要求，请核对测试目的、有效长度和截断证据。';
+  if(fields.includes('不占位'))return '此记录当前未发布，无需移除。';
+  if(fields.includes('无发布资格'))return '此记录暂不能发布，请检查导入状态与结果类型。';
+  return fields.replace('核心配置','工况').replace('Run','测试结果');
+}
+
+// Use the same choices for the summary and commit. Only migration can acknowledge pending rows alone.
+function baselineSelection() {
+  const button=$('bg-confirm');
+  if(!baselineDialog||!button)return;
+  const {request,preview,busy}=baselineDialog, migration=request.operation==='migrate';
+  const removing=['withdraw','deletepub'].includes(request.operation), choices=[];
+  const problems=new Set();
+  let replacing=0, kept=0;
+  for(const [index,group] of preview.groups.entries()){
+    const selected=document.querySelector('input[name="bg-'+index+'"]:checked');
+    if(!selected?.value){
+      if(selected && group.current && !migration && !removing)kept++;
+      else problems.add('请为每个未选工况选择一条结果');
+      continue;
+    }
+    const candidate=group.candidates.find(item=>item.runId===selected.value);
+    if(!candidate){problems.add('选择已失效，请重新预览');continue;}
+    const field=name=>document.querySelector('[data-bg-'+name+'="'+index+'"]');
+    const why=field('reason')?.value||request.reason||request.source||'';
+    const reviewApproved=!!field('approval')?.checked, reviewEvidence=field('evidence')?.value||'';
+    const valid=value=>value.trim()&&value.length<=2000;
+    if(group.current&&!removing)replacing++;
+    if((group.current||removing||request.operation==='classify')&&!valid(why))problems.add('请填写变更原因（最多 2000 字）');
+    if(!removing&&group.current?.kind==='final'&&candidate.kind==='existing'){
+      if(!LC_ADMIN)problems.add('以外部基线替换自主验证结果需由管理员操作');
+      else if(!reviewApproved||!valid(reviewEvidence))problems.add('请完成专项审核并提供证据');
+    }
+    choices.push({runId:candidate.runId,expectedReleaseId:group.current?.releaseId??null,
+      reason:why,reviewApproved,reviewEvidence});
+  }
+  if(migration&&preview.blocked.length&&!$('bg-pending')?.checked)problems.add('请确认保留待核历史');
+  const n=choices.length;
+  if(!n&&!(migration&&preview.blocked.length))problems.add(kept?'当前选择不会变更基线':'没有可提交的记录');
+  const summary=removing?'移除 '+n+' 条':'新增 '+(n-replacing)+' 条 · 替换 '+replacing+' 条 · 保留 '+kept+' 条';
+  $('bg-status').textContent=[summary,...problems].join('。');
+  button.disabled=!!busy||problems.size>0;
+  button.textContent=migration?'确认核对':(removing?'确认移除':'确认发布')+'（'+(problems.size?0:n)+' 条）';
+  return button.disabled?null:choices;
+}
+
+for(const type of ['input','change'])document.addEventListener(type,event=>{
+  if(event.target.matches('input[name^="bg-"],[data-bg-reason],[data-bg-evidence],[data-bg-approval],#bg-pending'))baselineSelection();
+});
+
 async function baselineConfirm() {
-  if (!baselineDialog) return;
-  const {request,preview,requestId} = baselineDialog;
-  const button = $('bg-confirm');
-  if (button.disabled) return;
+  const choices=baselineSelection();
+  if(!choices)return;
+  const dialog=baselineDialog;
+  dialog.busy=true;
+  $('bg-confirm').disabled=true;
   try {
-    const choices = [];
-    preview.groups.forEach((group,index) => {
-      const selected = document.querySelector('input[name="bg-'+index+'"]:checked');
-      if (selected?.value) choices.push({runId:selected.value,expectedReleaseId:group.current?.releaseId ?? null,
-        reason:document.querySelector('[data-bg-reason="'+index+'"]')?.value || request.reason || '',
-        reviewApproved:!!document.querySelector('[data-bg-approval="'+index+'"]')?.checked,
-        reviewEvidence:document.querySelector('[data-bg-evidence="'+index+'"]')?.value || ''});
-      else if (request.operation === 'migrate' || !group.current && group.candidates.length > 1) {
-        throw Error('每个重复核心配置须明确选代表，或取消本次提交');
-      }
-    });
-    if (request.operation === 'migrate' && preview.blocked.length && !$('bg-pending')?.checked) throw Error('请确认待核旧发布');
-    if (!choices.length && request.operation !== 'migrate') { closeDrawer(); return; }
-    button.disabled = true;
-    await baselineSubmit(request,preview,requestId,choices);
+    await baselineSubmit(dialog.request,dialog.preview,dialog.requestId,choices);
   } catch (error) {
     toast(error.message);
-  } finally { button.disabled = false; }
+  } finally {
+    if(dialog===baselineDialog){dialog.busy=false;baselineSelection();}
+  }
 }
 
 document.addEventListener('click', event => {
@@ -437,7 +491,7 @@ publishSelected = function(){
   const suite = suiteOf(selectedSuite);
   if (!suite) return;
   const ids = lcPublishedEligible(suite).map(run=>run.id);
-  if (!ids.length) { toast('当前没有符合原资格的候选 Run'); return; }
+  if (!ids.length) { toast('没有可发布的结果。请检查选中记录的发布状态、测试配置或复测进度。'); return; }
   doPublish(ids);
 };
 doPublish = ids => baselineOpen({operation:'publish',runIds:ids});
@@ -445,10 +499,10 @@ lcClassify = (ids, source) => baselineOpen({operation:'classify',runIds:ids,sour
 lcAdminMutation = (operation, ids, reason) => baselineOpen({operation,runIds:ids,reason},true);
 scanConfirmNow = function(group){
   const analysis=scanAnalysis(group);
-  if (!analysis.allCovered || !analysis.best?.ready) { toast('最优候选尚未完成数值门禁或独立复测'); return; }
+  if (!analysis.allCovered || !analysis.best?.ready) { toast('尚未满足指标或独立复测要求，请查看各档位结果'); return; }
   const evidence=Object.fromEntries(['env','steady','cache','goodput'].map(key=>[key,!!$('scan-ev-'+key)?.checked]));
   evidence.note=$('scan-evidence-note')?.value.trim();
-  if (!Object.values(evidence).every(Boolean)) { toast('请完成原有四项现场证据确认和说明'); return; }
+  if (!Object.values(evidence).every(Boolean)) { toast('请逐项确认四项现场条件并填写证据说明'); return; }
   baselineOpen({operation:'final',runIds:[analysis.best.representative.r.id],evidence,displayGroup:group},true);
 };
 const baselineLabelBefore = lcPubLabel;

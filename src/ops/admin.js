@@ -10,7 +10,7 @@ function head(){
   const opsGroups=LAB_NAVIGATION.opsAdmin.map(([group,items])=>[group,items.map(([url,label,icon])=>[label,'?'+url.split('?')[1],icon])]);
   nav([...labGroups,...opsGroups],title,labUrl,true);
   if(!astate.status)return;
-  $('meta').textContent=astate.status.snapshot?'活动快照 '+astate.status.snapshot+'　修订 '+astate.status.revision:'尚无已发布运营快照';
+  $('meta').textContent=astate.status.snapshot?'当前数据版本 '+astate.status.snapshot+'　更新序号 '+astate.status.revision:'尚未发布运营数据';
   for(const link of document.querySelectorAll('nav a[href^="?view"]'))link.onclick=e=>{e.preventDefault();selectView(new URL(link.href).searchParams.get('view'));};
 }
 function selectView(view,push=true){
@@ -25,7 +25,7 @@ function newConfig(){
 async function readActive(){astate.status=await aapi('status');astate.active=astate.status.snapshot?await aapi('inspect',{id:astate.status.snapshot}):null;}
 async function historyList(type){const items=[];let offset=0;do{const r=await aapi('history',{type,offset});items.push(...r.items);offset=r.next;}while(offset!==null);return items;}
 async function browseHistory(type){
-  const rows=await historyList(type);detail(type==='reports'?'报告归档':'快照历史',table(['编号','状态','指纹','操作'],rows.map((r,i)=>[esc(r.id),esc(r.state||(r.confirmed?'已确认':'草稿')),esc(r.fingerprint),'<button data-history="'+i+'">打开</button>'])));
+  const rows=await historyList(type);detail(type==='reports'?'报告归档':'数据版本历史',table(['编号','状态','指纹','操作'],rows.map((r,i)=>[esc(r.id),esc(r.state||(r.confirmed?'已确认':'草稿')),esc(r.fingerprint),'<button data-history="'+i+'">打开</button>'])));
   if(type==='reports'){
     const files=await historyList('archives');
     if(files.length){
@@ -47,29 +47,47 @@ async function browseHistory(type){
 }
 function configView(){
   const tab=astate.tab,c=astate.candidate,source=c||astate.active;
-  $('work').innerHTML='<div class="tabs seg">'+configTabs.map((t,i)=>'<button data-config="'+i+'" aria-selected="'+(i===tab)+'">'+t+'</button>').join('')+'</div><section class="panel"><div class="panelhead"><h2>'+configTabs[tab]+'</h2></div><div class="panelbody"><div id="uploads" class="fields"></div><div id="govern"></div></div></section><section class="panel"><div class="panelhead"><h2>候选版本</h2></div><div class="panelbody"><p>'+esc(c?c.id+' · '+c.state:'尚未创建候选')+'</p><div class="tools">'+btn('make','保存为候选',true)+btn('validate','校验与差异预览')+btn('publish','发布候选')+btn('undoVersion','回切所选历史版本')+btn('snapshots','快照历史')+btn('restartDraft','从最新版本新建')+'</div><div id="diff"></div></div></section>';
+  $('work').innerHTML='<div class="tabs seg">'+configTabs.map((t,i)=>'<button data-config="'+i+'" aria-selected="'+(i===tab)+'">'+t+'</button>').join('')+'</div><section class="panel"><div class="panelhead"><h2>'+configTabs[tab]+'</h2></div><div class="panelbody"><div id="uploads" class="fields"></div><div id="govern"></div></div></section><section class="panel"><div class="panelhead"><h2>候选版本</h2></div><div class="panelbody"><p>'+esc(c?c.id+' · '+({DRAFT:'待校验',VALIDATED:'已校验，待发布',RETIRED:'历史版本',PUBLISHED:'当前使用'}[c.state]||c.state)+(astate.dirty?' · 草稿有未保存修改':''):'尚未保存待发布版本')+'</p><div class="tools">'+btn('make','保存待发布版本',true)+btn('validate','校验并查看差异')+btn('publish','发布已校验版本')+btn('undoVersion','重新启用所选历史版本')+btn('snapshots','数据版本历史')+btn('restartDraft','从最新版本新建')+'</div><div id="diff"></div></div></section>';
   for(const b of document.querySelectorAll('[data-config]'))b.onclick=()=>{astate.tab=+b.dataset.config;configView();};
   const kinds=tab===0?['daily','master']:tab===3?['mapping']:tab===4?['dictionary']:[];
   $('uploads').innerHTML=kinds.map(k=>'<label>'+fileLabels[k]+'<span class="muted">'+esc(astate.files[k]?.name||'尚未导入')+'</span><input type="file" accept=".xlsx" id="file-'+k+'"></label>').join('');
-  for(const k of kinds)on('file-'+k,async e=>{const file=e.target.files[0];if(!file)return;const reply=await aapi('upload',file);astate.files[k]={hash:reply.hash,name:file.name};astate.dirty=true;astate.candidate=null;configView();notice('原件已存入私有文件库，请保存并校验候选。');},'change');
+  for(const k of kinds)on('file-'+k,async e=>{const file=e.target.files[0];if(!file)return;const reply=await aapi('upload',file);astate.files[k]={hash:reply.hash,name:file.name};astate.dirty=true;astate.candidate=null;configView();notice('原文件已保存，尚未生效。请保存待发布版本并校验。');},'change');
   const subset=Object.fromEntries(configFields[tab].map(k=>[k,astate.config[k]??(k==='calendarPolicy'?'cn_workday':['aliases','reviews','maSource'].includes(k)?{}:[])]));
   if(!astate.texts)astate.texts={};
-  $('govern').innerHTML='<label class="block">治理配置 <textarea id="cfg" spellcheck="false"></textarea></label>'+btn('cfgApply','应用到草稿');
+  $('govern').innerHTML='<details '+(astate.texts[tab]!==undefined?'open':'')+'><summary>高级编辑（JSON）</summary><label class="block">本页配置 <textarea id="cfg" spellcheck="false"></textarea></label>'+btn('cfgApply','应用到草稿')+'</details>';
   $('cfg').value=astate.texts[tab]??JSON.stringify(subset,null,2);
-  $('cfg').oninput=()=>{astate.texts[tab]=$('cfg').value;astate.dirty=true;};
+  $('cfg').oninput=()=>{astate.texts[tab]=$('cfg').value;
+    astate.dirty=true;
+    for(const id of ['validate','publish','undoVersion','integrityCalendar'])if($(id))$(id).disabled=true;
+    notice('请将编辑应用到草稿，重新保存并校验后再发布。');};
   function applyConfig(){const v=JSON.parse($('cfg').value);if(!v||Object.keys(v).some(k=>!configFields[tab].includes(k)))throw Error('当前页签的治理字段无效');Object.assign(astate.config,v);delete astate.texts[tab];astate.dirty=true;astate.candidate=null;}
   on('cfgApply',()=>{applyConfig();configView();notice('已应用到草稿。');});
   if(tab===1||tab===2)configRowsEditor(tab);
-  if(tab===0){$('govern').insertAdjacentHTML('beforeend','<div class="tools">'+btn('manageAccess','账号数据授权')+btn('publicTemplates','公共分析模板')+'</div>');on('manageAccess',manageAccess);on('publicTemplates',managePublicTemplates);}
+  if(tab===0){
+    $('govern').insertAdjacentHTML('afterbegin','<label>完整性检查日历 <select id="integrityCalendar">'+
+      opt('cn_workday','中国工作日历')+opt('natural','自然日')+'</select></label>');
+    $('integrityCalendar').value=subset.calendarPolicy;
+    $('integrityCalendar').disabled=astate.texts[tab]!==undefined;
+    on('integrityCalendar',e=>{
+      astate.config.calendarPolicy=e.target.value;
+      astate.candidate=null;
+      astate.dirty=true;
+      configView();
+      notice('完整性检查日历已修改，请保存并重新校验。');
+    },'change');
+    $('govern').insertAdjacentHTML('beforeend','<div class="tools">'+btn('manageAccess','账号数据授权')+btn('publicTemplates','公共分析模板')+'</div>');on('manageAccess',manageAccess);on('publicTemplates',managePublicTemplates);}
   if(tab===4&&source?.sources&&Object.keys(source.sources).length){$('govern').insertAdjacentHTML('beforeend','<h3>源数据完整性</h3><div class="fields"><label>来源<select id="gapSource">'+Object.keys(source.sources).map(k=>opt(k,sourceNames[k])).join('')+'</select></label><label>开始<input id="gapStart" type="date"></label><label>结束<input id="gapEnd" type="date"></label>'+btn('gapCheck','查看缺口与复核')+'</div>');const setDates=()=>{const end=source.sources[$('gapSource').value].range[1];$('gapEnd').value=end;$('gapStart').value=addDays(end,-6);};setDates();on('gapSource',setDates,'change');on('gapCheck',()=>openGaps(source));}
-  if(tab===4&&source?.fields){$('govern').insertAdjacentHTML('beforeend','<h3>暂缓指标与原始记录</h3>'+table(['源','字段','字典行','状态','证据'],source.deferred.map(r=>[esc(r.type),esc(r.field),esc(r.row),'暂缓','<button data-defer="'+Number(r.row)+'">查看</button>'])));
+  if(tab===4&&source?.fields){$('govern').insertAdjacentHTML('beforeend','<h3>暂缓指标（不参与计算）与原始记录</h3>'+table(['源','字段','字典行','状态','证据'],source.deferred.map(r=>[esc(r.type),esc(r.field),esc(r.row),'暂缓','<button data-defer="'+Number(r.row)+'">查看</button>'])));
     for(const b of $('govern').querySelectorAll('[data-defer]'))b.onclick=()=>deferred(source.id,+b.dataset.defer,0).catch(e=>notice(e.message));}
-  $('validate').disabled=!c||c.state!=='DRAFT'||astate.dirty;$('publish').disabled=!c||c.state!=='VALIDATED'||astate.dirty;$('undoVersion').disabled=!c||c.state!=='RETIRED'||astate.dirty;
+  if(c?.state==='VALIDATED'&&c.baseRevision!==astate.status.revision)notice('此配置基于早期版本，请从最新版本新建并再次校验。');
+  $('validate').disabled=!c||c.state!=='DRAFT'||astate.dirty;$('publish').disabled=!c||c.state!=='VALIDATED'||astate.dirty||c.baseRevision!==astate.status.revision;$('undoVersion').disabled=!c||c.state!=='RETIRED'||astate.dirty;
   if(c?.previewReady)$('diff').innerHTML='<p>字段变化 '+c.changes.length+' 项，暂缓 '+c.deferred.length+' 项</p>'+table(['修改前','修改后'],c.changes.map(r=>[esc(r.before?.field),esc(r.after?.field)]))+'<details><summary>核对完整差异</summary>'+jsonView(c.changes)+'</details>';
   on('make',async()=>{if(Object.keys(astate.texts).length)throw Error('请先在修改的页签应用治理配置');const candidate=await aapi('candidates',{files:astate.files,config:astate.config,revision:astate.base,basedOn:astate.basedOn});
     astate.candidate=await aapi('inspect',{id:candidate.id});astate.basedOn=candidate.id;astate.dirty=false;configView();});
-  on('validate',async()=>{notice('正在核验原始 Excel 和计算依赖…');const check=await aapi('reconcile',{id:c.id});if(check.retired){astate.candidate=await aapi('inspect',{id:check.id});astate.basedOn=check.id;astate.config=structuredClone(astate.candidate.inputs.config);configView();notice('已有 '+check.retired+' 条缺口修复，已生成剔除旧确认的候选，请核对后再次校验。');return;}await aapi('validate',{id:c.id});astate.candidate=await aapi('inspect',{id:c.id});configView();notice('候选校验完成，请核对差异。');});
-  async function activate(route){if(!confirm('确认切换活动快照？'))return;await aapi(route,{id:c.id,manifest:c.manifest,revision:route==='reactivate'?astate.status.revision:c.baseRevision});await readActive();newConfig();paint();notice('活动快照已切换。');}
+  on('validate',async()=>{notice('正在核验原始 Excel 和计算依赖…');const check=await aapi('reconcile',{id:c.id});if(check.retired){astate.candidate=await aapi('inspect',{id:check.id});astate.basedOn=check.id;astate.config=structuredClone(astate.candidate.inputs.config);configView();notice('已有 '+check.retired+' 条缺口修复，已移除相应的旧复核记录。请核对新版本并再次校验。');return;}await aapi('validate',{id:c.id});astate.candidate=await aapi('inspect',{id:c.id});configView();notice('候选校验完成，请核对差异。');});
+  async function activate(route){if(astate.dirty||!c||c.state!==(route==='reactivate'?'RETIRED':'VALIDATED'))return;
+    if(route==='publish'&&c.baseRevision!==astate.status.revision){notice('当前数据版本已更新，请从最新版本新建并再次校验。');return;}
+    const action=route==='reactivate'?'重新启用历史版本':'发布新版本';if(!confirm(action+' '+c.id+'？后续分析使用此版本，已保存的报告仍使用原版本。'))return;await aapi(route,{id:c.id,manifest:c.manifest,revision:route==='reactivate'?astate.status.revision:c.baseRevision});await readActive();newConfig();paint();notice('数据版本已切换。');}
   on('publish',()=>activate('publish'));on('undoVersion',()=>activate('reactivate'));on('snapshots',()=>browseHistory('snapshots'));on('restartDraft',async()=>{if(astate.dirty&&!confirm('放弃配置草稿并载入最新版本？'))return;await readActive();astate.texts={};newConfig();paint();});
 }
 async function manageAccess(){
@@ -143,7 +161,7 @@ function reportView(){
     on('preset',async()=>{const p=await aapi('report-preset'),source=astate.active?.sources[astate.source];if(!source)throw Error('需要已发布事实源');const end=source.range[1];astate.draft=JSON.stringify({schema:'OPS_REPORT_TEMPLATE_V1',revision:0,settings:{cycle:'biweekly',start:addDays(end,-13),end,model:'ALL',scope:'当前文件已映射模型范围',...p.settings},items:p.items,blocks:p.blocks,manual:[],configRows:[],projects:[],presentation:{version:1,periods:[],defaultLayout:p.layout}},null,2);astate.reportName=p.name;astate.reportDirty=true;reportView();});
     on('saveTpl',async()=>{const name=$('tplName').value.trim(),value=JSON.parse($('tplBody').value);const t=astate.templates.find(x=>x.name===name);
       const updated=await aapi('report-templates',{name,revision:t?.revision||0,value});astate.ref={name,revision:updated.revision};astate.reportName=name;astate.reportDirty=false;astate.templates=await aapi('report-templates?includeDeleted=1');reportView();notice('模板已保存，修订 '+updated.revision);});
-  }else if(stage===2){h.innerHTML='<p>使用活动快照和已保存的模板修订进行核算。</p>'+btn('calc','计算与检查',true)+(r?jsonView(r.result.audit)+jsonView(r.result.dependencies):'');
+  }else if(stage===2){h.innerHTML='<p>按当前数据版本和已保存的模板版本计算。确认前请核对数据版本。</p>'+btn('calc','计算与检查',true)+(r?jsonView(r.result.audit)+jsonView(r.result.dependencies):'');
     on('calc',async()=>{if(astate.reportDirty||!astate.ref)throw Error('请先保存或选择报告模板修订');notice('正在使用私有原件计算报告…');const calculated=await aapi('reports/calculate',{snapshot:astate.status.snapshot,source:astate.source,templateRef:astate.ref,view:'receipt'});await openReport(calculated.id);paint();notice('报告已计算。');});
   }else{
     h.innerHTML='<div class="tools">'+btn('archives','打开报告归档')+(r?'<select id="reportPage">'+astate.pages.map((p,i)=>opt(i,p.id+' '+p.title)).join('')+'</select>'+(stage===3?btn('confirmRep','确认当前报告',true):btn('htmlRep','HTML')+btn('pngRep','当前页 PNG')+btn('zipRep','逐页 PNG ZIP')+btn('longRep','长图 PNG')+btn('calcRep','计算与检查 JSON')+btn('snapshotRep','报告快照 JSON')):'')+'</div><div id="preview"></div>';on('archives',()=>browseHistory('reports'));
@@ -184,5 +202,5 @@ boot(async()=>{
   if(session.role!=='admin')throw Error('需要本机管理员入口');await readActive();newConfig();astate.templates=await aapi('report-templates?includeDeleted=1');
   selectView(new URLSearchParams(location.search).get('view'),false);window.onpopstate=()=>selectView(new URLSearchParams(location.search).get('view'),false);
   window.addEventListener('beforeunload',e=>{if(astate.reportDirty||astate.dirty){e.preventDefault();e.returnValue='';}});
-  setInterval(async()=>{try{const v=await aapi('status');if(v.revision!==astate.status.revision){await readActive();head();notice('活动快照已更新，已生成的报告仍保留原版本。');}}catch(e){notice(e.message);}},10000);
+  setInterval(async()=>{try{const v=await aapi('status');if(v.revision!==astate.status.revision){await readActive();head();if($('publish'))$('publish').disabled=true;notice('当前数据版本已更新。请重新核对待发布配置，已生成的报告保留原版本。');}}catch(e){notice(e.message);}},10000);
 });

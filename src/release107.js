@@ -1,5 +1,5 @@
 // V1.0.9: approved R3 navigation and presentation; never initialize from preview data.
-const MANAGED107={config:'配置管理',workloads:'基础负载库',matrix:'双路径补测工作台',rules:'执行规范与 Profile',review:'原型评审与数据说明'};
+const MANAGED107={config:'配置管理',workloads:'基础负载库',matrix:'双路径补测工作台',rules:'执行规范与 Profile',review:'系统说明与数据管理'};
 function isManaged107(v){return Object.prototype.hasOwnProperty.call(MANAGED107,v);}
 function url107(admin,view,extra={}){const q=new URLSearchParams({view,...extra});return (admin?'admin.html':normalEntry107())+'?'+q;}
 function normalEntry107(){return document.body.dataset.normalUrl || 'index.html';}
@@ -30,7 +30,7 @@ lcAdminRender=function(){
  if(!isManaged107(lcAdminTab)){S.view='overview';adminRender107Before();return;}
  S.view=lcAdminTab;lcAdminShell();$('crumb').textContent='管理员控制台 / '+MANAGED107[lcAdminTab];
  const f={config:renderConfigAdmin,workloads:renderWorkloadAdmin,matrix:renderMatrix6,rules:renderRules,review:renderReview6};$('content').innerHTML=f[lcAdminTab]();
- if(lcAdminTab==='review'){const d=$('content').querySelector('.desc');if(d)d.textContent='数据来源、执行边界、评审记录及工作区备份与恢复。';$('content').insertAdjacentHTML('beforeend',section('历史 CONF 前缀证据','<div class="field"><label for="archived-prefix-conf">选择与历史测试套同版本的完整配置包（ZIP）</label><input id="archived-prefix-conf" type="file" accept=".zip"></div>'));}
+ if(lcAdminTab==='review'){const d=$('content').querySelector('.desc');if(d)d.textContent='查看数据来源和指标定义，备份或恢复当前工作区。';$('content').insertAdjacentHTML('beforeend',section('历史 CONF 前缀证据','<div class="field"><label for="archived-prefix-conf">选择与历史测试套同版本的完整配置包（ZIP）</label><input id="archived-prefix-conf" type="file" accept=".zip"></div>'));}
 };
 const render107Before=render;
 render=function(){render107Before();if(!LC_ADMIN){for(const b of document.querySelectorAll('#content [data-action="case-to-matrix"],#content [data-view="matrix"],#drawerbody [data-action="case-to-matrix"],#drawerfoot [data-action="case-to-matrix"]'))b.textContent='管理员控制台 · 查看补测';}};
@@ -44,7 +44,7 @@ designFromMatrix=function(rows){
   navigate107(false,'design',{matrixModel:models[0],matrixCases:picked.join(',')});
   return;
  }
- if(DB.draft&&!confirm('将所选补测用例写入新建测试套草稿？当前未完成草稿将被替换。'))return;
+ if(DB.draft&&!confirm('用所选补测用例替换未完成的草稿？取消将保留当前草稿。'))return;
  try{lcTransaction(()=>{W=historicalDesignDraft(models[0],picked);DB.draft=clone(W);});closeDrawer();navigate107(false,'design');}catch(e){toast('补测跳转失败：'+e.message);}
 };
 // Restore and backup now belong to the administrator review page; no implicit draft changes on export.
@@ -56,15 +56,16 @@ document.addEventListener('click',e=>{
 function exportWorkspaceBackup(){
  try{
   const workspace=LAB_SHARED.mode==='admin' ? LAB_SHARED.backup() : DB;
-  download('Performance_LAB_V1.1.4_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
- }catch(error){toast('备份失败：'+error.message);}
+  download('Performance_LAB_V1.1.5_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
+ }catch(error){toast('未能生成备份。请检查连接并重新下载，勿用不完整的文件恢复。');}
 }
 
 restoreWorkspace=function(file){
  if(!file)return;
  if(!LC_ADMIN){toast('请在管理员控制台恢复工作区');return;}
  file.text().then(async text=>{
-  const data=JSON.parse(text);
+  let data;
+  try{data=JSON.parse(text);}catch{throw Error('无法读取备份。请使用完整的工作区 JSON 备份文件。');}
   if(data?.version!==6||!Array.isArray(data.suites)||!Array.isArray(data.results)||!Number.isSafeInteger(data.seq)||data.seq<0
      ||!data.suites.every(s=>s&&s.id&&validPath(s.route)&&s.profile&&Array.isArray(s.rows))
      ||!data.results.every(r=>r&&r.id&&data.suites.some(s=>s.id===r.suiteId)&&r.values))throw Error('备份结构无效');
@@ -94,7 +95,7 @@ function receiveMatrixDraft107(params){
  if(!HISTORICAL_MODELS.includes(model)||!ids.length||!ids.every(id=>catalogCase(id))){
   toast('补测参数无效，请从管理员控制台重新选择');return;
  }
- if(DB.draft&&!confirm('将所选补测用例写入新建测试套草稿？当前未完成草稿将被替换。'))return;
+ if(DB.draft&&!confirm('用所选补测用例替换未完成的草稿？取消将保留当前草稿。'))return;
  W=historicalDesignDraft(model,ids);saveDraft();
 }
 // Route only to approved pages, using safe URL-encoded parameters. Actual page role is immutable.

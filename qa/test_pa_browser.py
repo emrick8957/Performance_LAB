@@ -53,9 +53,9 @@ def main():
         gain=p.locator('[data-pa=gain]');gain.fill('50')
         assert p.evaluate('!paActive[0].yieldAt && document.activeElement.dataset.pa==="gain"')
         counts=p.locator('#pa-plot-count').inner_text()
-        assert '2 有效代表 / 1 待选' in counts and '4 实测' in counts,counts
+        assert '2 个档位已选分析记录 / 1 待选' in counts and '4 实测' in counts,counts
         select=p.locator('[data-pa-rep]').first;select.select_option(index=1)
-        assert '3 有效代表 / 0 待选' in p.locator('#pa-plot-count').inner_text()
+        assert '3 个档位已选分析记录 / 0 待选' in p.locator('#pa-plot-count').inner_text()
         assert p.evaluate('paActive[0].yieldAt.y')==30
         gain.fill('60');assert p.evaluate('paActive[0].yieldAt.y')==20
         assert p.locator('#pa-intervals').is_visible()

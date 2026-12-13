@@ -320,7 +320,7 @@ def offline(browser,stack,packet,projection_for_shared):
     context=stack.enter_context(browser.new_context())
     page=context.new_page()
     page.goto(base+"/?view=caseCompare")
-    assert "尚未启用基线治理" in page.locator("#content").inner_text()
+    assert "基线管理尚未启用" in page.locator("#content").inner_text()
     page.evaluate("""([key,state])=>{localStorage.setItem(key,JSON.stringify(state));}""",[STORAGE,packet["workspace"]])
     page.reload()
     actual=page.evaluate("()=>dualOfflineProjection()")
@@ -390,7 +390,7 @@ def shared(browser,stack,folder,store,packet,p):
     assert visitor.locator('[data-b7check="metric"]').count()==14
     for key in ("model","prefixRatio","version"):
         visitor.locator(f'details[data-b7menu="{key}"] summary').click()
-        visitor.get_by_text("查数据 + 勾选 + 画图",exact=True).click()
+        visitor.locator('#content strong:text-is("基线对比")').click()
         assert visitor.locator('details.b7multi[open]').count()==0
     visitor.locator('[data-b7="case-compare"]').click()
     assert visitor.locator("[data-dual-work]").count()>0

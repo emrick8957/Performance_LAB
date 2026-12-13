@@ -12,10 +12,22 @@ const LAB_SHARED = (() => {
   const xhr=new XMLHttpRequest();
   xhr.open(method,path,false);
   if(payload)xhr.setRequestHeader('Content-Type','application/json');
-  xhr.send(payload?JSON.stringify(payload):null);
+  const reading=method==='GET'||payload?.action==='preview';
+  const unknown=reading?'暂时无法读取数据，请检查连接后刷新。':'暂时无法确认是否保存，请先核对最新记录，避免重复提交。';
   let response;
-  try{response=JSON.parse(xhr.responseText);}catch{throw Error('共享服务未返回有效数据');}
-  if(xhr.status!==200)throw Error(response.error||'共享工作区请求失败');
+  try{
+   xhr.send(payload?JSON.stringify(payload):null);
+   response=JSON.parse(xhr.responseText);
+  }catch{throw Object.assign(Error(unknown),{code:reading?'VERIFY_UNAVAILABLE':'SAVE_UNKNOWN'});}
+  if(xhr.status!==200){
+   const fallback=xhr.status===403?'当前账号无权操作，请核对登录身份。':unknown;
+   const message=response?.code&&response?.requestId?response.error+'（查询号 '+response.requestId+'）':fallback;
+   throw Object.assign(Error(message),{code:response?.code,requestId:response?.requestId});
+  }
+  if(!response||typeof response!=='object'||
+     (payload?.action==='preview'?(!Array.isArray(response.groups)||!Array.isArray(response.blocked)):
+      !keys.every(key=>Array.isArray(response.workspace?.[key]))||!Number.isInteger(response.revision)||
+      (payload?.action==='commit'&&!response.receipt)))throw Object.assign(Error(unknown),{code:reading?'VERIFY_UNAVAILABLE':'SAVE_UNKNOWN'});
   return response;
  }
  function readDraft(){

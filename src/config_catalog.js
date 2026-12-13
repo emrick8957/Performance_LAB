@@ -85,7 +85,7 @@ function validateConfigBackup(workspace) {
         .find(item => String(item.version ?? '1.0') === version);
       if (!suite || !Number.isSafeInteger(binding?.catalogRevision) || binding.catalogRevision < 0
           || !binding.fields || typeof binding.fields !== 'object' || Array.isArray(binding.fields)) {
-        throw Error('冻结配置来源缺少对应测试套或版本');
+        throw Error('历史测试配置来源缺少对应测试套或版本');
       }
       for (const [field,row] of Object.entries(binding.fields)) {
         if (!Object.hasOwn(CONFIG_FIELDS,field) || !row || !['catalog','manual','history'].includes(row.kind)
@@ -95,11 +95,11 @@ function validateConfigBackup(workspace) {
             || row.kind === 'manual' && !CONFIG_FIELDS[field].manual
             || row.kind === 'history' && !configTextValid(row.sourceVersion,96)
             || field === 'deploy' && !DEPLOY_BEHAVIORS.includes(row.behavior)
-            || suite.profile[field] !== configActual(field,row)) throw Error('冻结配置来源与执行值不一致');
+            || suite.profile[field] !== configActual(field,row)) throw Error('历史测试配置来源与执行值不一致');
       }
       for (const [field,spec] of Object.entries(CONFIG_FIELDS)) {
         if ((spec.required || suite.profile[field]) && !Object.hasOwn(binding.fields,field)) {
-          throw Error('缺少冻结配置来源');
+          throw Error('缺少历史测试配置来源');
         }
       }
     }
@@ -171,7 +171,9 @@ function catalogDraftIssue(field, draft=W) {
     if (field === 'deploy') binding.behavior = value;
     return {binding};
   }
-  return {message:'所选配置已停用、缺失或改名，请确认原值后重新选择', mayRetain};
+  const original=configItems(field).find(item=>selected?.id && item.id===selected.id);
+  const cause=!original?'找不到原选项':original.enabled===false?'原选项已停用':'选项名称或配置已更改';
+  return {message:cause+'，请核对原值后重新选择', mayRetain};
 }
 
 function configIssues(step) {
@@ -266,7 +268,7 @@ function configDraftNotice() {
 function frozenConfigSummary(suite) {
   const source = DB.configCatalogBindings?.[suite.id]?.[suite.version];
   if (!source) return '';
-  return section('冻结配置来源',kv(Object.entries(source.fields).map(([key,item]) => [
+  return section('历史测试配置来源',kv(Object.entries(source.fields).map(([key,item]) => [
     CONFIG_FIELDS[key].label, item.label === configActual(key,item) ? item.label
       : item.label+' / '+configActual(key,item)
   ])), '配置目录修订 '+source.catalogRevision);
@@ -318,7 +320,7 @@ function offlineCatalogChange(change) {
     directory.items.splice(directory.items.indexOf(item),1);
     title = '删除未引用配置';
   } else {
-    throw Error('配置操作无效');
+    throw Error('无法应用此操作，请核对配置及操作类型');
   }
   if (JSON.stringify(before) === JSON.stringify(directory)) return;
   directory.revision += 1;
@@ -428,7 +430,7 @@ function readConfigEditor(id) {
   const item = {field,value,label:$('config-label').value.trim() || value,enabled:$('config-enabled').checked,
     order:$('config-order').valueAsNumber,note:$('config-note').value.trim()};
   if (field === 'deploy') item.behavior = $('config-behavior').value;
-  if (!configValueValid(value)) throw Error('请输入合法配置值，排除空值或占位文字');
+  if (!configValueValid(value)) throw Error('请填写实际名称或版本，不可填写未知、待定等临时值');
   if (configItems(field).some(row => row.id !== id && row.value === value)) throw Error('同类别的配置值已存在');
   if (!Number.isSafeInteger(item.order) || item.order < 0) throw Error('显示顺序须为非负整数');
   if (field === 'deploy' && (!DEPLOY_BEHAVIORS.includes(item.behavior)

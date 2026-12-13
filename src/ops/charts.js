@@ -143,7 +143,7 @@ function chartExportSvg(item,executed,view=layout){
   line([d.window,d.grain,d.agg,d.op].filter(Boolean).join(' · '),14,t.muted);
   line(q.model+' · '+sourceNames[q.source]+(q.raw?' · '+q.raw:''),14,t.muted,62);
   line(executedPeriods(item)+' · '+calendarName(q.calendar),13,t.muted,75);
-  line('快照 '+executed.snapshot+(executed.stale?' · 原快照已过期':''),13,t.muted,75);
+  line('快照 '+executed.snapshot+(executed.stale?' · 已有新版本，本图沿用分析时的数据':''),13,t.muted,75);
   const top=y+8;
   chartStats(item).forEach((k,i)=>{
     const x=20+i*218,tone=k.tone==='good'?t.green:k.tone==='bad'?t.danger:t.ink;

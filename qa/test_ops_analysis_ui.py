@@ -365,7 +365,7 @@ def check(browser, htmls):
         saved_keys=page.evaluate("selectedKeys()")
         page.evaluate("poll()")
         assert page.evaluate("selectedKeys()")==saved_keys
-        expect(page.locator("#draftStatus")).to_contain_text("原快照已过期")
+        expect(page.locator("#draftStatus")).to_contain_text("已有新版本，当前结果仍使用上次分析的数据")
         for width in (1440,1280,980,390):
             page.set_viewport_size({"width":width,"height":1000})
             page.wait_for_function("""() => {const svg=document.querySelector('#results svg.chart');
@@ -378,6 +378,15 @@ def check(browser, htmls):
                 return p.left>=-1&&p.right<=innerWidth+1&&document.documentElement.scrollWidth<=innerWidth;
             }"""),(role,width)
             page.keyboard.press("Escape")
+        if role=="guest":
+            page.route("**/api/ops/visibility", lambda route:route.abort())
+            page.evaluate("poll()")
+            expect(page.locator("#notice")).to_contain_text("暂时无法核实访问权限")
+            assert page.locator("#results .ops-trend-card").count()==0
+            assert not page.locator("#dialog").is_visible()
+            page.unroute("**/api/ops/visibility")
+            page.locator("#execute").click()
+            expect(page.locator("#results .ops-trend-card").first).to_be_visible()
         fake.revoked=True;fake.acl+=1
         page.evaluate("poll()")
         expect(page.locator("#executed")).to_have_text("尚未执行分析")

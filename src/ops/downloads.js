@@ -15,5 +15,5 @@ async function imageSheet(svgs,columns=1){
   if(w*height>72000000||height>32767)throw Error('图片尺寸超过浏览器预算，请逐页导出。');
   const c=document.createElement('canvas');c.width=w;c.height=height;const ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,w,height);
   let y=0;rows.forEach((h,r)=>{imgs.slice(r*columns,(r+1)*columns).forEach((img,k)=>ctx.drawImage(img,k*width,y));y+=h;});
-  return new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(Error('PNG 编码失败')),'image/png'));
+  return new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(Error('未能生成图片，请缩小图表范围后重试')),'image/png'));
 }

@@ -1,4 +1,5 @@
 import hashlib
+from uuid import uuid4
 import hmac
 import json
 import sqlite3
@@ -184,10 +185,22 @@ def dispatch(service,mode,env,start,reply):
         code=200
     except Problem as e:
         code=e.status
-        result={"error":str(e) if mode=="admin" or code not in (422,404,403) else "资源或操作不可用"}
+        result={"error": {
+            403: "当前账号无权使用此数据或操作，请核对登录身份。",
+            404: "未找到对应版本或记录，请刷新后重新选择。",
+            409: "数据或授权已变化，请保留输入，刷新后重新核对。",
+            413: "内容过大，请减少一次提交的内容。",
+            422: "校验未通过，请检查原文件、配置及计算条件。",
+        }.get(code, "请求未完成，请核对操作条件。")}
     except (KeyError,TypeError,ValueError,OverflowError,RecursionError):
         code,result=400,{"error":"请求字段或格式无效"}
     except (OSError,sqlite3.Error):
         code,result=503,{"error":"服务暂不可用"}
+    except Exception:
+        code,result=500,{"error":"服务异常，请先核对操作结果，避免重复提交。"}
+    if code >= 400:
+        result.update(requestId=uuid4().hex, category="operations",
+                      code={403:"ACCESS_DENIED",409:"REVISION_STALE",413:"FILE_TOO_LARGE",
+                            422:"VALIDATION_FAILED"}.get(code, "SERVICE_ERROR" if code>=500 else "INVALID_REQUEST"))
     from http import HTTPStatus
     return reply(start,f"{code} {HTTPStatus(code).phrase}",result,env["REQUEST_METHOD"])

@@ -116,20 +116,20 @@ function renderPerformanceAnalysis() {
     </div><div class="pa-filter-grid">${paFiltersHtml()}${paSelect('axis','分析维度（X 轴）',axes,s.axis)}</div>
     <div class="pa-tools"><b>分析曲线</b><span class="spacer"></span>${paButton('multiOnly','选择多档位')}${paButton('all','全选')}${paButton('none','清空')}</div><div id="pa-groups" class="pa-chips">${paChips()}</div>
     <details class="pa-advanced"><summary>高级筛选与参考 SLO</summary><div class="pa-tools">${paFiltersHtml(true)}${paCheck('strict','严格区分来源和采样',s.strict)}${paCheck('multi','仅多档工况',s.multi)}
-    ${paSelect('slo','参考 SLO',[['load','按冻结负载'],['custom','自定义'],['off','关闭']],s.slo.mode)}${paTargets()}
+    ${paSelect('slo','参考 SLO',[['load','使用原测试配置的目标'],['custom','自定义'],['off','关闭']],s.slo.mode)}${paTargets()}
     <label>TTFT (s) <input ${paRead} data-pa="ttarget" type="number" min=".001" step="any" value="${s.slo.ttft===null?'':s.slo.ttft/1000}"></label>
     <label>TPOT (ms) <input ${paRead} data-pa="ptarget" type="number" min=".001" step="any" value="${s.slo.tpot??''}"></label></div></details>
     <div class="pa-notice" id="pa-scope-note"></div></section>
     <section class="b7card pa-rules"><div class="pa-tools"><strong>拐点候选规则</strong>
     <label>新增<span id="pa-axis-label"></span>吞吐效率低于 (%) <input ${paRead} data-pa="gain" type="number" min="0" max="100" step="any" value="${s.rules.gain}"></label>
     <label>TTFT P90 增幅超过 (%) <input ${paRead} data-pa="delay" type="number" min="0" max="1000" step="any" value="${s.rules.delay}"></label>
-    <details><summary>规则说明</summary><div>新增压力带来的吞吐与理想增量相比，越低说明收益越小。单位压力的 TTFT 增量见区间明细。时延按 TTFT P90 相对增幅计算。相等不触发。</div></details></div><small id="pa-rule-summary"></small></section>
+    <details><summary>规则说明</summary><div>例如并发增加一倍，吞吐只增加一半，收益为 50%。收益越低，增加压力带来的改善越小。单位压力的 TTFT 增量见区间明细。时延按 TTFT P90 相对增幅计算。相等不触发。</div></details></div><small id="pa-rule-summary"></small></section>
     <section class="b7card"><div class="pa-head"><h2>02　性能扩展曲线</h2><div class="pa-tools"><small id="pa-plot-count"></small>${paButton('chart','曲线')}${paButton('table','数据表')}
     ${paCheck('guide','参考线',s.guide)}${paCheck('labels','标注',s.labels)}${paCheck('marks','候选区间',s.marks)}</div></div><div id="pa-plots"></div></section>
     <section class="b7card"><h2>03 性能分析结论</h2><div id="pa-summary"></div><div class="pa-notice" id="pa-limits"></div><details><summary>相邻档位详细分析</summary><div id="pa-intervals"></div></details>
     ${caps.export?'<button data-pa-export="summary">导出结论</button> <button data-pa-export="intervals">导出相邻档位</button>':''}</section>
     ${caps.plans?'<section class="b7card"><h2>04 建议补测档位</h2><p>选择待复测档位可导出建议。执行前请确认采样、资源上限和缓存条件。</p><div id="pa-plans"></div><button data-pa-export="plans">导出选中建议</button></section>':''}
-    <section class="b7card"><details><summary id="pa-raw-title">数据点与原始结果追溯</summary><div id="pa-raw"></div>${caps.export?'<button data-pa-export="raw">导出筛选原始值</button>':''}</details></section>
+    <section class="b7card"><details><summary id="pa-raw-title">原始测试结果</summary><div id="pa-raw"></div>${caps.export?'<button data-pa-export="raw">导出筛选原始值</button>':''}</details></section>
     <details class="b7card"><summary>指标口径与分析边界</summary><p>数据点保留原始数值。图中 TTFT 换算为秒；候选区间与参考 P90 用于确定复测范围，正式基线资格由原发布流程管理。</p></details><div id="pa-tooltip" role="tooltip" hidden></div></div>`;
 }
 function paTable(headers,rows) {
@@ -155,7 +155,7 @@ function paOutcome(a,kind) {
   if(a.levels.length<2)return '不适用 / 档位不足';
   if(a[kind])return paRange(a[kind]);
   const field={yieldAt:'gain',delayAt:'delay',drop:'q'}[kind];
-  return a.intervals.every(z=>Number.isFinite(z[field]))?'未触发':'待核 · 区间证据不足';
+  return a.intervals.every(z=>Number.isFinite(z[field]))?'未触发':'区间数据不足，无法判断';
 }
 function paRenderResults(rulesOnly=false) {
   if (!$('pa-summary')) return;
@@ -167,7 +167,7 @@ function paRenderResults(rulesOnly=false) {
   const selectedRows=paRows(), levels=paActive.flatMap(a=>a.levels);
   $('pa-count').textContent=paAll.length+' 组 · 已选 '+paActive.length+' 组';
   const demo=selectedRows.filter(p=>p.simulation).length, reps=levels.filter(l=>l.rep).length;
-  $('pa-plot-count').textContent=paActive.length+' 组 · '+reps+' 有效代表 / '+(levels.length-reps)+' 待选 · '+
+  $('pa-plot-count').textContent=paActive.length+' 组 · '+reps+' 个档位已选分析记录 / '+(levels.length-reps)+' 待选 · '+
     (selectedRows.length-demo)+' 实测'+(demo?' / '+demo+' 模拟':'');
   $('pa-scope-note').textContent=axis==='cards'&&paState.filters.deployment?.size?'固定部署配置会限制卡数档位，可清除部署筛选。':'按实际负载归组。A 严格可比，B 探索性可比，C 工况待核。';
   if(demo)$('pa-scope-note').textContent='空心点为隔离模拟数据，含模拟的曲线仅用于演示。';
@@ -190,17 +190,17 @@ function paRenderResults(rulesOnly=false) {
       paFmt(z.dx),paFmt(z.q),paFmt(z.overall),paFlag(z.gain,z.yieldFlag),paFlag(z.delay,z.delayFlag),paFmt(z.tpot),paFmt(z.slope),`<span class="${z.yieldFlag||z.delayFlag?'pa-warning':''}">${esc(z.status)}</span>${z.issue?'<br>'+esc(z.issue):''}`]);
   const rows=paRows(),roles=paIdentities();
   if(!rulesOnly){
-    $('pa-raw-title').textContent='05　数据点与原始结果追溯（'+rows.length+'）';
+    $('pa-raw-title').textContent='05　原始测试结果（'+rows.length+'）';
     const local=paCapabilities().export;
-    $('pa-raw').innerHTML=paPage(rows,'rawPage',['记录 / Run','代表身份','数据性质 / 发布','标准 Case','输入 / 输出 / 前缀','请求数 / 并发','速率 / 前缀数量','QPS','TTFT P90 (s)','TPOT P90 (ms)','原始验收',...(local?['来源']:[]),'冻结版本','证据'],p=>
-      [paPointButton(p),esc((roles.get(p.id)||'待核')+(p.certificate?' · 正式代表':'')),esc(p.sourceKind||p.status),esc(p.caseId??'—'),
+    $('pa-raw').innerHTML=paPage(rows,'rawPage',['记录 / Run','分析选择','数据性质 / 发布','标准 Case','输入 / 输出 / 前缀','请求数 / 并发','速率 / 前缀数量','QPS','TTFT P90 (s)','TPOT P90 (ms)','原始验收',...(local?['来源']:[]),'冻结版本','证据'],p=>
+      [paPointButton(p),esc((roles.get(p.id)||'待核')+(p.certificate?' · 已确认最终基线':'')),esc(p.sourceKind||p.status),esc(p.caseId??'—'),
       esc([p.input,p.output,showPrefixRatio(p.prefix,p.phase)].join(' / ')),paFmt(p.n)+' / '+paFmt(p.c),paFmt(p.rate)+' / '+esc(p.g??'—'),
       paFmt(p.qps,4),paFmt(paDisplay('ttft90',p.ttft90),4),paFmt(p.tpot90),esc(p.raw['数据性质 / 验收']??'—'),...(local?[esc(p.file??'—')]:[]),esc(p.versionId??'待核'),esc(p.issues.join('；')||'已关联')]);
   }
   const plan=$('pa-plans');
   if(plan){const btn=plan.parentElement.querySelector('[data-pa-export=plans]');if(btn)btn.disabled=!paState.checks.size;}
-  if(plan)plan.innerHTML=paPlans.length?paTable(['选择','工况','建议 C / N / R / G','来源 Run','目的'],paPlans.map((p,i)=>[
-    `<input data-pa-plan="${i}" type="checkbox"${paOn(paState.checks.has(p.key))}>`,esc(paGroupName(p.group)),[p.c,p.n??'待核',p.ref.rate??'待核',p.ref.g??'待核'].map(esc).join(' / '),paPointButton(p.ref),p.why])):(axis==='c'?'当前可比实测档位或冻结证据不足。':'当前维度请手动确定补测档位。');
+  if(plan)plan.innerHTML=paPlans.length?paTable(['选择','工况','建议最大并发 / 请求数 / 请求速率 / 前缀数量','来源 Run','目的'],paPlans.map((p,i)=>[
+    `<input data-pa-plan="${i}" type="checkbox"${paOn(paState.checks.has(p.key))}>`,esc(paGroupName(p.group)),[p.c,p.n??'待核',p.ref.rate??'待核',p.ref.g??'待核'].map(esc).join(' / '),paPointButton(p.ref),p.why])):(axis==='c'?'缺少可比档位或原始配置，暂不能定位拐点。':'当前维度请手动确定补测档位。');
   if(rulesOnly)paUpdateBands();else paRenderCharts();
 }
 const paFlag=(v,on)=>on?'<strong class="pa-warning">'+paFmt(v)+'</strong>':paFmt(v);
@@ -208,7 +208,7 @@ function paRepresentatives() {
   const rows=[];
   for(const a of paActive) for(const l of a.levels) if(l.points.length>1) rows.push(
     `<label>${esc(paGroupName(a.group))} · ${l.x} <select data-pa-rep="${paAttr(l.key)}" ${paRead}>
-    ${paOpt('','选择代表 Run',l.rep?.id||'')}${l.points.map(p=>paOpt(p.id,p.runId,l.rep?.id)).join('')}</select></label>`);
+    ${paOpt('','选择用于分析的测试结果',l.rep?.id||'')}${l.points.map(p=>paOpt(p.id,p.runId,l.rep?.id)).join('')}</select></label>`);
   return rows.length?'<div class="pa-tools">'+rows.join('')+'</div>':'';
 }
 function paRenderCharts() {
@@ -220,7 +220,7 @@ function paRenderCharts() {
       a.group.points.map(p=>({group:a.group,x:p[paState.axis],p})):
       a.levels.map(l=>({group:a.group,x:l.x,p:l.rep})));
     const roles=paIdentities();
-    const headers=['工况','Run','代表身份',PA.axes[paState.axis],...paState.metrics.map(k=>PA.metrics[k][0]+' / '+paUnit(k))];
+    const headers=['工况','Run','分析选择',PA.axes[paState.axis],...paState.metrics.map(k=>PA.metrics[k][0]+' / '+paUnit(k))];
     area.innerHTML=reps+paCheck('allRuns','查看全部 Run',paState.allRuns)+paPage(presented,'curvePage',headers,({group,x,p})=>[
       esc(paGroupName(group)),p?paPointButton(p):'待选代表',p?esc(roles.get(p.id)||'待核'):'待选',paAxisValue(x),
       ...paState.metrics.map(k=>paFmt(paDisplay(k,p?.[k])))
@@ -251,7 +251,7 @@ function paUpdateBands(){
 function paSvg(metric) {
   const axis=paState.axis, levels=paActive.flatMap(a=>a.levels), xs=levels.map(l=>l.x);
   const vals=levels.map(l=>l.rep?.[metric]).filter(Number.isFinite);
-  if(!vals.length)return '<p>当前指标无有效代表值</p>';
+  if(!vals.length)return '<p>所选分析记录没有可用的指标值</p>';
   const reference=paState.guide && paState.slo.mode!=='off' && ['ttft90','tpot90'].includes(metric);
   const refs=reference?paActive.flatMap((a,i)=>{
     const v=a.sharedTarget?.[metric==='ttft90'?'ttft':'tpot'];

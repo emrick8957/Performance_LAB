@@ -119,12 +119,50 @@ def preview(page, rows, name):
     return page.evaluate("importStage.preview")
 
 
+def check_import_identities(page, suite, original):
+    """Inspect both download generations and a real-looking external number, without writing."""
+    result = page.evaluate("""([id,raw])=>{
+      const suite=suiteOf(id);
+      const inspect=rows=>validateImport(suite,rows,'qa.json',stableHash(JSON.stringify(rows)));
+      const batch=inspect([raw, {...raw,qps:4}, {...raw,run_id:'QA-DISTINCT'}]);
+      const unnumbered=inspect([{...raw,run_id:''}])[0];
+      const looksLikeSystem=inspect([{...raw,run_id:'RUN-000001'}])[0];
+      const duplicate=inspect([raw,raw]);
+      return {counts:importActions(batch),conflicts:batch.map(r=>!r.valid&&!!r.errors.length),
+        ordinary:unnumbered.valid&&unnumbered.identity.startsWith('FILE:')&&!unnumbered.run,
+        external:looksLikeSystem.valid&&looksLikeSystem.identity==='RUN:RUN-000001',
+        duplicate:duplicate[0].valid&&duplicate[1].duplicate&&!duplicate[1].valid};
+    }""", [suite["id"], original])
+    assert all(result[k] for k in ("ordinary", "external", "duplicate")), result
+    assert result["conflicts"] == [True, True, False], result
+    assert [result["counts"][k] for k in ("n", "errors", "duplicates")] == [1, 2, 0]
+
+
+def check_result_download(page, suite):
+    record = page.evaluate("DB.results.at(-1)")
+    assert record["validationWarnings"] and record["note"] == ""
+    rows = export_rows(page, lambda: page.evaluate("id=>suiteResultExport(suiteOf(id))", suite["id"]))
+    assert rows and all(row["导出类型"] == "LAB完整测试结果" for row in rows)
+    assert {row["Run ID"] for row in rows} == {"QA-ZERO", "QA-CONFLICT"}
+    assert all(row["系统测试记录编号"] != row["Run ID"] for row in rows)
+    legacy = [dict(r) for r in rows]
+    for r in legacy:
+        del r["导出类型"]
+        r["Run ID"] = r.pop("系统测试记录编号")
+    for batch in (rows, legacy):
+        checks = page.evaluate("""([id,rows])=>validateImport(suiteOf(id),rows,'download.csv','new')
+          .map(r=>!r.valid && r.errors.some(message=>message.includes('导出表')))""", [suite["id"], batch])
+        assert all(checks), checks
+    print("PASS import identity, conflict quarantine, legacy and current downloads", flush=True)
+
+
 def backfill(page, suite):
     inspect_template(page, suite)
     go(page, "results")
     wizard(page, "open-suite", suite["id"])
     first, second = suite["rows"]
     old = measurement(first, "QA-ZERO")
+    check_import_identities(page, suite, old)
     old["目标缓存条件(%)"] = 0
     report = measurement(second, "QA-CONFLICT")
     report[PREFIX] = 0.9
@@ -145,6 +183,7 @@ def backfill(page, suite):
     assert all(row["valid"] for row in staged), staged
     wizard(page, "commit-import")
     saved = page.evaluate("(id)=>resultsFor(suiteOf(id))", suite["id"])
+    check_result_download(page, suite)
     assert {row["caseId"]:row["prefix_ratio"] for row in saved} == {"C03":0, "C11":0.3}
     assert page.evaluate("DB.imports.at(-2).issues[0].raw['公共前缀比例(0-1)']") == 0.9
     rows = export_rows(page, lambda: page.locator('[data-v6="export-suite-results"]').click())

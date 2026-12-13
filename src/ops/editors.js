@@ -28,7 +28,7 @@ function configRowsEditor(tab){
   on('newRow',()=>edit(-1));
   for(const b of $('govern').querySelectorAll('[data-edit-row]'))b.onclick=()=>{try{edit(+b.dataset.editRow);}catch(e){notice(e.message);}};
   for(const b of $('govern').querySelectorAll('[data-remove-row]'))b.onclick=()=>{try{checked();if(confirm('从当前草稿移除该行？'))commitRows(rows.filter((r,i)=>i!==+b.dataset.removeRow));}catch(e){notice(e.message);}};
-  if(isMA){on('maImport',async e=>{checked();const file=e.target.files[0];if(!file)return;if(file.size>1024*1024)throw Error('配置快照超过预算');const v=JSON.parse(await file.text());
+  if(isMA){on('maImport',async e=>{checked();const file=e.target.files[0];if(!file)return;if(file.size>1024*1024)throw Error('配置文件过大，请缩小文件后重新导入');const v=JSON.parse(await file.text());
     if(v.schema!=='OPS_MA_CONFIG_SNAPSHOT_V1'||!Array.isArray(v.rows)||!v.meta?.snapshot_date)throw Error('MA 快照格式无效');
     const date=v.meta.snapshot_date;if(!confirm('将导入该日期的 MA 配置到草稿？'))return;astate.config.maSource=v.meta;commitRows([...rows.filter(r=>r.date!==date),...v.rows.map(r=>({...r,date}))]);},'change');
     on('maExport',()=>{const date=astate.config.maSource?.snapshot_date||rows.map(r=>r.date).sort().at(-1);if(!date)throw Error('尚无 MA 配置快照');

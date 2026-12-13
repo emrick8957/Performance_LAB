@@ -47,8 +47,12 @@ def main():
                 page.evaluate("()=>baselineOpen({operation:'publish',runIds:['A','B']})")
                 assert page.locator('input[name="bg-0"]:checked').count()==0
                 assert "CANN：未登记 / 8.5" in page.locator("#drawerbody").inner_text()
-            a.locator("#bg-confirm").click()
+            assert a.locator("#bg-confirm").is_disabled()
+            assert a.evaluate("async()=>{await baselineConfirm();return !!baselineDialog}")
             assert a.evaluate("()=>!baselineReadOffline()")
+            a.locator('input[name="bg-0"][value="A"]').check()
+            assert a.locator("#bg-confirm").is_enabled()
+            assert "新增 1 条" in a.locator("#bg-status").inner_text()
             for page, identity in ((a,"A"),(b,"B")):
                 page.evaluate("""id=>{const {request,preview}=baselineDialog;
                   window.qaSubmit=()=>baselineOfflineCommit({...request,action:'commit',requestId:crypto.randomUUID(),
@@ -64,8 +68,16 @@ def main():
             loser = "B" if a.evaluate("()=>baselineReadOffline().active[0].runId")=="A" else "A"
             a.evaluate("id=>baselineOpen({operation:'publish',runIds:[id]})",loser)
             assert a.locator('input[name="bg-0"]:checked').input_value()==""
-            a.locator("#bg-confirm").click()
+            assert a.locator("#bg-confirm").is_disabled()
+            assert a.evaluate("async()=>{await baselineConfirm();return !!baselineDialog}")
             assert a.evaluate("()=>baselineReadOffline().events.length")==1
+            a.locator(f'input[name="bg-0"][value="{loser}"]').check()
+            assert a.locator("#bg-confirm").is_disabled()
+            a.locator("[data-bg-reason]").fill("QA replace")
+            assert a.locator("#bg-confirm").is_enabled()
+            assert "替换 1 条" in a.locator("#bg-status").inner_text()
+            a.locator('input[name="bg-0"][value=""]').check()
+            assert a.locator("#bg-confirm").is_disabled()
             assert a.evaluate("""async ()=>{
               const request={operation:'publish',runIds:['C']}, preview=baselineOfflinePlan(request);
               const before=localStorage.getItem(BASELINE_STORAGE), original=Storage.prototype.setItem;

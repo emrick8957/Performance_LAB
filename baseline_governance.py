@@ -227,13 +227,21 @@ def trajectory_matches(state, suite, row, run):
     return is_number(ratio) and 0 <= ratio <= 1 and evidence_prefix(state, suite, row, run) == ratio
 
 
+def result_download(raw):
+    return isinstance(raw, dict) and (
+        raw.get("导出类型") in ("LAB完整测试结果", "LAB摸高轨迹")
+        or all(key in raw for key in ("原始文件", "指标来源", "发布状态", "SLO状态"))
+    )
+
+
 def scan_goodput(state, suite, row, run):
     values = run.get("values", {})
     needed = ("actual_input", "actual_output", "total_req", "max_concurrency", "request_rate",
               "e2e", "qps", "success_rate", "joint_slo_rate") + tuple(
         key for key, excluded in (("ttft_p90", "纯D"), ("tpot_p90", "纯P")) if row.get("phase") != excluded)
     if (not all(is_number(values.get(key)) for key in needed) or not longest_eligible(row, run, True)
-            or not run.get("externalRun") or run.get("sourceKey") or not trajectory_matches(state, suite, row, run)):
+            or not str(run.get("externalRun") or "").strip() or result_download(run.get("raw"))
+            or run.get("sourceKey") or not trajectory_matches(state, suite, row, run)):
         return None
     metrics = {key: float(values[key]) for key in needed}
     if is_number(values.get("actual_cache_rate")):
@@ -303,7 +311,7 @@ def final_certificate(state, suite, row, selected, evidence, dependency_ids=None
         used = confirmation or observed
         needed = max([3, *(int(test["profile"].get("scanConfirmRepeat") or 3) for test, *_ in entries)])
         objective = median(item[3] for item in used)
-        independent = len({item[2]["externalRun"] for item in used})
+        independent = len({str(item[2]["externalRun"]).strip() for item in used})
         representative = min(used, key=lambda item: (abs(item[3] - objective), item[2]["id"]))
         eligible.append((objective, level, representative, used, independent >= needed and len(used) >= needed))
     if not eligible:

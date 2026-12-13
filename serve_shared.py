@@ -1,5 +1,6 @@
 """Run the public workbench and the separate loopback administration entry."""
 import argparse
+from uuid import uuid4
 from contextlib import ExitStack, closing
 import hashlib
 from html import escape
@@ -17,6 +18,12 @@ from shared_store import (ForbiddenChange, InvalidWorkspace, WorkspaceConflict,
 
 ROOT = Path(__file__).resolve().parent
 MAX_BODY = 32 * 1024 * 1024
+
+
+def workspace_problem(code, effect, action, field=""):
+    return {"error": effect + action, "code": code, "field": field,
+            "category": "workspace", "effect": effect, "action": action,
+            "requestId": uuid4().hex}
 
 
 def reply(start, status, payload, method="GET", content_type="application/json; charset=utf-8"):
@@ -149,7 +156,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             try:
                 role = request(ops, mode, {**env, "PATH_INFO": "/api/ops/session"})["role"]
             except Problem:
-                return reply(start, "403 Forbidden", {"error": "需要网关身份"}, method)
+                return reply(start, "403 Forbidden", workspace_problem("ACCESS_DENIED", "无法确认登录身份。", "请重新登录。"), method)
             name = "operations-admin" if admin else "analysis-guest" if role == "guest" else "analysis"
             return reply(start, "200 OK", docs[name], method, "text/html; charset=utf-8")
         guest = mode == "public" and env.get("HTTP_X_PERFORMANCE_LAB_ACCESS") == "guest"
@@ -191,14 +198,25 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
                 saved = store.save(request.get("revision"), request.get("workspace"), admin,
                                    publisher=publisher, restore=restore, bindings=request.get("bindings"))
             return reply(start, "200 OK", saved, method)
-        except WorkspaceConflict as error:
-            return reply(start, "409 Conflict", {"error": str(error)}, method)
-        except (ForbiddenChange, BaselineForbidden) as error:
-            return reply(start, "403 Forbidden", {"error": str(error)}, method)
+        except WorkspaceConflict:
+            return reply(start, "409 Conflict", workspace_problem(
+                "REVISION_STALE", "另一页面已更新，本次未保存。", "请保留输入，刷新后重新确认。"), method)
+        except (ForbiddenChange, BaselineForbidden):
+            return reply(start, "403 Forbidden", workspace_problem(
+                "ACCESS_DENIED", "当前入口不能完成此操作。", "请核对权限，发布与管理操作请使用本机授权入口。"), method)
         except (InvalidWorkspace, ValueError, RecursionError) as error:
-            return reply(start, "400 Bad Request", {"error": str(error)}, method)
-        except sqlite3.OperationalError:
-            return reply(start, "503 Service Unavailable", {"error": "共享库繁忙，请稍后重试"}, method)
+            messages = {
+                "导入存在重复或无效 Run 标识": ("IMPORT_ID_CONFLICT", "导入编号重复或无效。", "请核对来源和已有记录。"),
+                "Run 对应的冻结配置版本或运行用例不匹配": (
+                    "CONFIG_VERSION_CONFLICT", "结果与测试配置不匹配。", "请使用当次执行对应的模板。"),
+                "新增 Run 需要匹配的导入批次": ("IMPORT_LINK_FAILED", "结果无法关联导入批次。", "请管理员核查导入记录。"),
+                "结果导出表仅供查阅，请使用现场回填文件": ("FILE_INVALID", "结果导出表仅供查阅。", "请使用现场回填文件。"),
+            }
+            default = ("INVALID_INPUT", "未能处理当前内容。", "请核对所选记录和必填项，仍有问题请联系管理员。")
+            return reply(start, "400 Bad Request", workspace_problem(*messages.get(str(error), default)), method)
+        except (sqlite3.Error, OSError, RuntimeError):
+            return reply(start, "503 Service Unavailable", workspace_problem(
+                "SERVICE_ERROR", "暂时无法确认操作结果。", "请先核对最新记录，避免重复提交。"), method)
 
     return app
 

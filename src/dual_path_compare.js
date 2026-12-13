@@ -229,6 +229,15 @@ function dualProjection() {
   return LAB_SHARED.mode?(LAB_SHARED.comparison()||{state:'unavailable',records:[]}):dualOfflineProjection();
 }
 
+function dualIssueSummary(records) {
+  const counts={'配置冲突':0,'无法关联':0,'无效值':0,'缺少信息':0};
+  for(const row of records){
+    const reasons=[...row.issues,...Object.values(row.load||{}).map(x=>x?.source)].join(' ');
+    const type=/冲突|不一致/.test(reasons)?'配置冲突':/关联|唯一|匹配|识别|定位/.test(reasons)?'无法关联':/无效|非法/.test(reasons)?'无效值':'缺少信息';
+    counts[type]++;
+  }
+  return Object.entries(counts).filter(([,n])=>n).map(([k,n])=>k+' '+n+' 条').join(' · ');
+}
 function dualGroups(projection) {
   const runs=new Map(DB.results.map(r=>[r.id,r])), authority=new Map((DB.baselineGovernance?.active||[]).map(r=>[r.runId,r]));
   const groups=new Map(), pending=[];
@@ -457,8 +466,8 @@ function dualWorkPanel(view) {
     '<tr class="'+(view.work?.key===group.key?'dual-selected':'')+'"><td><input type="radio" name="dual-work" data-dual-work="'+
     esc(group.key)+'" aria-label="选择'+group.label+'" '+(view.work?.key===group.key?'checked':'')+'></td>'+
     DUAL_WORK_COLUMNS.map(([key])=>dualTableCell(dualWorkValue(group,key))).join('')+'</tr>').join('');
-  const types={unavailable:'对比数据暂不可用，请刷新。',ungoverned:'当前工作区尚未启用基线治理。'};
-  const empty=types[view.projection.state]||(view.groups.length?'无匹配工况':'暂无可归组的有效基线');
+  const types={unavailable:'对比数据暂不可用，请刷新。',ungoverned:'基线管理尚未启用，请管理员核对初始化状态。'};
+  const empty=types[view.projection.state]||(view.groups.length?'无匹配工况':'暂无满足同工况对比条件的基线');
   return '<section class="b7card dual-panel dual-work-panel"><h2>工况选择</h2><div class="dual-toolbar dual-filters">'+dualQuick(view)+'</div><p class="dual-summary">共 '+
     view.groups.length+' 个工况 · 当前 '+view.ordered.length+' 个'+(view.pending.length?' · '+dualButton('负载参数待核 '+view.pending.length+' 条','pending'):'')+'</p>'+
     dualTable('work',DUAL_WORK_COLUMNS,body,empty)+'<div class="dual-toolbar dual-pager"><select data-dual-size aria-label="每页条数">'+
@@ -491,7 +500,7 @@ function dualPairPanel(view) {
       ' / '+view.all.reduce((n,row)=>n+row[side].length,0)+' 条</small></h3>'+
       dualTable(side,columns,body,view.work?'无匹配环境及策略':'请先选择工况')+
       '<p class="dual-summary">'+(selected?'已选 '+esc(selected.runId)+' · '+esc(dualSideValue(selected,'model'))+
-        (dualHasObservedDifference(selected)?' · 报告统计与冻结配置有差异':''):'未选记录')+'</p></div>';
+        (dualHasObservedDifference(selected)?' · 实测数据与测试计划不同':''):'未选记录')+'</p></div>';
   }).join('');
   return '<section class="b7card dual-panel"><h2>双路径数据选择</h2><div class="dual-toolbar"><span>'+
     (view.work?esc(view.work.label+' · '+DUAL_LOAD.map(([key])=>dualLabel(view.work.load[key].value)).join(' / ')):'请选择工况')+
@@ -526,7 +535,7 @@ function dualMetricPanel(view) {
     const delta=['env','strategy','optional'].some(key=>JSON.stringify(view.selected.ma[key])!==JSON.stringify(view.selected.native[key]));
     const caution=[view.selected.ma,view.selected.native].some(dualHasObservedDifference);
     const notes=[delta?'配置或测试策略存在登记差异，当前结果仅描述数值差异。':'',
-      caution?'报告统计与冻结配置有差异，可在详情核对。':''].filter(Boolean);
+      caution?'实测数据与测试计划不同，可在详情核对。':''].filter(Boolean);
     results=(notes.length?'<p class="dual-summary">'+esc(notes.join(' '))+'</p>':'')+
       '<div class="dual-results"><div class="b7scroll"><table class="dual-metric-table" data-t108-static><thead><tr><th>指标</th><th>单位</th><th>MA</th>'+
       '<th>昇腾</th><th>MA 相对昇腾</th></tr></thead><tbody>'+lines+'</tbody></table></div><div class="dual-charts">'+charts+'</div></div>';
@@ -578,7 +587,7 @@ function dualExport(view) {
   const {ma,native}=view.selected, rows=[
     ['工况',view.work.label],...DUAL_LOAD.map(([key,label])=>[label,view.work.load[key].value==='NA'?'不适用':view.work.load[key].value]),
     [],['字段','MA','昇腾'],['代表 Run',ma.runId,native.runId],['发布 ID',ma.releaseId,native.releaseId],
-    ['测试套',ma.suiteId,native.suiteId],['冻结配置版本',ma.version,native.version],
+    ['测试套',ma.suiteId,native.suiteId],['测试配置版本',ma.version,native.version],
     ...[...DUAL_ENV,...DUAL_STRATEGY,...DUAL_OPTIONAL].map(([key,label])=>[label,
       ...[ma,native].map(record=>{const value=dualSideValue(record,key);return value==='未知'?'':value;})]),
     ...DUAL_OBSERVED.map(([key,label])=>[label,ma.observed?.[key],native.observed?.[key]]),
@@ -603,7 +612,7 @@ function dualRefresh() {
   if (!LAB_SHARED.mode) return false;
   try {
     const prior=LAB_SHARED.comparison(), refreshed=LAB_SHARED.refresh(), oldError=dual.error;
-    dual.error=LAB_SHARED.comparison()?'':'暂无对比数据，请确认共享服务版本后刷新。';
+    dual.error=LAB_SHARED.comparison()?'':'暂时无法读取对比数据，请检查连接后刷新。';
     if (refreshed) {lcSync(JSON.stringify(refreshed));LAB_SHARED.observe(DB);}
     return Boolean(refreshed)||(!prior&&Boolean(LAB_SHARED.comparison()))||oldError!==dual.error;
   } catch (_) {
@@ -687,7 +696,7 @@ document.addEventListener('click',event=>{
     case 'refresh':dualRefresh();break;
     case 'export':if (dualRefresh()) render();dualExport(dual.view);return;
     case 'pending':
-      openDrawer('负载参数待核','仅展示证据有缺口的当前有效基线',view.pending.map(r=>
+      openDrawer('负载参数待核',dualIssueSummary(view.pending)+'。以下基线暂不参加严格对比，仍可查询。展开查看具体字段和来源。',view.pending.map(r=>
         '<details><summary>'+esc(r.runId+' · '+dualLabel(r.issues.join('；')))+'</summary>'+dualDetails(r)+'</details>').join(''),
       button('关闭','close-drawer'));return;
     case 'detail': {
@@ -699,7 +708,7 @@ document.addEventListener('click',event=>{
         dualDiffDetails(view.selected.ma,view.selected.native),button('关闭','close-drawer'));return;
     case 'collision': {
       const row=view.all.find(r=>String(r.slot)===el.dataset.dualSlot);
-      if (row) openDrawer('同行占位异常','同侧存在多条活动基线',row[el.dataset.dualSide].map(dualDetails).join(''),
+      if (row) openDrawer('同一路径存在多条基线','此工况有多条当前基线，请管理员核对',row[el.dataset.dualSide].map(dualDetails).join(''),
         button('关闭','close-drawer'));return;
     }
     default:return;

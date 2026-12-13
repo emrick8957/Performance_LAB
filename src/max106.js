@@ -4,7 +4,7 @@ function maxField106(label,key,def,type='number',hint=''){
  let value=maxDefault106(W,key,def);return `<div class="field"><label for="w-${key}">${esc(label)}</label><input id="w-${key}" class="finput" data-w="${key}" type="${type}" ${type==='number'?'step="any"':''} value="${esc(value??'')}" placeholder="待绑定">${hint?`<small>${esc(hint)}</small>`:''}</div>`;
 }
 function maxEnvironment106(){let plan;try{plan=maxPlan106(W);}catch(e){plan=null;}
- return section('W07 · 最长序列有效容量',`<div class="formgrid">${maxField106('昇腾有效上下文容量(Token)','maxSequenceNativeContext',null,'number','按模型、引擎及实际服务限制核定；不是默认1M')}${maxField106('MA有效上下文容量(Token)','maxSequenceMAContext',null,'number','双路径都选时两项必填；仅单路径时仅绑定适用路径')}${maxField106('模板/特殊Token预留','maxSequenceReserve',1024,'number','若输入已包含全部模板开销可设0')}${field('最长序列比较口径','maxSequenceScope','text','单路径独立容量请分别创建；同序列比较可指定双路径共同长度',[['selected','所选路径共同上限'],['both','双路径共同上限（含单路径测试）']])}${maxField106('容量核验说明','maxSequenceCapacityEvidence','','text','可填写实际配置来源/测试报告，不自动证明容量')}</div>${note(plan?`计算边界：${fmt(plan.effectiveContext,0)} − 1024 − ${fmt(plan.reserve,0)} = <b>${fmt(plan.boundaryInput,0)}</b> 输入Token；纯P使用相同输入、输出1。`:'有效容量待绑定；不会直接按默认配置1M生成最长序列。','warning')}`);
+ return section('W07 · 最长序列有效容量',`<div class="formgrid">${maxField106('昇腾有效上下文容量(Token)','maxSequenceNativeContext',null,'number','按模型、引擎及实际服务限制核定；不是默认1M')}${maxField106('MA有效上下文容量(Token)','maxSequenceMAContext',null,'number','双路径都选时两项必填；仅单路径时仅绑定适用路径')}${maxField106('模板/特殊Token预留','maxSequenceReserve',1024,'number','若输入已包含全部模板开销可设0')}${field('最长序列比较口径','maxSequenceScope','text','单路径独立容量请分别创建；同序列比较可指定双路径共同长度',[['selected','所选路径共同上限'],['both','双路径共同上限（含单路径测试）']])}${maxField106('容量核验说明','maxSequenceCapacityEvidence','','text','可填写实际配置来源/测试报告，不自动证明容量')}</div>${note(plan?`计算边界：${fmt(plan.effectiveContext,0)} − 1024 − ${fmt(plan.reserve,0)} = <b>${fmt(plan.boundaryInput,0)}</b> 输入Token；纯P使用相同输入、输出1。`:'请填写实际有效上下文容量，再生成最长序列。','warning')}`);
 }
 const maxStep3Before106=step3;step3=function(){return maxStep3Before106()+(hasMaxSelection106()?maxEnvironment106():'');};
 function maxStrategy106(){let mode=W.mode==='slo',purpose=maxPurpose106(W),plan,issue=firstDraftMaxPlanIssue106();try{plan=maxPlan106(W);}catch(e){issue=e.message;}
@@ -69,7 +69,7 @@ validateRows=function(rows,profile=W){
  if(m.purpose==='probe'&&(profile.mode!=='fixed'||r.phase==='纯D'||r.concurrency!==1||r.request_rate!==0||r.data_num!==8||r.repeat!==1||!maxProbeLevels106(m.boundaryInput).includes(r.input_len)))push(v.errors,'边界探索仅固定负载、C=1、N=8、R=0、repeat=1及计划长度档位');
  if(!['max','probe'].includes(m.purpose))push(v.errors,'未知最长序列用途');
  if(r.phase!=='纯D'&&!finite(r.ttft))push(v.warnings,'TTFT待标定，不授予完整SLO资格');
- push(v.warnings,'最长序列为设计计算值；需实际长度、截断、稳态、显存及执行授权证据；低样本仅探索');
+ push(v.warnings,'最长序列为设计计算值；需实际长度、截断、稳态、显存及执行授权证据；样本量低时仅供探索，正式评价需补充样本');
  }return v;};
 // Configuration metadata is exported as companion files; 14-column CONF remains untouched.
 const maxProfileBefore106=profileExport;profileExport=function(s){let p=maxProfileBefore106(s),m=s.rows.filter(isMaxRow106).map(c=>c.maxSequence).filter(Boolean);if(m.length)p.max_sequence={plans:[...new Map(m.map(x=>[JSON.stringify(x),x])).values()],capacity_evidence:s.profile.maxSequenceCapacityEvidence||null,ttft_design_s:s.profile.maxSequenceTTFT??null,kv_confirmed:s.profile.maxSequenceKVConfirmed==='confirmed',scope:s.profile.maxSequenceScope||'selected',status:'DESIGN_ONLY_NOT_EXECUTED'};return p;};

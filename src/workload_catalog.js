@@ -146,9 +146,9 @@ function catalogMatrix(all = false) {
       'TPOT(ms)':c['TPOT上限(ms)'],
       '同SLO候选记录数':0,
       '人工确认测试数':0,
-      '昇腾归集状态':'缺同SLO记录｜待补',
+      '昇腾结果状态':'缺相同 SLO 的测试结果｜待补',
       '来源记录':null,
-      'MA归集状态':'待补',
+      'MA结果状态':'待补',
       '正式基线':'未授予',
       '下一步动作':'能力确认后补齐同SLO数据',
       '优先级':c['首批优先级'],
@@ -269,7 +269,7 @@ function openWorkloadEditor(id, copyFrom, previous = null) {
   const name = !previous && copyFrom && values.name ? (values.name.slice(0,77)+' 副本') : values.name;
   const input = !previous && copyFrom === 'W07' ? null : values.input;
   const title = id ? '编辑 '+id : '新增基础负载';
-  openDrawer(title,'设置基础负载并预览派生评价点',
+  openDrawer(title,'设置基础负载并预览生成的标准用例',
     '<form id="wl-editor" data-key="'+(id || '')+'"><div class="formgrid">'
       +workloadInput('name','名称',name,'text','maxlength="80"')
       +workloadInput('input','输入 Token',input,'number','min="1" step="1"')
