@@ -102,7 +102,18 @@ function Copy-ReleaseFiles($folder, $destination, $paths) {
         }
         $target = Join-Path $destination $file
         [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
-        Copy-Item -LiteralPath $resolved -Destination $target -Force
+        # Newly staged files can still be opened exclusively during the next copy.
+        # Retry sharing and lock violations only, including during rollback.
+        for ($attempt = 0; ; $attempt++) {
+            try {
+                Copy-Item -LiteralPath $resolved -Destination $target -Force -ErrorAction Stop
+                break
+            } catch [System.IO.IOException] {
+                $code = $_.Exception.HResult -band 0xffff
+                if ($code -notin 32,33 -or $attempt -ge 20) { throw }
+                Start-Sleep -Milliseconds 150
+            }
+        }
     }
 }
 
