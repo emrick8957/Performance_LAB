@@ -36,7 +36,10 @@ def expires(grant):
 def check_policy(grants):
     require(isinstance(grants,list) and len(grants)<=256,"授权清单无效")
     for g in grants:
-        require(isinstance(g,dict) and set(g)-{"expiresAt","snapshot"}=={"source","model","keys","from","to","raw","fields","export"},"授权字段无效")
+        require(isinstance(g,dict) and set(g)-{"expiresAt","snapshot","followActive","followEnd"}==
+                {"source","model","keys","from","to","raw","fields","export"},"授权字段无效")
+        require(all(type(g.get(k,False)) is bool for k in ("followActive","followEnd")) and
+                (not g.get("followEnd") or g.get("followActive")),"日期跟随需要启用版本跟随")
         expires(g)
         require(g["source"] in ("daily","master") and isinstance(g["model"],str) and 0<len(g["model"])<=256,"授权对象无效")
         require(unique_strings(g["keys"],128) and g["keys"] and unique_strings(g["fields"],len(LINEAGE))
@@ -44,15 +47,59 @@ def check_policy(grants):
         require(type(g["raw"]) is bool and type(g["export"]) is bool and date_value(g["from"])<=date_value(g["to"]),"授权范围无效")
 
 
-def policy(db,role,sid=None):
-    if sid is None:
-        sid=db.execute("SELECT snapshot FROM active").fetchone()[0]
+def effective_grants(db, role, sid, meta, current):
+    """Resolve one snapshot. Only an active version can use a rolling grant."""
     row=db.execute("SELECT policy FROM grants WHERE role=?",(role,)).fetchone()
+    if not row:
+        # An explicit empty list revokes local access. Recovery also starts closed.
+        if role!="local" or not current or db.execute("SELECT 1 FROM audit WHERE action='restore' LIMIT 1").fetchone():
+            return []
+        return [{"snapshot":sid,"source":source,"model":model,"from":info["range"][0],"to":info["range"][1],
+                 "keys":[spec["key"] for spec in info["catalog"]],"raw":True,"fields":[],"export":False}
+                for source,info in meta["sources"].items() if info.get("range") and info.get("catalog")
+                for model in info["models"]]
     now = datetime.now(timezone.utc)
-    grants = [g for g in json.loads(row[0]) if g.get("snapshot")==sid and (not expires(g) or expires(g)>now)] if row else []
-    if role in ("lab", "guest"):
-        return [{**g, "raw": False, "fields": [f for f in g["fields"] if f != "rawModel"]} for g in grants]
+    grants=[]
+    for grant in json.loads(row[0]):
+        expiry=expires(grant)
+        if expiry and expiry<=now:
+            continue
+        if current and grant.get("followActive"):
+            src=meta["sources"].get(grant["source"])
+            if not src or not src.get("range") or grant["model"] not in src["models"]:
+                continue
+            allowed={spec["key"] for spec in src["catalog"]}
+            keys=[key for key in grant["keys"] if key in allowed]
+            start=max(grant["from"],src["range"][0])
+            end=src["range"][1] if grant.get("followEnd") else min(grant["to"],src["range"][1])
+            if not keys or start>end:
+                continue
+            grant={**grant,"snapshot":sid,"keys":keys,"from":start,"to":end}
+        elif grant.get("snapshot")!=sid:
+            continue
+        if role in ("lab","guest"):
+            grant={**grant,"raw":False,"fields":[f for f in grant["fields"] if f!="rawModel"]}
+        grants.append(grant)
     return grants
+
+
+def policy(db,role,sid=None):
+    active=db.execute("SELECT snapshot FROM active").fetchone()[0]
+    sid=sid or active
+    row=db.execute("SELECT metadata FROM snapshots WHERE id=? AND state IN ('PUBLISHED','RETIRED')",(sid,)).fetchone()
+    if not row:
+        return []
+    return effective_grants(db,role,sid,json.loads(row[0]),sid==active)
+
+
+def publication_scope(db,sid,meta):
+    counts={}
+    for role in sorted(ROLES):
+        grants=effective_grants(db,role,sid,meta,True)
+        groups=catalog(meta,grants)
+        counts[role]={source:len({g["model"] for g in groups if g["source"]==source})
+                      for source in meta["sources"]}
+    return {"aclRevision":db.execute("SELECT acl_rev FROM active").fetchone()[0],"models":counts}
 
 
 def configure(store,body):

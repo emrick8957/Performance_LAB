@@ -21,7 +21,7 @@ ENVELOPES = {
     "admin/review-gaps":{"snapshot","source","start","end","metric","filter","author","keys","revision"},
     "admin/candidates":{"files","config","revision","basedOn"}, "admin/validate":{"id"},
     "admin/inspect":{"id","compareTo"}, "admin/deferred":{"id","dictionaryRow","offset"},
-    "admin/publish":{"id","manifest","revision"}, "admin/reactivate":{"id","manifest","revision"},
+    "admin/publish":{"id","manifest","revision","aclRevision"}, "admin/reactivate":{"id","manifest","revision","aclRevision"},
     "admin/access":{"role","grants","revision"}, "admin/public-templates":{"name","revision","value"},
     "admin/report-templates":{"name","revision","value"}, "admin/history":{"type","offset"},
     "admin/archives/read":{"capture","index"},
@@ -139,9 +139,9 @@ def request(service,mode,env):
     if route=="deferred":
         return service.deferred(body)
     if route=="reactivate":
-        return service.store.reactivate(body["id"],body["revision"],body["manifest"],service.engine.id)
+        return service.store.reactivate(body["id"],body["revision"],body["manifest"],service.engine.id,body.get("aclRevision"))
     if route=="publish":
-        return service.store.publish(body["id"],body["revision"],body["manifest"],service.engine.id)
+        return service.store.publish(body["id"],body["revision"],body["manifest"],service.engine.id,body.get("aclRevision"))
     if route=="access":
         if safe:
             with service.store.transaction() as db:

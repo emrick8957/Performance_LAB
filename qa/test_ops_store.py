@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from io import BytesIO
+import json
 from pathlib import Path
 import sqlite3
 import sys
@@ -164,6 +165,57 @@ class StoreTest(unittest.TestCase):
         with self.store.transaction() as db:
             self.assertEqual(db.execute("SELECT acl_rev FROM active").fetchone()[0],2)
 
+    def test_rolling_access_preview_publish_and_restore(self):
+        def make(revision, end, models):
+            info={"range":["2001-01-01",end],"models":models,"catalog":[{"key":"a"},{"key":"b"}]}
+            meta={"fields":[],"sources":{"daily":info},"mapping":{"rows":[["original","Sample","S"]]}}
+            with closing(sqlite3.connect(self.stage)) as stage,stage:
+                stage.execute("UPDATE metadata SET body=?",(json.dumps(meta),))
+            return self.candidate(revision)
+
+        first=make(0,"2001-01-03",["Sample"])
+        self.publish(first)
+        scope={"model":"Sample","from":"2001-01-02","to":"2001-01-03","source":"daily","keys":["a"],
+               "raw":True,"export":False,"fields":["rawModel"],"followActive":True}
+        access.configure(self.store,{"role":"lab","revision":0,"grants":[{**scope,"followEnd":True}]})
+        second=make(1,"2001-01-08",["Sample","New"])
+        with self.store.transaction() as db:
+            meta=json.loads(self.store.one(db,second["id"])["metadata"])
+            preview=access.publication_scope(db,second["id"],meta)
+            self.assertEqual(preview["models"],{"lab":{"daily":1},"guest":{"daily":0},"local":{"daily":2}})
+            self.assertEqual(access.policy(db,"lab",second["id"]),[])
+        access.configure(self.store,{"role":"guest","revision":1,"grants":[scope]})
+        with self.assertRaises(Problem):
+            self.store.publish(second["id"],1,second["manifest"],"engine",preview["aclRevision"])
+        self.assertEqual(self.active(),(first["id"],1))
+        self.store.publish(second["id"],1,second["manifest"],"engine",2)
+        with self.store.transaction() as db:
+            lab=access.policy(db,"lab")
+            self.assertEqual(len(lab),1)
+            self.assertEqual((lab[0]["from"],lab[0]["to"]),("2001-01-02","2001-01-08"))
+            self.assertEqual((lab[0]["raw"],lab[0]["fields"],lab[0]["keys"]),(False,[],["a"]))
+            self.assertEqual(access.policy(db,"guest")[0]["to"],"2001-01-03")
+            self.assertEqual(access.policy(db,"lab",first["id"])[0]["to"],"2001-01-03")
+            self.assertEqual(len(access.policy(db,"local")),2)
+            self.assertEqual(access.policy(db,"local",first["id"]),[])
+            q={"source":"daily","model":"Sample","keys":["a"],"raw":""}
+            for edit in ({"model":"New"},{"source":"master"},{"keys":["b"]},{"raw":"original"}):
+                with self.assertRaises(Problem):
+                    access.permissions(lab,{**q,**edit},"2001-01-02","2001-01-08","query")
+        self.store.reactivate(first["id"],2,first["manifest"],"engine",2)
+        with self.store.transaction() as db:
+            self.assertEqual(access.policy(db,"lab")[0]["to"],"2001-01-03")
+            self.assertEqual(access.policy(db,"lab",second["id"]),[])
+        access.configure(self.store,{"role":"local","revision":2,"grants":[]})
+        expired={**scope,"expiresAt":"2001-01-01T00:00:00Z","followEnd":True}
+        access.configure(self.store,{"role":"lab","revision":3,"grants":[expired]})
+        with self.store.transaction() as db:
+            self.assertEqual(access.policy(db,"lab"),[])
+            self.assertEqual(access.policy(db,"local"),[])
+        for edit in ({"followActive":"true"},{"followActive":False,"followEnd":True}):
+            with self.assertRaises(Problem):
+                access.check_policy([{**scope,**edit}])
+
     def test_backup_recovery_denies_historical_grants(self):
         first=self.candidate()
         self.publish(first)
@@ -183,6 +235,7 @@ class StoreTest(unittest.TestCase):
         with Store(restored/"ops").transaction() as db:
             self.assertEqual(db.execute("SELECT snapshot FROM active").fetchone()[0],first["id"])
             self.assertEqual(access.policy(db,"lab"),[])
+            self.assertEqual(access.policy(db,"local"),[])
             self.assertEqual(db.execute("SELECT COUNT(*) FROM facts").fetchone()[0],1)
         with self.assertRaises(Problem):
             backup.restore(bundle,restored)

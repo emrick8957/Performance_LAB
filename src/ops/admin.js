@@ -45,6 +45,14 @@ async function browseHistory(type){
   for(const b of $('detail').querySelectorAll('[data-history]'))b.onclick=async()=>{try{const row=rows[+b.dataset.history];if(type==='reports'){await openReport(row.id);astate.stage=4;selectView('report');}
     else{if(astate.dirty&&!confirm('用选定快照替换当前配置草稿？'))return;const c=await aapi('inspect',{id:row.id});astate.texts={};astate.basedOn=c.id;astate.candidate=c;astate.files=structuredClone(c.inputs.files);astate.config=structuredClone(c.inputs.config);astate.base=c.baseRevision;astate.dirty=false;paint();}$('dialog').close();}catch(e){notice(e.message);}};
 }
+function accessSummary(preview){
+  const roles={local:'本机普通端',lab:'公网 lab',guest:'游客 guest'};
+  return Object.entries(roles).map(([role,label])=>{
+    const counts=Object.entries(preview.models[role]);
+    if(!counts.some(([,n])=>n>0))return label+' 将看不到任何数据';
+    return label+' 可查 '+counts.map(([source,n])=>sourceNames[source]+' '+n+' 个模型').join('、');
+  }).join('\n');
+}
 function configView(){
   const tab=astate.tab,c=astate.candidate,source=c||astate.active;
   $('work').innerHTML='<div class="tabs seg">'+configTabs.map((t,i)=>'<button data-config="'+i+'" aria-selected="'+(i===tab)+'">'+t+'</button>').join('')+'</div><section class="panel"><div class="panelhead"><h2>'+configTabs[tab]+'</h2></div><div class="panelbody"><div id="uploads" class="fields"></div><div id="govern"></div></div></section><section class="panel"><div class="panelhead"><h2>候选版本</h2></div><div class="panelbody"><p>'+esc(c?c.id+' · '+({DRAFT:'待校验',VALIDATED:'已校验，待发布',RETIRED:'历史版本',PUBLISHED:'当前使用'}[c.state]||c.state)+(astate.dirty?' · 草稿有未保存修改':''):'尚未保存待发布版本')+'</p><div class="tools">'+btn('make','保存待发布版本',true)+btn('validate','校验并查看差异')+btn('publish','发布已校验版本')+btn('undoVersion','重新启用所选历史版本')+btn('snapshots','数据版本历史')+btn('restartDraft','从最新版本新建')+'</div><div id="diff"></div></div></section>';
@@ -87,12 +95,21 @@ function configView(){
   on('validate',async()=>{notice('正在核验原始 Excel 和计算依赖…');const check=await aapi('reconcile',{id:c.id});if(check.retired){astate.candidate=await aapi('inspect',{id:check.id});astate.basedOn=check.id;astate.config=structuredClone(astate.candidate.inputs.config);configView();notice('已有 '+check.retired+' 条缺口修复，已移除相应的旧复核记录。请核对新版本并再次校验。');return;}await aapi('validate',{id:c.id});astate.candidate=await aapi('inspect',{id:c.id});configView();notice('候选校验完成，请核对差异。');});
   async function activate(route){if(astate.dirty||!c||c.state!==(route==='reactivate'?'RETIRED':'VALIDATED'))return;
     if(route==='publish'&&c.baseRevision!==astate.status.revision){notice('当前数据版本已更新，请从最新版本新建并再次校验。');return;}
-    const action=route==='reactivate'?'重新启用历史版本':'发布新版本';if(!confirm(action+' '+c.id+'？后续分析使用此版本，已保存的报告仍使用原版本。'))return;await aapi(route,{id:c.id,manifest:c.manifest,revision:route==='reactivate'?astate.status.revision:c.baseRevision});await readActive();newConfig();paint();notice('数据版本已切换。');}
+    const action=route==='reactivate'?'重新启用历史版本':'发布新版本';
+    const {accessPreview}=await aapi('inspect',{id:c.id});
+    if(astate.dirty||astate.candidate!==c)return;
+    if(!confirm(action+' '+c.id+'？\n切换后的可见范围\n'+accessSummary(accessPreview)+'\n已保存的报告仍使用原版本。'))return;
+    await aapi(route,{id:c.id,manifest:c.manifest,revision:route==='reactivate'?astate.status.revision:c.baseRevision,
+      aclRevision:accessPreview.aclRevision});
+    await readActive();newConfig();paint();notice('数据版本已切换。');}
   on('publish',()=>activate('publish'));on('undoVersion',()=>activate('reactivate'));on('snapshots',()=>browseHistory('snapshots'));on('restartDraft',async()=>{if(astate.dirty&&!confirm('放弃配置草稿并载入最新版本？'))return;await readActive();astate.texts={};newConfig();paint();});
 }
 async function manageAccess(){
   const state=await aapi('access'),sources=astate.active?.sources||{};
-  detail('账号数据授权','<label>账号 <select id="grantRole">'+opt('lab')+opt('guest')+opt('local','本机普通端')+'</select></label><p>每条授权绑定具体快照、标准模型、指标和日期。公网只显示标准名称。</p><label>授权记录<textarea id="grantBody" spellcheck="false"></textarea></label><div class="tools">'+btn('grantSave','保存授权修订',true)+'</div><details><summary>当前快照可选来源、模型和指标键</summary>'+jsonView(Object.fromEntries(Object.entries(sources).map(([k,v])=>[k,{models:v.models,period:v.range,keys:v.catalog.map(m=>({name:m.name,key:m.key}))} ])))+'</details>');
+  detail('账号数据授权','<label>账号 <select id="grantRole">'+opt('lab')+opt('guest')+opt('local','本机普通端')+'</select></label>'+
+    '<p>授权默认绑定指定版本。followActive 为 true 时，当前版本沿用已授权来源、模型和指标。followEnd 为 true 时，截止日随该来源最新日期更新。有效期仍生效。</p>'+
+    '<p>本机普通端默认查看当前版本全部模型，显式保存空列表将关闭访问。备份恢复后需重新授权。</p>'+
+    '<label>授权记录<textarea id="grantBody" spellcheck="false"></textarea></label><div class="tools">'+btn('grantSave','保存授权修订',true)+'</div><details><summary>当前快照可选来源、模型和指标键</summary>'+jsonView(Object.fromEntries(Object.entries(sources).map(([k,v])=>[k,{models:v.models,period:v.range,keys:v.catalog.map(m=>({name:m.name,key:m.key}))} ])))+'</details>');
   const fill=()=>{$('grantBody').value=JSON.stringify(state.roles[$('grantRole').value]||[],null,2);};fill();on('grantRole',fill,'change');
   on('grantSave',async()=>{const role=$('grantRole').value,grants=JSON.parse($('grantBody').value);
     if(!confirm('确认按客户授权范围更新该账号？'))return;

@@ -242,29 +242,32 @@ class Store:
             db.execute("UPDATE snapshots SET metadata=?,state='VALIDATED' WHERE id=?",(meta,sid))
             db.execute("INSERT INTO audit(action,subject) VALUES('validate',?)",(sid,))
 
-    def reactivate(self,sid,revision,sha,engine):
+    def switch_active(self,db,sid,revision,acl_revision):
+        if acl_revision is not None:
+            require(type(acl_revision) is int and db.execute("SELECT acl_rev FROM active").fetchone()[0]==acl_revision,
+                    "账号授权已变化，请重新核对发布后的可见范围",409)
+        cur=db.execute("UPDATE active SET snapshot=?,revision=revision+1 WHERE id=1 AND revision=?",(sid,revision))
+        require(cur.rowcount==1,"活动修订已变化",409)
+        db.execute("UPDATE snapshots SET state='RETIRED' WHERE state='PUBLISHED'")
+        db.execute("UPDATE snapshots SET state='PUBLISHED' WHERE id=?",(sid,))
+
+    def reactivate(self,sid,revision,sha,engine,acl_revision=None):
         with self.transaction(True) as db:
             row=self.one(db,sid)
             require(type(revision) is int and row["state"]=="RETIRED" and row["fingerprint"]==sha and
                     json.loads(row["manifest"])["engine"]==engine,"回切输入或引擎不匹配",409)
             self.ensure_objects(db,sid)
-            cur=db.execute("UPDATE active SET snapshot=?,revision=revision+1 WHERE id=1 AND revision=?",(sid,revision))
-            require(cur.rowcount==1,"活动修订已变化",409)
-            db.execute("UPDATE snapshots SET state='RETIRED' WHERE state='PUBLISHED'")
-            db.execute("UPDATE snapshots SET state='PUBLISHED' WHERE id=?",(sid,))
+            self.switch_active(db,sid,revision,acl_revision)
             db.execute("INSERT INTO audit(action,subject) VALUES('reactivate',?)",(sid,))
         return {"id":sid,"revision":revision+1,"manifest":sha}
 
-    def publish(self,sid,revision,sha,engine):
+    def publish(self,sid,revision,sha,engine,acl_revision=None):
         with self.transaction(True) as db:
             row=self.one(db,sid)
             require(row["state"]=="VALIDATED" and row["base"]==revision and type(revision) is int and
                     row["fingerprint"]==sha and json.loads(row["manifest"])["engine"]==engine,"候选或基准已变化",409)
             self.ensure_objects(db,sid)
-            cur=db.execute("UPDATE active SET snapshot=?,revision=revision+1 WHERE id=1 AND revision=?",(sid,revision))
-            require(cur.rowcount==1,"活动快照已变化",409)
-            db.execute("UPDATE snapshots SET state='RETIRED' WHERE state='PUBLISHED'")
-            db.execute("UPDATE snapshots SET state='PUBLISHED' WHERE id=?",(sid,))
+            self.switch_active(db,sid,revision,acl_revision)
             legacy=json.loads(row["manifest"]).get("legacyCapture")
             if legacy:
                 ledger=db.execute("SELECT templates FROM legacy_staging WHERE snapshot=?",(sid,)).fetchone()

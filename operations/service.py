@@ -150,7 +150,8 @@ class Service:
     def inspect(self,sid,compare_to=None):
         with self.store.transaction() as db:
             row=self.store.one(db,sid)
-            fields=json.loads(row["metadata"])["fields"] if row["metadata"] else []
+            metadata=json.loads(row["metadata"]) if row["metadata"] else None
+            fields=metadata["fields"] if metadata else []
             before=[]
             base=compare_to or row["parent"]
             if base:
@@ -166,9 +167,10 @@ class Service:
                      if row["metadata"] and meaning(old.get(k))!=meaning(new.get(k))]
             return {"id":sid,"state":row["state"],"manifest":row["fingerprint"],"baseRevision":row["base"],
                     "inputs":json.loads(row["manifest"]),"previewReady":bool(row["metadata"]),
+                    "accessPreview":access.publication_scope(db,sid,metadata) if metadata else None,
                     "comparedTo":base,"fields":fields,"deferred":[r for r in fields if r["status"]=="暂缓"],"changes":changes,
                     "sources":{k:{"range":v["range"],"catalog":v["catalog"],"models":v["models"]}
-                               for k,v in (json.loads(row["metadata"])["sources"] if row["metadata"] else {}).items()}}
+                               for k,v in (metadata["sources"] if metadata else {}).items()}}
 
     def deferred(self,body):
         offset=body.get("offset",0)
