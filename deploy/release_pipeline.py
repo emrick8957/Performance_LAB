@@ -121,6 +121,14 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
         stage("构建", revision)
         git.execute("archive", "--format=zip", f"--output={archive}", revision, log=log)
         extract_commit(archive, tree)
+        # Prepare the isolated Windows runtime before building. Launching the
+        # Playwright driver immediately after copytree can hit sharing violations
+        # while the freshly created JS files are still being scanned.
+        browser_tests = profile == "e2e" or (deploy and (tree / "src/ops").is_dir())
+        if browser_tests:
+            if not config.browser or not config.browser.is_file():
+                raise ReleaseError("端到端测试需要可用的 Edge 或 Chromium 路径")
+            interpreter = browser_python(config.qa_python, tree, work)
         extract_inputs(config.data, data)
         build = tree / "build.py"
         run_command([sys.executable, "-X", "utf8", build, "--data-dir", data], log, cwd=tree)
@@ -142,10 +150,7 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
             if unit.is_file() or script == "test_shared_store.py":
                 run_command([config.qa_python, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, unit],
                             log, cwd=tree, env=env)
-        if profile == "e2e" or deploy and (tree / "src/ops").is_dir():
-            if not config.browser or not config.browser.is_file():
-                raise ReleaseError("端到端测试需要可用的 Edge 或 Chromium 路径")
-            interpreter = browser_python(config.qa_python, tree, work)
+        if browser_tests:
             env = {**env, "PLAYWRIGHT_CHROMIUM_EXECUTABLE": str(config.browser),
                    "LAB_QA_CADDY": str(config.install / "runtime" / "caddy.exe"),
                    "PYTHONPATH": str(tree)}
