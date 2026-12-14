@@ -162,7 +162,10 @@ def report_receipt(page, view):
       ids:[...table.querySelectorAll('tr[data-t108-row]')].map(row=>row.dataset.t108Row)
     }))""")
     assert layouts and all("requestConcurrency" not in table["fields"] and "prefixCount" not in table["fields"] for table in layouts)
-    return {"tables":layouts,"charts":page.evaluate("B7.chartDefs")}
+    # The device detail chart switched to horizontal bars in V1.1.9.
+    series = page.evaluate("""()=>Object.fromEntries(Object.entries(B7.chartDefs).map(([id,c])=>
+        [id,{title:c.title,unit:c.unit,data:c.data.map(p=>[p.label,p.value,p.color])}]))""")
+    return {"tables":layouts,"charts":series}
 
 
 def feature_drawers(page, *, has_load=False):

@@ -18,6 +18,7 @@ if (LAB_SHARED.guest) {
     const {view} = element.dataset;
     if (view) return views.has(view);
     if (element.closest(".pa-workbench,#drawerbody .pa-read") && element.hasAttribute("data-pa-read")) return true;
+    if (element.matches('.rc-box [data-rc],.rc-filter-summary [data-rc-clear]')) return true;
     if (element.matches("a[data-ops-link]") || element.matches(readingFields)) return true;
     // Length filters operate on the visible projection only, including the empty-state shortcut.
     if (element.closest('.t108-length-pop,.t108-length-empty')) return true;

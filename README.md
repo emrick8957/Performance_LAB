@@ -1,5 +1,7 @@
 # Performance LAB
 
+V1.1.9 的版本分析和硬件分析默认在柱图左侧显示输入 / 输出、前缀比例、请求数 / 并发、请求速率、P/D 实例数。拖动表头分隔线可调整列宽，松开后由当前浏览器记忆。切换「原标签」或勾选「只看原标签重复项」可核对容易混淆的记录。悬停查看摘要，点击行查看测试详情。允许导出的入口可按当前显示方式和列宽导出全部筛选行。
+
 V1.1.8 性能分析支持在工况表中筛选和勾选曲线。并发轴按实测请求数与并发数之比 N/C 细分，保留原有待核隔离。隐藏的已选工况在清除筛选后恢复参与。补测建议需符合冻结采样规则。并发轴 CSV 使用 PA-ALG-2，其余分析轴保留 PA-ALG-1。
 
 V1.1.7 在「性能分析 → 性能分析结论 → 相邻档位详细分析」里，点击增幅或增长收益率可查看两档数据、计算公式和判定依据。点击档位可追溯代表 Run。单位并发吞吐保持率（原整体效率）默认隐藏，勾选后也可查看计算。切换请求速率、卡数时，名称和规则示例随分析维度变化。CSV 保留原列名和精度。
@@ -49,6 +51,8 @@ python -X utf8 qa/test_port_restart.py
 python -X utf8 qa/test_http.py
 python -X utf8 qa/test_token_filters.py
 ```
+
+版本和硬件分析回归使用隔离的浏览器工作区及临时共享服务。安装 `requirements-shared.txt` 中的依赖，将工程根目录加入 `PYTHONPATH` 后运行 `python -X utf8 qa/test_report_charts.py`。可加 `--screens qa/output/reports` 保存截图。用 `python -X utf8 qa/test_baseline_query_fields.py --previous "<上一版 dist 目录>"` 核对前后版本的指标与原标签。
 
 测试使用临时端口或隔离浏览器。若复用本机浏览器程序，可将 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 设为 Chromium 或 Chrome 的可执行文件路径。运行下列浏览器回归前，将原交付包的 V1.0.3 和 V1.0.7 两份工作区 JSON 放入本地 `private_workspace/`。全量回归还需从本地交付目录补齐 `.gitignore` 列出的 6 个专用脚本。输出位于 `qa/output/`。
 

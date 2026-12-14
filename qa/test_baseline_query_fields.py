@@ -246,19 +246,30 @@ def pick_chart_rows(page):
         pick(page, key)
 
 
-def verify_report_charts(page):
+def verify_report_charts(page, *, reference=False):
+    # V1.1.9 changes the rendering and PNG geometry. Compare every source point
+    # (including equal labels) and test both renderers' export paths independently.
     contents = {}
     for view in ("versions", "hardware"):
         page.locator(f'button[data-view="{view}"]').click()
         assert page.locator('[data-b7sel="report"][data-k="reportMetric"] option').count() == 12
-        ids = page.evaluate("""()=>Object.fromEntries(Object.entries(B7.chartDefs)
-            .filter(([,chart])=>chart.data.length).map(([id,chart])=>[chart.orientation,id]))""")
-        assert sorted(ids) == ["h", "v"], ids
-        for direction, chart_id in ids.items():
-            chart = page.locator(f"#chart-{chart_id} svg")
-            assert chart.get_attribute("role") == "img"
-            assert chart.locator("title").count() and not chart.locator("[data-b7-point]").count()
-            contents[view, direction] = chart_png(page, chart_id)
+        contents[view] = page.evaluate("""()=>Object.fromEntries(Object.entries(B7.chartDefs)
+          .map(([id,c])=>[id,[c.title,c.unit,c.data.map(p=>[p.label,p.value,p.color])]]))""")
+        for panel in page.locator("details.b7accordion").all():
+            if panel.get_attribute("open") is None:
+                panel.locator("summary").click()
+        ids = {("detail" if "-det-" in key else "model"): key
+               for key, (_, _, data) in contents[view].items() if data}
+        assert set(ids) == {"model","detail"}, ids
+        for chart_id in ids.values():
+            chart = page.locator(f"#chart-{chart_id}")
+            if reference and chart.locator("svg").count():
+                assert chart.locator("svg").get_attribute("role") == "img"
+                assert chart.locator("title").count() and not chart.locator("[data-b7-point]").count()
+            else:
+                expect(chart.locator(".rc-grip")).to_have_count(5)
+                expect(chart.locator("[data-b7-point]")).to_have_count(len(contents[view][chart_id][2]))
+            assert chart_png(page, chart_id).startswith(bytes.fromhex("89504e470d0a1a0a"))
     return contents
 
 
@@ -516,7 +527,7 @@ def test_offline(browser, stack, previous):
             assert old_page.goto(base+"/?view=compare").ok
             pick_chart_rows(old_page)
             previous_png = chart_png(old_page, "cmp-ttft")
-            previous_reports = verify_report_charts(old_page)
+            previous_reports = verify_report_charts(old_page, reference=True)
         finally:
             old_page.close()
             served[0] = ROOT/"dist"

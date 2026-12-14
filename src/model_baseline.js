@@ -1,6 +1,6 @@
 
 // V1.0.9: source-guided baseline replica, isolated from established design and release workflows.
-const B7={scope:'published',reportScene:'',h:{model:'',version:'',scene:'',phase:'',device:'',cards:'',path:'',q:''},applied:null,page:1,size:50,sort:'',dir:1,compare:{},picked:new Set(),compareMode:'multi',metrics:['perout','ttft','tpot'],cmpPage:1,version:'0.32.0.RC1',hw:'Atlas 800I A3 Server',reportPath:'',reportModel:'',showTheory:false,reportMetric:'perout',openModels:new Set([V41]),zoom:{},chartDefs:{}};
+const B7={scope:'published',reportScene:'',reportLength:'',reportPrefix:'',h:{model:'',version:'',scene:'',phase:'',device:'',cards:'',path:'',q:''},applied:null,page:1,size:50,sort:'',dir:1,compare:{},picked:new Set(),compareMode:'multi',metrics:['perout','ttft','tpot'],cmpPage:1,version:'0.32.0.RC1',hw:'Atlas 800I A3 Server',reportPath:'',reportModel:'',showTheory:false,reportMetric:'perout',openModels:new Set([V41]),zoom:{},chartDefs:{}};
 B7.applied={...B7.h};
 const V7BASE=['overview','history','compare','performanceAnalysis','versions','hardware','features','caseCompare'];
 labels.performanceAnalysis=['模型性能基线','性能分析'];
@@ -319,24 +319,28 @@ function v7chartNumber(value) {
   return Number(value).toLocaleString('en-US', {maximumFractionDigits: 2});
 }
 
+function v7chartLoadFields(row) {
+  return [
+    ['输入 / 输出', `${v7short(row.input)} / ${v7short(row.output)}`],
+    [PREFIX_LABEL, showPrefixRatio(row.prefixRatio, row.phase)],
+    ['请求数 / 最大并发', compareRequestConcurrency(row)],
+    [M8.request_rate.header, baselineLoadDisplay(row.loadEvidence.rate)],
+    ['前缀数量', baselineLoadDisplay(row.loadEvidence.prefixCount)]
+  ];
+}
+
 function v7compareChartDetail(row, index) {
   return {
     rowKey: String(row.key),
     heading: `#${index + 1} ${v7disp(row.device)} · ${v7disp(row.version)}`,
     scene: `${v7disp(row.scene)} · 卡数 ${v7disp(row.cards)}`,
     path: v7route(row),
-    fields: [
-      ['输入 / 输出', `${v7short(row.input)} / ${v7short(row.output)}`],
-      [PREFIX_LABEL, showPrefixRatio(row.prefixRatio, row.phase)],
-      ['请求数 / 最大并发', compareRequestConcurrency(row)],
-      [M8.request_rate.header, baselineLoadDisplay(row.loadEvidence.rate)],
-      ['前缀数量', baselineLoadDisplay(row.loadEvidence.prefixCount)]
-    ]
+    fields: v7chartLoadFields(row)
   };
 }
 
 function v7chartDetailMetric(chart, point) {
-  return [chart.title, [v7chartNumber(point.value), chart.unit].filter(Boolean).join(' ')];
+  return [chart.metricLabel || chart.title, [v7chartNumber(point.value), chart.unit].filter(Boolean).join(' ')];
 }
 
 function v7chartDetailText(chart, point) {
@@ -443,7 +447,7 @@ function v7hideChartTip() {
 }
 
 function v7chartTipBounds(target, width, height) {
-  const anchor = (target.querySelector('rect') || target).getBoundingClientRect();
+  const anchor = (target.querySelector('rect, .rc-fixed') || target).getBoundingClientRect();
   const viewport = target.closest('.b7chartviewport');
   const clip = viewport.getBoundingClientRect();
   const left = Math.max(0, clip.left + viewport.clientLeft, anchor.left);
@@ -508,7 +512,7 @@ function v7openChartDetail(target) {
   const {chart, point} = resolved;
   v7hideChartTip();
   V7_CHART_TIP.drawerFocus = target;
-  openDrawer('基线对比详情', '', `<div class="b7-point-details">${v7chartDetailContent(chart, point)}</div>`);
+  openDrawer(chart.report ? '测试详情' : '基线对比详情', '', `<div class="b7-point-details">${v7chartDetailContent(chart, point)}</div>`);
 }
 
 const v7CloseChartDrawer = closeDrawer;
@@ -571,7 +575,7 @@ function v7chartViewportChanged() {
 document.addEventListener('scroll', v7chartViewportChanged, {capture: true, passive: true});
 window.addEventListener('resize', v7chartViewportChanged);
 window.addEventListener('blur', v7hideChartTip);
-function v7exportPNG(id){let svg=$('chart-'+id)?.querySelector('svg');if(!svg)return;let src=new XMLSerializer().serializeToString(svg),url=URL.createObjectURL(new Blob([src],{type:'image/svg+xml;charset=utf-8'})),img=new Image();img.onload=()=>{let can=document.createElement('canvas');can.width=Number(svg.getAttribute('width'))*2;can.height=Number(svg.getAttribute('height'))*2;let c=can.getContext('2d');c.fillStyle='white';c.fillRect(0,0,can.width,can.height);c.drawImage(img,0,0,can.width,can.height);URL.revokeObjectURL(url);can.toBlob(blob=>{if(!blob)return;download(fileSafe('图表_'+B7.chartDefs[id].title)+'.png',blob,'image/png')},'image/png')};img.onerror=()=>{URL.revokeObjectURL(url);toast('图表导出失败')};img.src=url}
+function v7exportPNG(id){if(reportCharts.exportPNG(id))return;let svg=$('chart-'+id)?.querySelector('svg');if(!svg)return;let src=new XMLSerializer().serializeToString(svg),url=URL.createObjectURL(new Blob([src],{type:'image/svg+xml;charset=utf-8'})),img=new Image();img.onload=()=>{let can=document.createElement('canvas');can.width=Number(svg.getAttribute('width'))*2;can.height=Number(svg.getAttribute('height'))*2;let c=can.getContext('2d');c.fillStyle='white';c.fillRect(0,0,can.width,can.height);c.drawImage(img,0,0,can.width,can.height);URL.revokeObjectURL(url);can.toBlob(blob=>{if(!blob)return;download(fileSafe('图表_'+B7.chartDefs[id].title)+'.png',blob,'image/png')},'image/png')};img.onerror=()=>{URL.revokeObjectURL(url);toast('图表导出失败')};img.src=url}
 function v7compare(){let rs=v7cmpRows(),chosen=v7rows().filter(r=>B7.picked.has(r.key));let pages=Math.max(1,Math.ceil(rs.length/50));B7.cmpPage=Math.min(Math.max(B7.cmpPage,1),pages);let pg=rs.slice((B7.cmpPage-1)*50,B7.cmpPage*50);return `<section class="b7card"><div class="b7title"><div><strong>基线对比</strong><span class="b7mut" style="margin-left:9px">多维筛选、勾选任意记录、自动生成图表</span></div>${v7btn('双路径对比 ›','case-compare')}</div><div class="b7filter">${V7MULTI.map(([l,k])=>v7multi(l,k,v7cmpOptions(k))).join('')}${v7btn('↻ 一键清空','compare-reset')}</div></section><section class="b7card flush"><div class="b7tablehead"><b>共 ${rs.length} 条 · 已选 ${chosen.length} 条</b><div class="b7pager">${v7btn('‹','cmp-prev',B7.cmpPage===1?'disabled':'')}<span>${B7.cmpPage} / ${pages} 页</span>${v7btn('›','cmp-next',B7.cmpPage===pages?'disabled':'')}${v7btn('选当前页','cmp-select-page')}${v7btn('清除勾选','cmp-clear')}</div></div>${v7table(pg,V7_COMPARE_FIELDS,{check:true,max:'390px'})}</section><section class="b7card"><div class="b7title"><strong>性能图指标（可多选）</strong><span class="b7mut">红色为当前指标较优值；仅描述原始数据差异</span></div><div class="b7filter">${V7_COMPARE_METRICS.map(([k,l,u])=>`<label class="b7checkbox"><input type="checkbox" data-b7check="metric" data-value="${k}" ${B7.metrics.includes(k)?'checked':''}>${esc(l)}</label>`).join('')}</div><div class="b7selectedchips" style="margin-top:12px">${chosen.map((r,i)=>`<button data-b7="unpick" data-key="${esc(r.key)}" title="${esc(v7labelRow(r))}">#${i+1} ${esc(r.model)} ${esc(v7short(r.input))} ${esc(v7route(r))} ×</button>`).join('')}</div>${chosen.length<2?'<div class="b7empty"><strong>请勾选至少两条记录</strong>可跨软件版本、设备及测试路径勾选。未选择MA记录时不生成MA对比值。</div>':v7compareCharts(chosen)}</section><div class="b7note">测试条件不同时，结果仅供参考。按相同执行负载对比请打开双路径对比。</div>`}
 function v7compareNotice(chosen, methods) {
   const reasons = [];
@@ -669,16 +673,88 @@ function v7compareCharts(chosen) {
   }
   return v7compareNotice(chosen, methods) + (charts.join('') || '<div class="b7empty">请选择至少一个图表指标</div>');
 }
-function v7reportRows(type){let rs=v7rows();return rs.filter(r=>(type==='version'?String(r.version)===B7.version:r.device===B7.hw)&&(!B7.reportPath||r.path===B7.reportPath)&&(!B7.reportModel||r.model===B7.reportModel)&&(!B7.reportScene||r.scene===B7.reportScene)&&(B7.showTheory||!r.theory))}
-function v7chartModels(rs,prefix,scene,k='perout'){let m=V7METRICS.find(a=>a[0]===k)||V7METRICS[0];let ms=v7opts(rs,'model');return ms.map((model,i)=>{let a=rs.filter(r=>r.model===model&&v7n(r[k])!==null&&(!scene||r.scene===scene));if(!a.length)return '';a.sort((a,b)=>m[3]*(v7n(b[k])-v7n(a[k])));let devs=v7opts(a,'device');return `<section class="b7card"><div class="b7title"><strong>${esc(model)}</strong><span class="b7mut">${a.length} 个 case · ${esc(m[1])}（${m[2]}）· 由优至劣</span></div><div class="b7legend">${devs.map(d=>`<span><i style="background:${v7color(d)}"></i>${esc(d)}</span>`).join('')}</div>${v7chart(prefix+'-'+i,`${model} · ${scene||'全部场景'} · ${m[1]}`,m[2],a.map(r=>({label:v7scenario(r),value:v7n(r[k]),color:v7color(r.device)})),'h')}</section>`}).join('')}
-function v7detailGroups(rs,prefix){let ms=v7opts(rs,'model'),m=V7METRICS.find(x=>x[0]===B7.reportMetric)||V7METRICS[0];return ms.map((model,i)=>{let a=rs.filter(r=>r.model===model),devs=v7opts(a,'device');return `<details class="b7accordion" data-b7accordion="${esc(model)}" ${B7.openModels.has(model)?'open':''}><summary><span>${esc(model)} <span class="b7mut">${devs.length} 种设备 · ${a.length} 条记录</span></span><span class="b7mut">${esc(devs.join(' / '))}</span></summary><div>${devs.map((d,j)=>{let x=a.filter(r=>r.device===d),n=x.filter(r=>v7n(r[m[0]])!==null);return `<div class="b7subhead">${esc(d)} <span class="b7mut">${x.length} 条</span></div>${v7chart(prefix+'-det-'+i+'-'+j,`${d} · ${m[1]}`,m[2],n.map(r=>({label:v7scenario(r),value:v7n(r[m[0]]),color:v7color(d)})))}<div class="b7mut" style="margin:10px 0">详细数据（${x.length} 条）</div>${v7table(x,V7CMP.filter(c=>c[0]!=='model'),{max:'250px'})}`}).join('')}</div></details>`}).join('')}
-function v7reports(type){let all=v7rows(),ver=type==='version';let opts=v7opts(all,ver?'version':'device');let selected=ver?'version':'hw';if(opts.length&&!opts.includes(B7[selected]))B7[selected]=opts[0];let rs=v7reportRows(type);let selector=ver?v7select('软件版本','version',opts.sort((a,b)=>b.localeCompare(a,undefined,{numeric:true})),B7.version,'report',true):v7select('设备','hw',opts,B7.hw,'report',true);let group=new Map();for(let r of rs){let method=compareMethod9(r.r),scene=r.scene||'未指定';let key=method+'|'+scene;if(!group.has(key))group.set(key,[]);group.get(key).push(r)}return `<section class="b7card"><div class="b7filter">${selector}${v7select('测试路径','reportPath',[['','全部路径'],...V7ROUTES],B7.reportPath,'report')}${v7select('模型','reportModel',v7all(all,'model','全部模型'),B7.reportModel,'report',true)}${v7select('场景','reportScene',v7all(all,'scene','全部场景'),B7.reportScene,'report',true)}${v7select('明细图指标','reportMetric',V7METRICS.map(([k,l,u])=>[k,l+' ('+u+')']),B7.reportMetric,'report',true)}<label class="b7checkbox"><input type="checkbox" data-b7check="theory" ${B7.showTheory?'checked':''}>包含理论数据</label><span class="b7mut">${rs.length} 条 · 按测试方法与场景分组，跨组不排名；组内指标排序不等于严格归因</span></div></section>${[...group].map(([key,a],i)=>{let [method,scene]=key.split('|'),label=method==='history'?'测试方法未确认 · '+scene:method==='slo_final'?'最终基线 · '+scene:method==='slo_external'?'已有基线（外部声明） · '+scene:scene,metric=scene==='低时延（SLO寻优）'?'tpot':scene==='纯P（TTFT寻优）'?'ttft':B7.reportMetric;return `<div class="b7sectiontitle">${esc(label)} · ${a.length} 条</div>${v7chartModels(a,'report-'+i,null,metric)||'<section class="b7card b7empty">当前组无可用指标</section>'}${v7detailGroups(a,'report-detail-'+i)}`}).join('')||'<section class="b7card b7empty"><strong>暂无匹配记录</strong>请调整筛选条件或发布基线结果。</section>'}${v7note()}`}
+function v7reportRows(type) {
+  return v7rows().filter(r => (type==='version' ? String(r.version)===B7.version : r.device===B7.hw) &&
+    (!B7.reportPath || r.path===B7.reportPath) && (!B7.reportModel || r.model===B7.reportModel) &&
+    (!B7.reportScene || r.scene===B7.reportScene) && (B7.showTheory || !r.theory) && reportCharts.matches(r));
+}
+
+function v7chartModels(rows, prefix, scene, key='perout') {
+  const metric = V7METRICS.find(m=>m[0]===key) || V7METRICS[0];
+  return v7opts(rows,'model').map((model,i) => {
+    const series = rows.filter(r=>r.model===model && v7n(r[key])!==null && v7n(r[key])>=0 && (!scene || r.scene===scene));
+    if (!series.length) return '';
+    series.sort((a,b)=>metric[3]*(v7n(b[key])-v7n(a[key])));
+    const title = [model,scene || '全部场景',metric[1]].join(' · ');
+    const legend = v7opts(series,'device').map(d=>`<span><i style="background:${v7color(d)}"></i>${esc(d)}</span>`).join('');
+    return `<section class="b7card">
+      <div class="b7title rc-model-title"><strong>${esc(model)}</strong><span class="b7mut">${series.length} 个 case · ${esc(metric[1])}（${esc(metric[2])}）· 默认由优至劣</span></div>
+      <div class="b7legend">${legend}</div>
+      ${reportCharts.chart(prefix+'-'+i,title,metric,series)}
+    </section>`;
+  }).join('');
+}
+
+function v7detailGroups(rows,prefix) {
+  const metric = V7METRICS.find(m=>m[0]===B7.reportMetric) || V7METRICS[0];
+  return v7opts(rows,'model').map((model,i) => {
+    const series = rows.filter(r=>r.model===model), devices = v7opts(series,'device');
+    const body = devices.map((device,j) => {
+      const matches = series.filter(r=>r.device===device);
+      return `<div class="b7subhead">${esc(device)} <span class="b7mut">${matches.length} 条</span></div>
+        ${reportCharts.chart(`${prefix}-det-${i}-${j}`,device+' · '+metric[1],metric,matches)}
+        <div class="b7mut" style="margin:10px 0">详细数据（${matches.length} 条）</div>
+        ${v7table(matches,V7CMP.filter(c=>c[0]!=='model'),{max:'250px'})}`;
+    }).join('');
+    return `<details class="b7accordion" data-b7accordion="${esc(model)}" ${B7.openModels.has(model)?'open':''}>
+      <summary><span>${esc(model)} <span class="b7mut">${devices.length} 种设备 · ${series.length} 条记录</span></span>
+      <span class="b7mut">${esc(devices.join(' / '))}</span></summary><div>${body}</div></details>`;
+  }).join('');
+}
+
+function v7reports(type) {
+  const all = v7rows(), version = type==='version';
+  const opts = v7opts(all,version?'version':'device'), selected = version?'version':'hw';
+  if (opts.length && !opts.includes(B7[selected])) B7[selected]=opts[0];
+  const rows = v7reportRows(type);
+  const selector = version ?
+    v7select('软件版本','version',opts.sort((a,b)=>b.localeCompare(a,undefined,{numeric:true})),B7.version,'report',true) :
+    v7select('设备','hw',opts,B7.hw,'report',true);
+  const groups = new Map();
+  for (const row of rows) {
+    const method = compareMethod9(row.r), scene = row.scene || '未指定';
+    const key = JSON.stringify([method,scene]);
+    if (!groups.has(key)) groups.set(key,{method,scene,items:[]});
+    groups.get(key).items.push(row);
+  }
+  const content = [...groups.values()].map(({method,scene,items},i)=>{
+    const label = method==='history'?'测试方法未确认 · '+scene : method==='slo_final'?'最终基线 · '+scene :
+      method==='slo_external'?'已有基线（外部声明） · '+scene : scene;
+    const metric = scene==='低时延（SLO寻优）'?'tpot':scene==='纯P（TTFT寻优）'?'ttft':B7.reportMetric;
+    return `<div class="b7sectiontitle">${esc(label)} · ${items.length} 条</div>
+      ${v7chartModels(items,'report-'+i,null,metric)||'<section class="b7card b7empty">当前组无可用指标</section>'}
+      ${v7detailGroups(items,'report-detail-'+i)}`;
+  }).join('');
+  return `<section class="b7card"><div class="b7filter">
+    ${selector}
+    ${v7select('测试路径','reportPath',[['','全部路径'],...V7ROUTES],B7.reportPath,'report')}
+    ${v7select('模型','reportModel',v7all(all,'model','全部模型'),B7.reportModel,'report',true)}
+    ${v7select('场景','reportScene',v7all(all,'scene','全部场景'),B7.reportScene,'report',true)}
+    ${reportCharts.filters(all)}
+    ${v7select('明细图指标','reportMetric',V7METRICS.map(([k,l,u])=>[k,l+' ('+u+')']),B7.reportMetric,'report',true)}
+    <label class="b7checkbox"><input type="checkbox" data-b7check="theory" ${B7.showTheory?'checked':''}>包含理论数据</label>
+    <div class="rc-filter-summary b7mut">
+      <span>${rows.length} 条 · 按测试方法与场景分组，跨组不排名，组内指标排序不等于严格归因</span>
+      <button type="button" class="b7plain" data-rc-clear>重置筛选</button>
+    </div>
+  </div></section>${content||'<section class="b7card b7empty"><strong>暂无匹配记录</strong>请调整筛选条件或发布基线结果。</section>'}${v7note()}`;
+}
 function v7feature(key,configOnly=false){let r=v7rows().find(x=>x.key===key);if(!r)return;let cfg=r.config,link=typeof cfg==='string'&&/^https?:\/\/[^\s]+\.[^\s]+\/[^\s]+$/i.test(cfg)?`<p><a href="${esc(cfg)}" target="_blank" rel="noopener noreferrer">查看原始配置链接 ↗</a></p>`:'';let groups=[['场景与约束',[['场景',r.scene],['测试方案（追溯）',r.strategy],['最大长度 / --max-model-len',r.context],['输入/输出序列',v7short(r.input)+' / '+v7short(r.output)],['卡TTFT(s)',r.cttft],['卡TPOT(ms)',r.ctpot]]],['组网与量化',[['部署形态',r.deploy],['P/D实例数',`${v7disp(r.pi)} / ${v7disp(r.di)}`],['P/D卡数',`${v7disp(r.pc)} / ${v7disp(r.dc)}`],['推荐并行策略（源记录）',r.parallel],['数据格式 / quantization',r.quant]]],['ModelRunner',[['ModelRunner版本',null]]],['并行特性',[['PCP / DCP / DSA-CP',null],['TP / DP / EP / PP 开关',null]]],['调优与缓存特性',[['MTP',null],['KV Cache Offloading',null],['Layerwise Prefill Offload',null],['Sparse Decode Offload',null],['prefix cache（开关）',null],['原表缓存比例字段',r.sourceCache],['原表缓存配置字段',r.configured],['实际复用率',r.actualcache==='—'?null:r.actualcache],['图模式 / FlashComm',null],['Eager / Graph / 编译参数',null]]]];openDrawer(configOnly?'配置参数':'特性开关明细',`${r.model} · ${r.device} · ${r.version}`,`<div class="b7subnote">未记录的开关显示为未采集。</div><div class="b7featuretitle">配置来源</div><div class="b7subnote" style="word-break:break-all">${esc(v7disp(cfg))}</div>${link}${kv([[PREFIX_LABEL,showPrefixRatio(r.prefixRatio,r.phase)],...Object.entries(BASELINE_LOAD_LABELS).map(([key,label])=>[label,baselineLoadDescription(r.loadEvidence[key])])])}${configOnly?'':groups.map(([n,items])=>`<div class="b7featuretitle">${n}</div><table class="b7featuretable"><tbody>${items.map(([k,v])=>`<tr><td>${esc(k)}</td><td class="${v===null||v===undefined||v===''?'unknown':''}">${v===null||v===undefined||v===''?'未采集 / 未验证':esc(v7disp(v))}</td></tr>`).join('')}</tbody></table>`).join('')}`,`<button data-b7="detail" data-key="${esc(key)}">查看原始性能记录</button><button data-action="close-drawer">关闭</button>`)}
 function v7features(){let rs=v7rows().filter(r=>r.config||r.parallel);return `<section class="b7card"><div class="b7title"><h2>配置明细</h2><span class="b7mut">查看部署配置、并行策略和特性开关</span></div>${v7table(rs,[['model','模型'],['version','软件版本'],['device','设备'],['path','测试路径'],['parallel','并行策略'],['config','配置参数'],['features','特性开关']],{max:'600px',tableId:'features|配置与特性明细|0',scrollKey:'.b7scroll|配置与特性明细'})}</section>${v7note()}`}
 const V7OLD_RENDER=render;
 const V7OLD_REVIEW=renderReview6;
 renderReview6=function(){return V7OLD_REVIEW().replace('未取得，V0.5查询框架暂保留','已核对原平台参考图片，覆盖5个主体页面及配置浮窗')+`<section class="panel">${titlePanel('V1.0.9 · 界面覆盖与数据边界')}<div class="panelbody"><table><thead><tr><th>功能</th><th>来源图片序号</th><th>本版状态</th></tr></thead><tbody>${[['数据总览','01–02','版本明细、硬件卡片、标签跳转'],['性能数据查询','03–11, 33–37','宽表、查询筛选、排序分页、CSV、配置明细'],['对比工作台','12–24','多选筛选、勾选图表、横纵缩放、PNG导出'],['按版本总结','25–30','按模型/设备展开、性能图表、明细'],['按硬件总结','31–32','按硬件分组、高吞吐和低时延分析'],['数据规模','01、33','原平台1794条总览、LLM 1376条；本地626条源事实，非完整原平台库']].map(row=>'<tr>'+row.map(x=>`<td>${esc(x)}</td>`).join('')+'</tr>').join('')}</tbody></table><p class="desc">特性浮窗复刻已知配置字段与明细交互；各记录具体开关数据未完整提供，显示未采集。其他V0.6工作台保留原实现。无真实AISBench请求或后端数据库。</p></div></section>`};
-render=function(){v7hideChartTip();V7_CACHE=null;V7_DEVICES=null;if(!V7BASE.includes(S.view)){V7OLD_RENDER();return}labSelectNav(S.view==='caseCompare'?'compare':S.view);$('crumb').innerHTML='模型性能基线 <span style="padding:0 7px;color:#a2afbd">/</span> <strong>'+esc(labels[S.view][1])+'</strong>';B7.chartDefs={};let f={overview:v7overview,history:v7history,compare:v7compare,performanceAnalysis:renderPerformanceAnalysis,versions:()=>v7reports('version'),hardware:()=>v7reports('hardware'),features:v7features,caseCompare:()=>typeof renderDualPath==='function'?renderDualPath():''};$('content').innerHTML=`<div class="baseline7">${baselineHeader()}${f[S.view]()}</div>`;};
+render=function(){reportCharts.clear();v7hideChartTip();V7_CACHE=null;V7_DEVICES=null;if(!V7BASE.includes(S.view)){V7OLD_RENDER();return}labSelectNav(S.view==='caseCompare'?'compare':S.view);$('crumb').innerHTML='模型性能基线 <span style="padding:0 7px;color:#a2afbd">/</span> <strong>'+esc(labels[S.view][1])+'</strong>';B7.chartDefs={};let f={overview:v7overview,history:v7history,compare:v7compare,performanceAnalysis:renderPerformanceAnalysis,versions:()=>v7reports('version'),hardware:()=>v7reports('hardware'),features:v7features,caseCompare:()=>typeof renderDualPath==='function'?renderDualPath():''};$('content').innerHTML=`<div class="baseline7">${baselineHeader()}${f[S.view]()}</div>`;reportCharts.mount();};
 const V7_MENU_SELECTOR = '#content details.b7multi[data-b7menu]';
 window.addEventListener('click', event => {
   if (S.view !== 'compare') return;
@@ -697,7 +773,7 @@ window.addEventListener('keydown', event => {
 }, true);
 function v7refresh(openMenu=null,keepScroll=true){if(typeof ui104Refresh==='function'){ui104Refresh(openMenu,keepScroll);return;}render();if(openMenu){let el=[...document.querySelectorAll('[data-b7menu]')].find(e=>e.dataset.b7menu===openMenu);if(el)el.open=true;}}
 document.addEventListener('change',e=>{let el=e.target;if(el.dataset.b7sel){let s=el.dataset.b7sel,k=el.dataset.k;if(s==='h'){B7.h[k]=el.value;return}if(s==='pagesize'){B7.size=+el.value;B7.page=1;v7refresh();return}if(s==='report'){B7[k]=el.value;v7refresh();return}}if(el.dataset.b7check){let s=el.dataset.b7check,k=el.dataset.k,v=el.dataset.value;if(s==='multi'){let a=new Set(B7.compare[k]||[]);el.checked?a.add(v):a.delete(v);B7.compare[k]=[...a];B7.cmpPage=1;v7refresh(k)}else if(s==='pick'){el.checked?B7.picked.add(el.dataset.key):B7.picked.delete(el.dataset.key);v7refresh()}else if(s==='metric'){let a=new Set(B7.metrics);el.checked?a.add(v):a.delete(v);B7.metrics=[...a];v7refresh()}else if(s==='theory'){B7.showTheory=el.checked;v7refresh()}}});
-document.addEventListener('input',e=>{let el=e.target;if(el.dataset.b7input==='q')B7.h.q=el.value;if(el.dataset.b7zoom){let id=el.dataset.chart,k=el.dataset.b7zoom;B7.zoom[id]??={x:100,y:100};B7.zoom[id][k]=+el.value;let lab=$('z'+k+'-'+id);if(lab)lab.textContent=el.value+'%';let v=$('chart-'+id);if(v){v7hideChartTip();v.innerHTML=v7svg(id)}}});
+document.addEventListener('input',e=>{let el=e.target;if(el.dataset.b7input==='q')B7.h.q=el.value;if(el.dataset.b7zoom){let id=el.dataset.chart,k=el.dataset.b7zoom;B7.zoom[id]??={x:100,y:100};B7.zoom[id][k]=+el.value;let lab=$('z'+k+'-'+id);if(lab)lab.textContent=el.value+'%';v7hideChartTip();if(reportCharts.zoomChart(id))return;let v=$('chart-'+id);if(v)v.innerHTML=v7svg(id)}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.b7input==='q'){B7.applied={...B7.h};B7.page=1;v7refresh();e.preventDefault()}});
 document.addEventListener('toggle',e=>{let el=e.target;if(el.dataset.b7accordion){el.open?B7.openModels.add(el.dataset.b7accordion):B7.openModels.delete(el.dataset.b7accordion)}},true);
 document.addEventListener('click',e=>{let el=e.target.closest('button[data-b7]');if(!el||el.disabled)return;let a=el.dataset.b7,k=el.dataset.k,v=el.dataset.value,id=el.dataset.key;switch(a){case'jump':{let ex={};if(el.dataset.version)ex.version=el.dataset.version;if(el.dataset.device)ex.device=el.dataset.device;v7jump(k,v,ex);break}case'query':B7.applied={...B7.h};B7.page=1;v7refresh();break;case'reset':Object.keys(B7.h).forEach(k=>B7.h[k]='');B7.applied={...B7.h};B7.page=1;B7.sort='';v7refresh();break;case'export':exportRows(v7queryRows().map(r=>Object.fromEntries(V7FIELDS.filter(([k])=>k!=='features').map(([k,l])=>[l,baselineCsvValue(r,k)]))),'模型性能基线_查询结果.csv');break;case'prev':B7.page--;v7refresh();break;case'next':B7.page++;v7refresh();break;case'sort':if(B7.sort===k)B7.dir*=-1;else{B7.sort=k;B7.dir=1}B7.page=1;v7refresh();break;case'detail':showHist6(id);break;case'config':v7feature(id,true);break;case'feature':v7feature(id);break;case'multi-all':B7.compare[k]=v7cmpOptions(k).map(o=>String(Array.isArray(o)?o[0]:o));B7.cmpPage=1;v7refresh(k);break;case'multi-clear':B7.compare[k]=[];B7.cmpPage=1;v7refresh(k);break;case'compare-reset':B7.compare={};B7.picked.clear();B7.cmpPage=1;v7refresh();break;case'cmp-select-page':v7cmpRows().slice((B7.cmpPage-1)*50,B7.cmpPage*50).forEach(r=>B7.picked.add(r.key));v7refresh();break;case'cmp-clear':B7.picked.clear();v7refresh();break;case'cmp-prev':B7.cmpPage--;v7refresh();break;case'cmp-next':B7.cmpPage++;v7refresh();break;case'unpick':B7.picked.delete(id);v7refresh();break;case'png':v7exportPNG(id);break;case'zoom-reset':delete B7.zoom[id];v7refresh();break;case'case-compare':go('caseCompare');break;case'goto-compare':go('compare');break;case'goto-history':go('history');break}});

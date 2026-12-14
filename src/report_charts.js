@@ -1,0 +1,380 @@
+// Version and hardware reports use only the existing active baseline projection.
+// Each chart owns its display order. Column widths are shared within one report view.
+const reportCharts = (() => {
+  const columns = [
+    ['输入 / 输出', 'Token', '输入与输出长度，1K 等于 1024 Token'],
+    ['前缀比例', '', PREFIX_LABEL],
+    ['请求数 / 并发', '', '总请求数 / 最大并发数'],
+    ['请求速率', 'req/s', '沿用基线查询的请求速率，保留原始零值'],
+    ['P/D 实例数', '', 'P 实例数 / D 实例数']
+  ];
+  const legacy = [['原场景标签', '输入 / 输出 · TPOT 平均 · 前缀比例', '原标签的 @ 值为 TPOT 平均']];
+  const compact = matchMedia('(max-width:950px)');
+  const preferences = new Map();
+  const charts = new Map();
+  const sum = values => values.reduce((a,b) => a+b, 0);
+  const length = row => v7short(row.input) + '/' + v7short(row.output);
+  const prefix = row => showPrefixRatio(row.prefixRatio, row.phase);
+  const pair = (a,b) => compareValue(a) + '/' + compareValue(b);
+  let drag = null;
+
+  function filters(rows) {
+    const options = (get, label) => [['',label], ...[...new Set(rows.map(get))]
+      .sort((a,b) => a.localeCompare(b, 'zh-CN', {numeric:true}))];
+    return v7select('输入 / 输出', 'reportLength', options(length, '全部长度'), B7.reportLength, 'report') +
+      v7select('前缀比例', 'reportPrefix', options(prefix, '全部比例'), B7.reportPrefix, 'report');
+  }
+
+  function matches(row) {
+    return (!B7.reportLength || B7.reportLength === length(row)) &&
+      (!B7.reportPrefix || B7.reportPrefix === prefix(row));
+  }
+
+  function point(row, key) {
+    const cells = [length(row), prefix(row), pair(row.n, row.c),
+      baselineLoadDisplay(row.loadEvidence.rate), pair(row.pi, row.di)];
+    const fields = [
+      ...v7chartLoadFields(row),
+      ['P / D 实例数', cells[4]], ['P / D 卡数', pair(row.pc,row.dc)],
+      ['并行策略', v7disp(row.parallel)], ['部署形态', v7disp(row.deploy)],
+      ['量化格式', v7disp(row.quant)], ['用例', v7disp(row.caseid)],
+      ['Run ID', row.r.__result || '未提供']
+    ];
+    if (key!=='ttft') fields.push(['TTFT 平均 (ms)',v7disp(row.ttft)]);
+    if (key!=='tpot') fields.push(['TPOT 平均 (ms)',v7disp(row.tpot)]);
+    const detail = {
+      rowKey:String(row.key), fields, path:v7route(row),
+      heading:[row.model, row.device, row.version].map(v7disp).join(' · '),
+      scene:[row.scene, row.phase, row.theory ? '理论数据' : ''].filter(Boolean).join(' · ')
+    };
+    return {label:v7scenario(row), cells, detail, value:v7n(row[key]), color:v7color(row.device)};
+  }
+
+  function chart(id, title, metric, rows) {
+    const [key, label, unit, direction] = metric;
+    const data = rows.filter(r => v7n(r[key]) !== null && v7n(r[key]) >= 0).map(r => point(r,key));
+    B7.chartDefs[id] = {title,unit,data,orientation:'h',report:true,metricLabel:label};
+    if (!data.length) return `<div class="b7chartbox"><h3>${esc(title)}</h3><div class="b7empty">该指标没有可用的原始数值。</div></div>`;
+    const counts = new Map();
+    for (const item of data) counts.set(item.label,(counts.get(item.label)||0)+1);
+    const groups = [...counts.values()].filter(n => n>1);
+    const scope = S.view==='versions' ? '软件版本 '+B7.version : '硬件 '+B7.hw;
+    const subtitle = [scope, rows[0].model, rows[0].scene, ...v7opts(rows,'device')].filter(Boolean).join(' · ');
+    const state = {id, title, subtitle, label, unit, data, counts, old:false, duplicates:false, order:direction};
+    charts.set(id,state);
+    const zoom = B7.zoom[id] || {x:100,y:100};
+    const slider = (axis,name,min) => `<label>${name}<input aria-label="${name}缩放" type="range" min="${min}" max="180" step="10" value="${zoom[axis]}" data-b7zoom="${axis}" data-chart="${id}"><span id="z${axis}-${id}">${zoom[axis]}%</span></label>`;
+    return `<div class="b7chartbox rc-box" data-report-id="${id}">
+      <div class="rc-top"><h3>${esc(title)}</h3>
+        <span class="rc-modes" role="group" aria-label="左侧显示方式">
+          <button data-rc="old" aria-pressed="false">原标签</button>
+          <button data-rc="new" aria-pressed="true">配置分列</button>
+        </span>
+        ${LAB_SHARED.guest ? '' : v7btn('↓ 导出 PNG','png','data-key="'+id+'"')}
+      </div>
+      <div class="b7chartcontrols">
+        ${slider('x','横向',80)}${slider('y','纵向',70)}
+        <button class="b7plain" data-rc="reset">↻ 重置缩放</button>
+        <label><input type="checkbox" data-rc="duplicates" ${groups.length?'':'disabled'}>只看原标签重复项 (${groups.length} 组 · ${sum(groups)} 条)</label>
+        <span class="rc-status" role="status"></span>
+      </div>
+      <div class="b7chartviewport rc-frame" id="chart-${id}" data-b7-detail-chart="${id}" role="region" tabindex="0" aria-label="${esc(title)}"></div>
+      <div class="b7mut rc-hint">拖动表头分隔线调整列宽。点击行查看详情。请求数 / 并发为总请求数 / 最大并发数，速率 0 保留原值。</div>
+    </div>`;
+  }
+
+  function axisMax(max) {
+    if (!max) return 1;
+    const base = 10 ** Math.floor(Math.log10(max / 5));
+    const step = [1,1.2,1.5,1.8,2,2.5,3,3.5,4,4.5,5,6,7,8,9,10].find(n => 5*n*base >= max);
+    const end = step * base * 5;
+    return Number.isFinite(end) && end > 0 ? end : max;
+  }
+
+  function cell(value, i, old) {
+    const text = esc(value);
+    const warning = i===3 && /证据冲突|值无效/.test(value);
+    const parts = value.split('/');
+    const split = !old && [0,2,4].includes(i) && parts.length === 2 && parts.every(p => p.length <= 4);
+    const body = split ? `<span class="rc-pair"><span>${esc(parts[0])}</span><i>/</i><span>${esc(parts[1])}</span></span>` : `<span>${text}</span>`;
+    return `<span class="rc-cell${warning?' rc-warning':''}${i===2?' rc-load':''}${!old && !split && value.length>8?' rc-long':''}">${body}</span>`;
+  }
+
+  function draw(state, keepPosition=false) {
+    v7hideChartTip();
+    const {frame,data,old,counts,order,label,unit} = state;
+    const top = frame.scrollTop, box = frame.closest('.rc-box');
+    const visible = data.map((item,index) => index)
+      .filter(i => !state.duplicates || counts.get(data[i].label)>1)
+      .sort((a,b) => order*(data[b].value-data[a].value));
+    const max = axisMax(visible.reduce((n,i) => Math.max(n,data[i].value),0));
+    const headers = old ? legacy : columns;
+    const title = label + (unit ? ' ('+unit+')' : '') + (order>0?' ↓':' ↑');
+    Object.assign(state,{visible,max,headers,axisTitle:title});
+    frame.classList.toggle('rc-old',old);
+    box.querySelector('[data-rc="old"]').setAttribute('aria-pressed',String(old));
+    box.querySelector('[data-rc="new"]').setAttribute('aria-pressed',String(!old));
+    const distinct = new Set(visible.map(i => old ? data[i].label : JSON.stringify(data[i].cells)));
+    box.querySelector('.rc-status').textContent = `当前 ${visible.length} 条，${old?'原标签':'五列组合'} ${distinct.size} 种`;
+    const heads = headers.map(([name,sub,tip],i) => `<span class="rc-cell${i===2?' rc-load':''}" title="${esc(tip)}">
+      <span>${esc(name)}</span>${sub?'<small>'+esc(sub)+'</small>':''}
+      <span class="rc-grip" role="separator" aria-orientation="vertical" data-column="${i}" title="左右拖动调整列宽"></span></span>`).join('');
+    const ticks = Array.from({length:6},(_,i) => `<span style="left:${20*i}%">${v7chartNumber(max*(i/5))}</span>`).join('');
+    const rows = visible.map(i => {
+      const p = data[i], cells = old ? [p.label] : p.cells;
+      return `<div class="rc-line rc-row" tabindex="0" role="button" data-b7-point="${i}" data-b7-detail-label
+          data-b7-point-key="${esc(p.detail.rowKey)}" aria-label="${esc(v7chartDetailText(B7.chartDefs[state.id],p))}">
+        <span class="rc-fixed">${cells.map((v,j)=>cell(v,j,old)).join('')}</span>
+        <span class="rc-plot"><span class="rc-bar" style="width:${p.value/max*100}%;background:${p.color}"></span>
+          <span class="rc-value">${v7chartNumber(p.value)}</span></span>
+      </div>`;
+    }).join('');
+    frame.innerHTML = `<div class="rc-sheet">
+      <div class="rc-line rc-header"><div class="rc-fixed">${heads}</div>
+        <div class="rc-axis"><button data-rc="sort" title="点击反向排序">${esc(title)}</button>${ticks}</div>
+      </div>${rows}</div>`;
+    zoomChart(state.id);
+    layout(state);
+    frame.scrollTop = keepPosition ? top : 0;
+    frame.scrollLeft = 0;
+  }
+
+  function zoomChart(id) {
+    const state = charts.get(id);
+    if (!state) return false;
+    const {x,y} = B7.zoom[id] || {x:100,y:100};
+    const style = state.frame.style;
+    style.setProperty('--rc-zoom',Math.max(1,x/100));
+    style.setProperty('--rc-gutter',Math.max(0,100-x)+'%');
+    style.setProperty('--rc-row',Math.round(32*y/100)+'px');
+    return true;
+  }
+
+  // Keep the saved widths when a smaller viewport temporarily squeezes the columns.
+  function spec(state) {
+    const width = state.frame.clientWidth, small = compact.matches;
+    const min = state.old ? [212] : [76,54,76,62,60];
+    let defaults = state.old ? [246] : [96,64,100,84,70];
+    if (small) {
+      const room = Math.max(0,width-8-sum(min));
+      const weights = state.old ? [1] : [.24,.16,.24,.19,.17];
+      defaults = min.map((n,i) => n+Math.floor(room*weights[i]));
+      defaults[0] += room+sum(min)-sum(defaults);
+    }
+    return {defaults, min, max:state.old ? 760 : 300,
+      limit:small ? Infinity : Math.max(sum(defaults),width-260),
+      key:`performance-lab:report-widths:1:${S.view}:${small?'compact':'desktop'}:${state.old?'label':'columns'}`};
+  }
+
+  function preferred(rule) {
+    if (!preferences.has(rule.key)) {
+      let values;
+      try { values = JSON.parse(localStorage.getItem(rule.key)); } catch {}
+      const valid = Array.isArray(values) && values.length === rule.min.length &&
+        values.every((n,i) => Number.isInteger(n) && n>=rule.min[i] && n<=rule.max);
+      preferences.set(rule.key,valid ? values : null);
+    }
+    return preferences.get(rule.key) || rule.defaults;
+  }
+
+  function layout(state, requested) {
+    const {frame} = state;
+    if (!frame.clientWidth) return; // Closed device accordions are measured on opening.
+    const rule = spec(state);
+    const values = requested || preferred(rule);
+    const ratio = (rule.limit-sum(rule.min))/Math.max(1,sum(values)-sum(rule.min));
+    const widths = sum(values)<=rule.limit ? values :
+      values.map((n,i) => rule.min[i]+Math.floor((n-rule.min[i])*ratio));
+    state.widths = widths;
+    frame.style.setProperty('--rc-left',sum(widths)+'px');
+    frame.style.setProperty('--rc-cols',widths.map(n=>n+'px').join(' '));
+    frame.classList.toggle('rc-wide',compact.matches && sum(widths)>frame.clientWidth-8);
+    frame.querySelectorAll('.rc-grip').forEach((grip,i) => {
+      const tight = !state.old && widths[i]<[82,61,92,68,69][i];
+      const label = state.headers[i][0];
+      grip.parentNode.classList.toggle('rc-tight',tight);
+      const name = grip.parentNode.firstElementChild;
+      const text = tight ? label.replaceAll(' ','') : label;
+      if (name.textContent !== text) name.textContent = text;
+      grip.setAttribute('aria-label',label+'列宽 '+widths[i]+' 像素，左右拖动调整');
+    });
+  }
+
+  const observer = new ResizeObserver(entries => {
+    for (const entry of entries) {
+      const state = charts.get(entry.target.dataset.b7DetailChart);
+      if (state?.frame === entry.target && state !== drag?.state) layout(state);
+    }
+  });
+
+  function endDrag(commit) {
+    if (!drag) return;
+    const {state,grip,id,guide,initial,rule} = drag;
+    drag = null;
+    if (grip.hasPointerCapture(id)) grip.releasePointerCapture(id);
+    if (!guide) return;
+    guide.remove();
+    document.body.classList.remove('rc-dragging');
+    grip.classList.remove('rc-active');
+    if (commit && state.widths.some((n,i)=>n!==initial[i])) {
+      preferences.set(rule.key,state.widths);
+      try { localStorage.setItem(rule.key,JSON.stringify(state.widths)); } catch {}
+    }
+    for (const other of charts.values()) if (other.old===state.old) layout(other);
+  }
+
+  document.addEventListener('pointerdown', e => {
+    const grip = e.target.closest?.('.rc-grip');
+    if (!grip || e.button!==0 || !e.isPrimary || drag) return;
+    const state = charts.get(grip.closest('.rc-box').dataset.reportId);
+    if (!state?.widths) return;
+    e.preventDefault();
+    v7hideChartTip();
+    grip.setPointerCapture(e.pointerId);
+    drag = {state,grip,id:e.pointerId,index:+grip.dataset.column,start:e.clientX,
+      initial:state.widths,rule:spec(state)};
+  });
+  document.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId!==drag.id) return;
+    const {state,grip,initial,index,rule} = drag;
+    const delta = Math.round(e.clientX-drag.start);
+    if (!drag.guide) {
+      if (!delta) return;
+      drag.guide = document.createElement('div');
+      drag.guide.className = 'rc-guide';
+      drag.guide.append(document.createElement('span'));
+      document.body.append(drag.guide);
+      document.body.classList.add('rc-dragging');
+      grip.classList.add('rc-active');
+    }
+    const widths = initial.slice();
+    const cap = Math.min(rule.max,rule.limit-sum(initial)+initial[index]);
+    widths[index] = Math.max(rule.min[index],Math.min(cap,initial[index]+delta));
+    layout(state,widths);
+    const bounds = grip.getBoundingClientRect(), guide = drag.guide;
+    guide.style.left = (bounds.x+bounds.width/2)+'px';
+    guide.style.top = bounds.top+'px';
+    guide.style.height = Math.max(0,state.frame.getBoundingClientRect().bottom-bounds.top-1)+'px';
+    guide.classList.toggle('rc-low',bounds.top<38);
+    guide.firstChild.textContent = widths[index]+' px';
+  });
+  for (const event of ['pointerup','pointercancel','lostpointercapture']) {
+    document.addEventListener(event,e => { if (drag?.id===e.pointerId) endDrag(event==='pointerup'); });
+  }
+  window.addEventListener('blur',()=>endDrag(false));
+  document.addEventListener('keydown',e => { if (drag && e.key==='Escape') endDrag(false); });
+  compact.addEventListener('change',()=>{
+    endDrag(false);
+    for (const state of charts.values()) layout(state);
+  });
+
+  document.addEventListener('click', e => {
+    if (e.target.closest?.('.rc-filter-summary [data-rc-clear]')) {
+      Object.assign(B7,{reportLength:'', reportPrefix:'', reportPath:'', reportModel:'',
+        reportScene:'', reportMetric:'perout', showTheory:false});
+      v7refresh();
+      return;
+    }
+    const control = e.target.closest?.('[data-rc]');
+    if (!control) return;
+    const box = control.closest('.rc-box'), state = charts.get(box?.dataset.reportId);
+    if (!state) return;
+    switch (control.dataset.rc) {
+      case 'new': case 'old':
+        state.old = control.dataset.rc==='old';
+        draw(state,true);
+        break;
+      case 'duplicates':
+        state.duplicates = control.checked;
+        draw(state);
+        break;
+      case 'sort':
+        state.order *= -1;
+        draw(state);
+        state.frame.querySelector('[data-rc="sort"]').focus({preventScroll:true});
+        break;
+      case 'reset':
+        delete B7.zoom[state.id];
+        for (const slider of box.querySelectorAll('[data-b7zoom]')) {
+          slider.value = 100;
+          slider.nextElementSibling.textContent = '100%';
+        }
+        zoomChart(state.id);
+        state.frame.scrollLeft = 0;
+    }
+  });
+
+  function clear() {
+    endDrag(false);
+    observer.disconnect();
+    charts.clear();
+  }
+
+  function mount() {
+    for (const state of charts.values()) {
+      state.frame = $('chart-'+state.id);
+      draw(state);
+      observer.observe(state.frame);
+    }
+  }
+
+  // Draw the entire filtered series at the current widths, including off-screen rows.
+  function exportPNG(id) {
+    const state = charts.get(id);
+    if (!state) return false;
+    if (LAB_SHARED.guest) return true;
+    if (!state.widths) layout(state);
+    const {title,axisTitle,old,headers,data,visible,widths,max} = state;
+    if (!widths || !visible.length) return true;
+    const zoom = B7.zoom[id] || {x:100,y:100};
+    const left = 20+sum(widths), rowHeight = Math.max(26,Math.round(32*zoom.y/100));
+    const plot = Math.max(300, Math.round(state.frame.querySelector('.rc-plot').getBoundingClientRect().width));
+    const width = left+plot+118, height = 116+visible.length*rowHeight+26;
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(2,16384/height,16384/width,Math.sqrt(32000000/(width*height)));
+    canvas.width = Math.ceil(width*scale);
+    canvas.height = Math.ceil(height*scale);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) { toast('图表导出失败'); return true; }
+    ctx.scale(scale,scale);
+    ctx.textBaseline = 'middle';
+    const rect = (x,y,w,h,color) => { ctx.fillStyle=color; ctx.fillRect(x,y,w,h); };
+    const text = (s,x,y,w,size=13,align='left',bold=false) => {
+      ctx.font = (bold?'600 ':'')+size+'px "Segoe UI","Microsoft YaHei",sans-serif';
+      ctx.fillStyle = '#213e5b';
+      ctx.textAlign = align;
+      ctx.fillText(s,x,y,w);
+    };
+    rect(0,0,width,height,'white');
+    text(title,20,21,width-40,17,'left',true);
+    text(state.subtitle+' · '+visible.length+' 条 · '+(old?'原标签':'配置分列'),20,46,width-40);
+    rect(20,62,width-40,54,'#f2f6fa');
+    if (!old) rect(20+widths[0]+widths[1],62,widths[2],height-88,'#f0f6fe');
+    let x = 20;
+    const centers = widths.map((w,i)=>{
+      const mid = x+w/2, [name,unit] = headers[i];
+      text(name,mid,unit?79:89,w-6,13,'center',true);
+      if (unit) text(unit,mid,100,w-6,11,'center');
+      x += w;
+      return mid;
+    });
+    text(axisTitle,left+7,78,plot,13,'left',true);
+    for (let i=0;i<=5;i++) {
+      const pos = left+plot*i/5;
+      text(v7chartNumber(max*(i/5)),pos+(i?0:4),102,plot/5-4,11,i?'center':'left');
+      rect(pos,116,1,visible.length*rowHeight,'#dde6ee');
+    }
+    visible.forEach((index,i)=>{
+      const p = data[index], mid = 116+(i+.5)*rowHeight, bar = p.value/max*plot;
+      (old?[p.label]:p.cells).forEach((s,j)=>text(s,centers[j],mid,widths[j]-7,13,'center',j===2));
+      rect(left,mid-rowHeight*.26,bar,rowHeight*.52,p.color);
+      text(v7chartNumber(p.value),left+bar+7,mid,100);
+      rect(20,mid+rowHeight/2-1,width-40,1,'#e6eef4');
+    });
+    const filename = fileSafe('图表_'+title)+'.png';
+    canvas.toBlob(blob => blob ? download(filename,blob,'image/png') : toast('图表导出失败'),'image/png');
+    return true;
+  }
+
+  return {chart,filters,matches,clear,mount,zoomChart,exportPNG};
+})();
