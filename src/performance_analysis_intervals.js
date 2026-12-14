@@ -1,4 +1,4 @@
-// Read-only explanations for PA-ALG-1. Never calculate a flag from formatted cells.
+// Read-only explanations for both strategies. Never calculate a flag from formatted cells.
 const paIntervalAxes = {
   c:     {label:'并发', overall:'单位并发吞吐保持率'},
   rate:  {label:'请求速率', overall:'单位请求速率吞吐保持率'},
@@ -22,12 +22,15 @@ function paRenderRules(axis,pressure) {
   const {gain}=paState.rules, ranges=paActive.flatMap(a=>a.intervals);
   const tools=$('pa-axis-label').closest('.pa-tools');
   tools.hidden=!pressure;
+  $('pa-help').hidden=!pressure;
+  $('pa-sensitivity').hidden=pressure;
+  $('pa-sensitivity').textContent=pressure?'':label+'仅用于观察负载敏感性，不判断收益递减或时延劣化。';
   for(const input of tools.querySelectorAll('input'))input.disabled=!pressure;
   $('pa-axis-label').textContent=names.gain;
   $('pa-rule-help').textContent=`${names.gain} = QPS 增幅 ÷ ${names.dx} × 100%。100% 表示两者等比例增长。收益率低于阈值或 TTFT P90 增幅高于阈值时，分别标记候选区间。等于阈值不触发。判断使用未舍入的数值。`;
   $('pa-rule-example').textContent=pressure?
     `${label}增加 10% 时，QPS 增幅低于 ${paCalcNumber(gain/10)}% 就标记为收益递减候选。`:
-    `${label}仅用于观察负载敏感性，不判断收益递减或时延劣化。`;
+    '';
   $('pa-rule-summary').textContent=pressure?
     `收益递减 ${ranges.filter(z=>z.yieldFlag).length} 个区间 · 时延劣化 ${ranges.filter(z=>z.delayFlag).length} 个区间`:'';
 }

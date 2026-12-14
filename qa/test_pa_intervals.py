@@ -36,6 +36,8 @@ def check_table(page, screens):
     assert not toggle.is_checked() and not table.locator('[data-pa-calc=overall]').count()
     assert table.locator("th").all_inner_texts() == [
         "并发档位", "并发增幅", "QPS 增幅", "并发增长收益率", "TTFT P90 增幅", "TPOT P90 增幅", "分析结论"]
+    assert not page.locator('#pa-help').evaluate('e=>e.open')
+    page.locator('#pa-help summary').click()
     assert "低于 6%" in page.locator("#pa-rule-example").inner_text()
     insight = page.locator("#pa-insights").inner_text()
     assert all(s in insight for s in ("64 → 80", "55.2%", "80 → 96", "68.4%", "优先复测", "64～80")), insight
@@ -106,7 +108,7 @@ def check_axes(page):
     page.evaluate("""() => {
         const seed = paSnapshot().points[0];
         window.makeLevels = (values) => {
-          paCache.points = values.map((v,i)=>({...seed, id:'test-'+i, runId:'pair-'+i, ...v}));
+          paCache.points = values.map((v,i)=>({...seed, id:'test-'+i, runId:'pair-'+i,n:v.c?v.c*10:seed.n, ...v}));
           paState.chosen=null;paState.reps.clear();paState.intervalPage=0;paRefreshGroups();
         };
     }""")
@@ -136,7 +138,7 @@ def check_axes(page):
             assert not toggle.count() and "增长收益率" not in table.inner_text()
             assert not page.locator("#pa-insights").inner_text()
             assert page.locator("[data-pa=gain]").is_disabled()
-            assert "负载敏感性" in page.locator("#pa-rule-example").inner_text()
+            assert "负载敏感性" in page.locator("#pa-sensitivity").inner_text()
     axis.select_option("c")
     print("PASS request rate, cards, input, output and prefix axes")
 

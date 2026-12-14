@@ -20,8 +20,8 @@ def fixture():
         suite,run=fixture_pair('PA-QA-'+str(number),0)
         suite['profile'].update(weights='qa-weights',parallel='qa-tp2',tokenizer='qa')
         suite['rows'][0].update(dataset_type='normal',prefix_ratio=0,dp=1,prefix_test=False,enable_think=False,
-                                seed=0,repeat=1,concurrency=level)
-        run.update(published=True,values={**run['values'],'max_concurrency':level,'qps':rate,'ttft_p90':ttft,
+                                seed=0,repeat=1,concurrency=level,data_num=level*10)
+        run.update(published=True,values={**run['values'],'max_concurrency':level,'total_req':level*10,'qps':rate,'ttft_p90':ttft,
                    'tpot_p90':8,'total_tps':level*9,'e2e_tps_per_card':level*2})
         run['metricProvenance']={key:{'type':'原始导入','field':key} for key in run['values']}
         data['suites'].append(suite);data['results'].append(run)
@@ -71,11 +71,11 @@ def main():
         p.set_viewport_size({'width':1440,'height':900})
         for name in ('summary','intervals','raw','plans'):
             if name=='raw':p.locator('#pa-raw-title').click()
-            if name=='plans':p.locator('[data-pa-plan]').first.check()
+            if name=='plans':p.locator('[data-pa-plan]:enabled').first.check()
             with p.expect_download() as dl:p.locator('[data-pa-export='+name+']').click()
             raw=dl.value.path().read_bytes();assert raw.startswith(b'\xef\xbb\xbf')
             rows=list(csv.DictReader(io.StringIO(raw.decode('utf-8-sig'))))
-            assert rows and all(r['算法']=='PA-ALG-1' and r['收益阈值']=='60' for r in rows)
+            assert rows and all(r['算法']=='PA-ALG-2' and r['收益阈值']=='60' for r in rows)
         menu=p.locator('.pa-menu').first;menu.locator('summary').click();menu.locator('input').first.check()
         assert menu.get_attribute('open') is not None
         p.keyboard.press('Escape');assert menu.get_attribute('open') is None
@@ -89,7 +89,7 @@ def main():
         assert p.evaluate('localStorage.getItem(STORAGE)')==initialized
         # Exercise full algorithm and rendered controls with a larger QA-only in-memory read projection.
         ms=p.evaluate("""()=>{const seed=paSnapshot().points[0];paCache.points=Array.from({length:360},(_,i)=>({...seed,
-          id:'qa-large-'+i,runId:'qa-large-'+i,model:'QA-'+Math.floor(i/120),c:i%120+1,qps:1+i%120,
+          id:'qa-large-'+i,runId:'qa-large-'+i,model:'QA-'+Math.floor(i/120),c:i%120+1,n:(i%120+1)*10,qps:1+i%120,
           ttft90:10+i%120,tpot90:2}));paState.chosen=null;const t=performance.now();paRefreshGroups();
           return {draw:performance.now()-t,count:paActive.reduce((n,a)=>n+a.levels.length,0),nodes:document.querySelectorAll('.pa-workbench *').length};}""")
         assert ms['count']==360,ms

@@ -1,6 +1,6 @@
 // Build one role-scoped in-memory projection. Never send the profile or original import to the UI.
 function paCapabilities() {
-  const trusted=!LC_ADMIN && !LAB_SHARED.publicEntry;
+  const trusted=!LC_ADMIN && !LAB_SHARED.publicEntry && !LAB_SHARED.guest;
   return {trajectory:trusted, export:trusted, plans:trusted};
 }
 function paFrozenTargets(snapshot,row) {
@@ -68,8 +68,19 @@ function paTopology(p) {
       (p.pc>0)!==(p.pi>0) || (p.dc>0)!==(p.di>0))return null;
   return JSON.stringify([p.pc?p.pc/p.pi:0,p.dc?p.dc/p.di:0,p.pc/(p.pc+p.dc),p.parallel]);
 }
+// Compare actual sources only. A frozen design can disqualify a replay, never supply N or C.
+function paActualConflict(run,key,factValue) {
+  const v=PerformanceAnalysis.num(run?.values?.[key]), raw=run?.raw||{};
+  if(!Number.isSafeInteger(v)||v<=0||factValue!==undefined&&PerformanceAnalysis.num(factValue)!==v)return true;
+  const meta=run.metricProvenance?.[key];
+  if(meta?.type && meta.type!=='原始导入')return true;
+  const names=[M8[key]?.header,M8[key]?.label,M8[key]?.source,key,...(alias[key]||[])].filter(Boolean).map(normHeader8);
+  if(meta?.field && !names.includes(normHeader8(meta.field)))return true;
+  const cells=Object.keys(raw).filter(k=>names.includes(normHeader8(k))&&raw[k]!=null&&String(raw[k]).trim()!=='');
+  return cells.some(k=>PerformanceAnalysis.num(raw[k])!==v) || (!cells.length && meta?.type!=='原始导入');
+}
 function paCollect(source) {
-  if (source==='trajectory' && !paCapabilities().trajectory) return [];
+  if (LC_ADMIN || (source==='trajectory' && !paCapabilities().trajectory)) return [];
   const pa=PerformanceAnalysis, num=pa.num, out=[];
   const suites=new Map(DB.suites.map(s=>[s.id,s])), runs=new Map(DB.results.map(r=>[r.id,r]));
   const sourceRuns=new Map(), fingerprints=new Map();
@@ -109,6 +120,11 @@ function paCollect(source) {
       maxBudget:isMaxRow106(row)?(row.maxSequence?.effectiveContext>0 && row.maxSequence.outputBudget>0 && row.maxSequence.reserve>=0 && row.maxSequence.purpose?
         JSON.stringify([row.maxSequence.effectiveContext,row.maxSequence.outputBudget,row.maxSequence.reserve,row.maxSequence.purpose]):null):undefined,
       scopes:{},raw:{}};
+    point.ncConflict=paActualConflict(run,'total_req',fact?.n)||paActualConflict(run,'max_concurrency',fact?.c);
+    const frozen=[num(row.data_num),num(row.concurrency)];
+    if(paCapabilities().export)point.frozenLoad=frozen;
+    point.templateIssue=!cfg.row||!frozen.every(v=>Number.isSafeInteger(v)&&v>0)?'冻结请求数或并发待核':
+      frozen[0]!==point.n||frozen[1]!==point.c?'实测负载与冻结设计不同，不可直接严格回放':'';
     point.approval=paApprovedCap(point);
     point.cap=point.approval?.max??null;
     if(pureD && point.pc===null)point.pc=0;

@@ -5,6 +5,7 @@ function paDetails(p,near=[]) {
     ['测试方法 / 场景',[p.method,p.scene].join(' / ')],['模型 / 设备 / 版本',[p.model,p.device,p.version].join(' / ')],
     ['测试路径 / 部署',[p.path,p.deploy].join(' / ')],['输入 / 输出',[p.input,p.output].join(' / ')],
     ['公共前缀比例',showPrefixRatio(p.prefix,p.phase)],['请求数 / 最大并发',paFmt(p.n)+' / '+paFmt(p.c)],
+    ...(p.templateIssue?[['复测依据',p.templateIssue+(p.frozenLoad?' · 冻结请求数 / 最大并发 '+p.frozenLoad.map(v=>v??'待核').join(' / '):'')]]:[]),
     ['请求速率 / 前缀数量',paFmt(p.rate)+' / '+(p.g??'—')],['负载依据',[p.load.rate.detail,p.load.prefixCount.detail].join('；')],
     ['原执行目标 TTFT(s) / TPOT(ms)',paFmt(p.executed.ttft)+' / '+paFmt(p.executed.tpot)],
     ['参考目标 TTFT(ms) / TPOT(ms)',paState.slo.mode==='off'?'关闭':paFmt(paRef(p)?.ttft)+' / '+paFmt(paRef(p)?.tpot)],
@@ -20,6 +21,7 @@ function paNearby(dot) {
   }).map(el=>el.dataset.paDot));return paRows().filter(p=>ids.has(p.id));
 }
 function paTooltip(dot,event) {
+  if(!paCurrentView())return;
   const p=paCache?.points.find(p=>p.id===dot.dataset.paDot), tip=$('pa-tooltip');
   if(!p||!tip)return;
   const m=dot.dataset.paMetric,r=dot.getBoundingClientRect(),near=paNearby(dot);
@@ -36,18 +38,16 @@ function paHideTip() {
   for(const el of document.querySelectorAll('.pa-highlight'))el.classList.remove('pa-highlight');
 }
 function paRefreshGroups() {
-  paRegroup();$('pa-groups').innerHTML=paChips();paRenderResults();
+  paRegroup();paGrid.draw();paRenderResults();
 }
 function paExport(kind) {
-  if (!paCapabilities().export || !lcFresh()) return;
-  const stamp=paCache.stamp;
-  if(paSnapshot().stamp!==stamp){render();toast('工作区已更新，请重新选择后导出');return;}
+  if(!paCurrentView()||!paCapabilities().export||!lcFresh()||!paCurrentView())return;
   paRegroup(false);
-  const roles=paIdentities(),rows=paRows(), axis=paState.axis, meta={算法:'PA-ALG-1',快照:paCache.stamp,来源:paState.source,分析轴:PA.axes[axis],
+  const roles=paIdentities(),rows=paRows(), axis=paState.axis, meta={算法:PA.algorithm(axis),快照:paCache.stamp,来源:paState.source,分析轴:PA.axes[axis],
     收益阈值:paState.rules.gain,时延阈值:paState.rules.delay,参考模式:paState.slo.mode,参考用例:paState.slo.target,
     自定义TTFT毫秒:paState.slo.mode==='custom'?paState.slo.ttft:'',自定义TPOT毫秒:paState.slo.mode==='custom'?paState.slo.tpot:'',
-    筛选:JSON.stringify(Object.fromEntries(Object.entries(paState.filters).map(([k,v])=>[k,[...v]])))};
-  meta.resultId=stableHash(JSON.stringify([meta,paState.strict,paState.multi,paActive.map(a=>[a.group.key,a.levels.map(l=>l.rep?.id??null)])]));
+    筛选:JSON.stringify({top:Object.fromEntries(Object.keys(paFilters).filter(k=>paState.filters[k]?.size).map(k=>[k,[...paState.filters[k]].sort()])),columns:paGrid.criteria()})};
+  meta.resultId=stableHash(JSON.stringify([meta,paCache.scope,paState.strict,paState.multi,paActive.map(a=>[a.group.key,a.levels.map(l=>l.rep?.id??null)])]));
   meta.指标单位='QPS req/s；TTFT、TPOT 原始 ms；压力增幅、效率、时延增幅 %';
   const labels={summary:'结论',intervals:'相邻档位',plans:'补测建议',raw:'原始结果'};
   let data;
@@ -58,7 +58,7 @@ function paExport(kind) {
   if(kind==='intervals')data=paActive.flatMap(a=>a.intervals.map(z=>({工况:paGroupName(a.group),左档:z.x,右档:z.y,左Run:z.a?.runId,右Run:z.b?.runId,
     状态:z.status,左TTFT毫秒:z.a?.ttft90,右TTFT毫秒:z.b?.ttft90,左TPOT毫秒:z.a?.tpot90,右TPOT毫秒:z.b?.tpot90,左发布:z.a?.releaseId,右发布:z.b?.releaseId,左QPS:z.a?.qps,右QPS:z.b?.qps,压力增幅百分比:z.dx,QPS增幅百分比:z.q,整体效率百分比:z.overall,
     新增效率百分比:z.gain,TTFT增幅百分比:z.delay,TPOT增幅百分比:z.tpot,TTFT毫秒每单位:z.slope,收益候选:z.yieldFlag,时延候选:z.delayFlag,说明:z.issue})));
-  if(kind==='plans')data=paPlans.filter(p=>paState.checks.has(p.key)).map(p=>({工况:paGroupName(p.group),参考Run:p.ref.runId,配置:p.ref.versionId,
+  if(kind==='plans')data=paPlans.filter(p=>!p.issue&&paState.checks.has(p.key)).map(p=>({工况:paGroupName(p.group),参考Run:p.ref.runId,配置:p.ref.versionId,
     C:p.c,N:p.n,R:p.ref.rate,G:p.ref.g,输入:p.ref.input,输出:p.ref.output,前缀:p.ref.prefix,目的:p.why,上限批准:p.ref.approval?.approval||'',采样:p.ref.method,执行前提:'候选未冻结，需核对上限、缓存、预热并独立复测'}));
   if(!data?.length){toast('当前没有可导出的已选记录');return;}
   const safe=v=>typeof v==='string' && /^\s*[=+@-]/.test(v) && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(v)?"'"+v:v;
@@ -67,6 +67,7 @@ function paExport(kind) {
   exportRows(records,'性能分析_'+labels[kind]+'.csv');
 }
 function paRule(el,normalize) {
+  if(!paCurrentView())return;
   const k=el.dataset.pa, fallback=k==='gain'?60:50,cap=k==='gain'?100:1000,raw=el.value;
   const n=raw.trim()!==''&&Number.isFinite(Number(raw))?Number(raw):fallback;
   const next=Math.min(cap,Math.max(0,n));
@@ -80,7 +81,7 @@ document.addEventListener('input',event=>{
   if(S.view==='performanceAnalysis' && ['gain','delay'].includes(event.target.dataset.pa))paRule(event.target,false);
 });
 document.addEventListener('change',event=>{
-  const el=event.target;if(!el.closest('.pa-workbench'))return;
+  const el=event.target;if(!el.closest('.pa-workbench')||!paCurrentView())return;
   const k=el.dataset.pa;
   if(k==='gain'||k==='delay'){paRule(el,true);return;}
   if(k==='showOverall'){paState.showOverall=el.checked;paRenderIntervalTable();return;}
@@ -88,13 +89,14 @@ document.addEventListener('change',event=>{
     const field=el.dataset.paFilter,set=paState.filters[field]??=new Set();
     if(el.checked)set.add(el.value);else set.delete(el.value);
     el.closest('details').querySelector('summary span').textContent=[...set].join('、')||'全部';
-    paState.chosen=null;
-  } else if(el.hasAttribute('data-pa-group')){
-    const g=paAll[+el.dataset.paGroup];if(el.checked)paState.chosen.add(g.key);else paState.chosen.delete(g.key);
+    paState.chosen=null;paState.reps.clear();paState.checks.clear();paGrid.reset();
   } else if(el.hasAttribute('data-pa-rep')){
-    paState.reps.set(el.dataset.paRep,el.value);paState.checks.clear();
+    const [i,j]=el.dataset.paRep.split(':').map(Number),l=paActive[i]?.levels[j];
+    if(!l)return;
+    if(l.points.some(p=>p.id===el.value))paState.reps.set(l.key,el.value);else paState.reps.delete(l.key);
+    paState.checks.clear();
   } else if(el.hasAttribute('data-pa-plan')){
-    const p=paPlans[+el.dataset.paPlan];if(el.checked)paState.checks.add(p.key);else paState.checks.delete(p.key);document.querySelector('[data-pa-export=plans]').disabled=!paState.checks.size;return;
+    const p=paPlans[+el.dataset.paPlan];if(!p||p.issue)return;if(el.checked)paState.checks.add(p.key);else paState.checks.delete(p.key);document.querySelector('[data-pa-export=plans]').disabled=!paState.checks.size;return;
   } else if(k==='allRuns'){paState.allRuns=el.checked;paState.curvePage=0;paRenderCharts();return;
   } else if(k==='source'){paState=Object.assign(paInitial(),{source:el.value});paCache=null;render();return;
   } else if(k==='axis'||k==='strict'||k==='multi'){if(k==='axis')paState.showOverall=false;paState[k]=k==='axis'?el.value:el.checked;paState.chosen=null;paState.reps.clear();paState.checks.clear();
@@ -111,6 +113,7 @@ document.addEventListener('click',event=>{
   for(const menu of document.querySelectorAll('.pa-menu[open]'))if(!menu.contains(event.target))menu.open=false;
   if(paFocus && el?.dataset.action==='close-drawer') {const old=paFocus;paFocus=null;queueMicrotask(()=>old.isConnected&&old.focus());}
   if(!el || (!ws && !el.closest('#drawerbody .pa-read')))return;
+  if(!paCurrentView())return;
   if(el.dataset.paExport){paExport(el.dataset.paExport);return;}
   if(el.dataset.paCalc){paShowCalculation(el);return;}
   const id=el.dataset.paPoint??el.dataset.paDot;
@@ -118,9 +121,9 @@ document.addEventListener('click',event=>{
   const k=el.dataset.pa;if(!k)return;
   if(k==='downloadSummary'){paExport('summary');return;}
   if(k==='goPlans'){$('pa-plans')?.scrollIntoView({block:'center'});return;}
-  if(k==='clearDeploy'){delete paState.filters.deployment;paState.chosen=null;render();return;}
+  if(k==='clearDeploy'){delete paState.filters.deployment;paState.chosen=null;paState.reps.clear();paState.checks.clear();paGrid.reset();render();return;}
   if(k==='reset'){paState=paInitial();paCache=null;render();return;}
-  if(k==='none'||k==='all'||k==='multiOnly')paState.chosen=new Set(paAll.filter(g=>k==='all'||k==='multiOnly'&&g.buckets.size>1).map(g=>g.key));
+  if(k==='none'||k==='all'||k==='multiOnly'){paGrid.batch(k);return;}
   else if(k==='chart'||k==='table')paState.chart=k==='chart';
   else if(/^(rawPage|intervalPage|curvePage)(Prev|Next)$/.test(k)){const f=k.startsWith('raw')?'rawPage':k.startsWith('curve')?'curvePage':'intervalPage';paState[f]=Math.max(0,paState[f]+(k.endsWith('Next')?1:-1));}
   else return;
@@ -136,5 +139,5 @@ document.addEventListener('keydown',e=>{
 });
 for(const [type,handler] of [['pointerover',paTooltip],['focusin',paTooltip],['pointerout',paHideTip],['focusout',paHideTip]])
   document.addEventListener(type,e=>{if(e.target?.dataset?.paDot)handler(e.target,e);});
-window.addEventListener('pageshow',e=>{if(e.persisted && S.view==='performanceAnalysis')lcFresh();});
-window.addEventListener('focus',()=>{if(S.view==='performanceAnalysis' && !LC_ADMIN)lcFresh();});
+window.addEventListener('pageshow',e=>{if(e.persisted && S.view==='performanceAnalysis'){lcFresh();paCurrentView();}});
+window.addEventListener('focus',()=>{if(S.view==='performanceAnalysis' && !LC_ADMIN){lcFresh();paCurrentView();}});

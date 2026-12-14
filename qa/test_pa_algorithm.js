@@ -5,7 +5,7 @@ const rules={gain:60,delay:50},slo={mode:'custom',ttft:12,tpot:5};
 const point=(c,qps,ttft90=10,extra={})=>({id:String(c),source:'baseline',method:'fixed',phase:'完整PD',scene:'固定负载',
   model:'QA',weights:'QA-weights',version:'1',device:'QA',path:'local',deploy:'shared',quant:'QA',parallel:'1',context:500,
   input:64,output:8,prefix:0,g:0,c,rate:0,cards:2,dataset:'normal',dp:1,prefixTest:false,think:false,pc:1,dc:1,
-  pi:1,di:1,topology:'1:1',env:['QA'],scanGroup:null,issues:[],qps,ttft90,tpot90:2,scopes:{qps:'rate',ttft90:'first',tpot90:'next'},targets:[],n:128,repeat:1,seed:0,file:'test',ain:64,aout:8,...extra});
+  pi:1,di:1,topology:'1:1',env:['QA'],scanGroup:null,issues:[],qps,ttft90,tpot90:2,scopes:{qps:'rate',ttft90:'first',tpot90:'next'},targets:[],n:c*10,repeat:1,seed:0,file:'test',ain:64,aout:8,...extra});
 const calc=(ps,axis='c',reps=new Map(),r=rules,s=slo)=>A.analyze(A.groups(ps,axis)[0],axis,reps,r,s);
 const z=calc([point(10,.07),point(20,.112,15)]).intervals[0];
 assert.equal(z.yieldFlag,false);assert.equal(z.delayFlag,false);
@@ -60,4 +60,43 @@ assert(A.groups([pref(.3,false),pref(.9,false)],'prefix').every(g=>g.grade==='C'
 assert.equal(A.groups([pref(.3,true),pref(.9,true)],'prefix')[0].buckets.size,2);
 const mixed=calc([point(32,1,10,{approval:{max:40,expires:'2099-01-01'}}),point(96,2)]);
 assert(!A.suggestions(mixed,'c',null,(_,c)=>c*10).some(plan=>plan.ref.c===32&&plan.c>40));
-console.log('PASS PA-ALG-1 boundaries, grouping, representatives, SLO and sampling');
+
+
+// NC is applied inside the original partition, including in strict mode.
+const amb=[point(2,1),point(3,2,10,{weights:null,n:12}),point(4,3,10,{weights:'other',n:16})];
+const partition=rows=>A.groups(rows,'c').map(g=>[g.key,g.grade,g.issues]);
+assert.deepEqual(partition(amb),partition([...amb].reverse()));
+assert(A.groups(amb,'c').some(g=>g.grade==='C'&&g.points[0].c===3));
+const strict=c=>point(c,1,10,{warmup:1,env:Array(9).fill('verified'),suiteId:'s'});
+const pair=[strict(12),strict(16)];
+assert.equal(A.groups(pair,'c',true)[0].grade,'A');
+for(const k of ['suiteId','file','seed','repeat','warmup'])assert.equal(A.groups([pair[0],{...pair[1],[k]:'other'}],'c',true).length,2);
+const regroup=A.groups([pair[0],{...pair[1],n:64}],'c');
+assert(regroup.every(g=>g.grade==='A'&&JSON.parse(g.key)[0]==='PA-ALG-2'));
+const n=Number.MAX_SAFE_INTEGER;
+const close=[point(n-1,1,10,{n}),point(n-2,1,10,{n:n-1})];
+assert.equal(close[0].n/close[0].c,close[1].n/close[1].c);
+assert.equal(A.groups(close,'c').length,2);
+assert.equal(A.nc({n:15,c:6}),'5/2');
+assert.equal(A.nc({n:25,c:10}),'5/2');
+for(const v of [0,-1,1.1,n+1,Infinity,NaN,null,'',undefined]){
+ for(const k of ['c','n']){
+  const g=A.groups([point(2,1,10,{[k]:v})],'c')[0];
+  assert.equal(g.grade,'C');assert.equal(g.buckets.size,k==='c'?0:1);
+ }
+}
+assert.equal(A.groups([point(12,1,10,{ncConflict:true})],'c')[0].grade,'C');
+const frozen=(_,c)=>Math.max(128,10*c);
+assert.deepEqual(plans.filter(p=>!p.issue).map(p=>p.c),[24]);
+assert(plans.filter(p=>p.issue).every(p=>p.n===null));
+assert(A.suggestions(levels,'c',null,frozen).some(p=>p.c===24&&p.n===240));
+for(const change of [{n:17},{n:8},{g:251},{g:null},{templateIssue:'设计不符'},{n:64},{n:null},{n:Number.MAX_SAFE_INTEGER}])
+ assert(A.planIssue({...levels.levels[0].rep,...change},25,frozen));
+const grant={max:48,approval:'qa',expires:'2099-01-01',suiteId:'s',caseId:'t',fingerprint:'f'};
+const upper=(cap,changes={})=>{
+ const src=[16,32].map(c=>point(c,c,10,{suiteId:'s',caseId:'t',fingerprint:'f',approval:{...grant,...changes}}));
+ return A.suggestions(calc(src),'c',cap,frozen).filter(p=>p.c>32);
+};
+assert.equal(upper(48)[0].n,480);
+for(const a of [upper(null),upper(40),upper(48,{expires:'2020-01-01'}),upper(48,{fingerprint:'x'}),upper(48,{max:40})])assert.equal(a.length,0);
+console.log('PASS PA-ALG-1/2 thresholds, isolation, strict sampling, exact fractions, representatives, SLO and ceilings');

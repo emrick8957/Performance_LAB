@@ -1,4 +1,4 @@
-// PA-ALG-1. All inputs are read-only. X values describe observed levels, not array indices.
+// The original partition is the authority for environment ambiguity on every axis. All inputs are read-only. X values describe observed levels, not array indices.
 const PerformanceAnalysis = (() => {
   const axes = {c:'最大并发数', rate:'请求速率 (req/s)', input:'输入长度 (Token)', output:'输出长度 (Token)', prefix:'公共前缀比例', cards:'NPU 卡数'};
   const pressure = new Set(['c','rate','cards']);
@@ -105,10 +105,37 @@ const PerformanceAnalysis = (() => {
     if(strict && notes.length)problems.push('严格模式缺少环境证据');
     return {p,key:JSON.stringify(key),optional:optional.map(v=>unknown(v)?null:v),labels,notes,problems,sampling};
   }
+  const algorithm = axis => axis==='c'?'PA-ALG-2':'PA-ALG-1';
+  const positive = v => Number.isSafeInteger(v) && v>0;
+  function nc(p) {
+    if(p.ncConflict || !positive(p.n) || !positive(p.c))return null;
+    const n=BigInt(p.n), c=BigInt(p.c);
+    let a=n,b=c;
+    while(b)[a,b]=[b,a%b];
+    return (n/a)+'/'+(c/a);
+  }
   function groups(points,axis,strict=false) {
     const partitions=new Map(), result=[];
     const unique=new Map(points.map(p=>[p.id,p]));
     function emit(rows,identity,blocked=false) {
+      // Split only after the original strict keys, mutually exclusive signatures and
+      // isolated Runs have been resolved. Recompute notes from each child's own evidence.
+      if(axis!=='c'||blocked)return aggregate(rows,identity,blocked);
+      const children=new Map(), parent=JSON.stringify(identity);
+      for(const r of rows){
+        const ratio=nc(r.p);
+        if(!ratio){
+          r.problems.push(r.p.ncConflict?'实测请求数或并发证据不一致':'实测请求数或并发待核');
+          aggregate([r],['unverified',r.p.id],true);
+          continue;
+        }
+        r.sampling[0]=ratio;
+        if(!children.has(ratio))children.set(ratio,[]);
+        children.get(ratio).push(r);
+      }
+      for(const [ratio,child] of children)aggregate(child,[algorithm(axis),parent,'nc',ratio],false);
+    }
+    function aggregate(rows,identity,blocked){
       rows.sort((a,b)=>a.p.id.localeCompare(b.p.id));
       const notes=new Set(rows.flatMap(r=>[...r.problems,...r.notes]));
       for(let i=0;i<sampleFields.length;i++) {
@@ -192,15 +219,37 @@ const PerformanceAnalysis = (() => {
     return {group,levels,intervals,peaks,boundary,lastPass:shared&&pressure.has(axis)?levels[lastPass]:null,sharedTarget:shared?goals[0]:null,yieldAt:intervals.find(z=>z.yieldFlag),
       delayAt:intervals.find(z=>z.delayFlag),drop:intervals.find(z=>z.q!==null && z.q<0)};
   }
+  function approved(p) {
+    const a=p.approval;
+    return !!(a && a.approval && p.fingerprint && a.fingerprint===p.fingerprint &&
+      a.suiteId===p.suiteId && a.caseId===p.caseId && positive(a.max) && Date.parse(a.expires)>Date.now());
+  }
+  function planIssue(ref,c,sample){
+    const ratio=nc(ref);
+    if(!ratio)return '实测采样比例待核';
+    if(ref.templateIssue)return ref.templateIssue;
+    const [a,b]=ratio.split('/').map(BigInt), product=a*BigInt(c);
+    if(product%b)return '同一采样比例下请求数不是整数';
+    const n=Number(product/b);
+    if(!positive(n)||n<c)return '请求数无效或小于并发数';
+    if(ref.phase!=='纯D'){
+      if(!Number.isSafeInteger(ref.g)||ref.g<0)return '前缀数量待核';
+      if(ref.g>n)return '前缀数量超过请求数';
+    }
+    if(sample(ref,c)!==n)return '与冻结采样策略不符';
+    return '';
+  }
   function suggestions(result,axis,cap,sample) {
     if (axis!=='c' || !result.levels.length || result.levels.some(l=>!l.rep || l.rep.issues.length) || result.group.grade==='C' || result.group.points.some(p=>p.simulation)) return [];
     const levels=result.levels, first=levels[0], last=levels.at(-1);
     const seen=new Set(levels.map(l=>l.x)), plans=[];
     function add(c,why,ref) {
-      const grant=ref.approval;
-      const limit=grant && Date.parse(grant.expires)>Date.now()?grant.max:null;
-      if (!Number.isSafeInteger(c)||c<1||seen.has(c)||(cap && c>cap)||(limit && c>limit)) return;
-      seen.add(c);plans.push({c,why,ref,n:sample(ref,c)});
+      if (!positive(c)||seen.has(c)||(cap!=null&&(!positive(cap)||c>cap))) return;
+      if(ref.approval && c>ref.approval.max)return;
+      if(c>last.x && (!levels.every(l=>approved(l.rep)&&c<=l.rep.approval.max)||!positive(cap)))return;
+      seen.add(c);
+      const issue=ref.approval&&!approved(ref)?'批准信息已过期或与参考配置不符':planIssue(ref,c,sample);
+      plans.push({c,why,ref,issue,n:issue?null:sample(ref,c)});
     }
     if (first.state!=='达标' || levels.length===1) for (const c of [1,Math.round(first.x/4),Math.round(first.x/2)]) if(c<first.x) add(c,'补充低档实测',first.rep);
     for (const z of result.intervals) if (z.y-z.x>=8) {
@@ -211,6 +260,6 @@ const PerformanceAnalysis = (() => {
       add(Math.ceil(last.x*1.35/16)*16,'上界探索，需独立复测',last.rep);
     return plans;
   }
-  return {axes,metrics,pressure,num,unknown,compatibleMetric,interval,groups,analyze,target,reference,suggestions};
+  return {algorithm,nc,approved,planIssue,axes,metrics,pressure,num,unknown,compatibleMetric,interval,groups,analyze,target,reference,suggestions};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=PerformanceAnalysis;

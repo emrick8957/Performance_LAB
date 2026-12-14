@@ -44,8 +44,12 @@ def main():
                 assert ('qa-local-approval' in response.text())==(role=='local')
                 page.locator('#pa-summary table').wait_for()
                 assert page.evaluate('paCache.points.length')==4
-                assert page.locator('[data-pa=source] option').count()==(2 if role=='local' else 1)
+                assert page.locator('[data-pa=source] option').count()==(2 if role=='local' else 0)
                 assert bool(page.locator('[data-pa-export]').count())==(role=='local')
+                assert page.locator('.pa-source').count()==int(role=='local')
+                if role!='local':
+                    assert page.evaluate("!paPlans.length&&!paCollect('trajectory').length&&paCache.points.every(p=>!p.frozenLoad&&!p.file&&!p.fingerprint&&!p.approval)")
+                    assert not page.locator('#pa-plans').count()
                 assert page.evaluate("paCache.points.every(p=>p.status==='PUBLISHED'&&p.versionId==='1.0')")
                 page.locator('#pa-intervals').locator('..').locator('summary').click()
                 page.locator('[data-pa-calc=gain]').first.click()

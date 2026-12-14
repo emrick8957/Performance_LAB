@@ -9,7 +9,7 @@ function paInitial() {
     chart:true,guide:true,labels:true,marks:true,rawPage:0,intervalPage:0,curvePage:0,allRuns:false,showOverall:false};
 }
 let paState=paInitial(), paCache=null, paAll=[], paActive=[], paPlans=[], paFocus=null;
-const paColor=i=>paColors[i%paColors.length];
+const paColor=i=>paColors[(paActive[i]?.group.colorIndex??i)%paColors.length];
 const paFmt=(x,d=3)=>Number.isFinite(x)?String(+x.toFixed(d)):'—';
 const paRange=z=>z?z.x+'～'+z.y:'未触发';
 const paAttr=x=>esc(String(x??''));
@@ -22,13 +22,28 @@ function paSelect(id,label,options,value) {
 function paButton(id,label) {return `<button type="button" class="b7plain" data-pa="${id}" ${paRead}>${esc(label)}</button>`;}
 function paCheck(id,label,on) {return `<label><input type="checkbox" data-pa="${id}" ${paRead}${paOn(on)}> ${esc(label)}</label>`;}
 function paSnapshot() {
+  const caps=paCapabilities();
+  const scope=JSON.stringify([LAB_SHARED.mode,!!LAB_SHARED.publicEntry,!!LAB_SHARED.guest,!!LC_ADMIN,caps]);
   const token=LAB_SHARED.revision?.()??lcStoredRaw;
-  if (!paCache || paCache.token!==token || paCache.source!==paState.source || paCache.db!==DB) {
-    const points=paCollect(paState.source);
-    if (paCache) {if(document.querySelector('#drawerbody .pa-read'))closeDrawer();paHideTip();paFocus=null;paState.chosen=null;paState.reps.clear();paState.checks.clear();paState.rawPage=paState.intervalPage=0;}
-    paCache={token,db:DB,source:paState.source,points,stamp:LAB_SHARED.revision?.()??stableHash(String(token??''))};
+  const invalid=paState.source!=='baseline' && (paState.source!=='trajectory'||!caps.trajectory);
+  const source=invalid?'baseline':paState.source;
+  if(invalid || !paCache || paCache.scope!==scope || paCache.token!==token || paCache.source!==source || paCache.db!==DB){
+    const changed=invalid||paCache?.scope!==scope||paCache?.source!==source;
+    if(document.querySelector('#drawerbody .pa-read'))closeDrawer();
+    if(typeof paHideTip==='function')paHideTip();
+    paFocus=null;paGrid.reset();
+    paAll=[];paActive=[];paPlans=[];
+    if(changed)paState=Object.assign(paInitial(),{source});
+    else Object.assign(paState,{filters:{},chosen:null,reps:new Map(),checks:new Set(),rawPage:0,intervalPage:0,curvePage:0});
+    paCache=null;
+    paCache={scope,token,db:DB,source,points:paCollect(source),stamp:LAB_SHARED.revision?.()??stableHash(String(token??''))};
   }
   return paCache;
+}
+function paCurrentView(){
+  const previous=paCache;
+  if(paSnapshot()===previous)return true;
+  render();return false;
 }
 function paAxisValue(x,axis=paState.axis) {
   if(!Number.isFinite(x))return '—';
@@ -52,9 +67,10 @@ function paNameGroups(groups) {
   }
   function distinguish(cohort,fields){
     if(cohort.length<2)return;
-    const options=fields.map(k=>({k,count:new Set(cohort.map(g=>paFilterValue(g.points[0],k))).size}));
+    const options=fields.filter(k=>cohort.every(g=>
+      g.points.every(p=>paFilterValue(p,k)===paFilterValue(g.points[0],k)))).map(k=>({k,count:new Set(cohort.map(g=>paFilterValue(g.points[0],k))).size}));
     const best=options.sort((a,b)=>b.count-a.count)[0];
-    if(!best || best.count===1){cohort.forEach((g,i)=>g.label+=' · 工况 '+(i+1));return;}
+    if(!best || best.count===1)return;
     const sub=new Map();
     for(const g of cohort){
       const v=paFilterValue(g.points[0],best.k)??'待核';g.label+=' · '+v;
@@ -63,6 +79,7 @@ function paNameGroups(groups) {
     for(const children of sub.values())distinguish(children,fields.filter(k=>k!==best.k));
   }
   for(const cohort of bins.values())distinguish(cohort,['model','version','device','path','deployment','parallel',...(paCapabilities().export?['weights','suite']:[])].filter(k=>axis!=='cards'||k!=='deployment'));
+  paGrid.name(groups,axis);
 }
 function paUnit(k){return ['ttft','ttft90'].includes(k)?'s':PA.metrics[k][1];}
 function paDisplay(k,v){return Number.isFinite(v)?(['ttft','ttft90'].includes(k)?v/1000:v):null;}
@@ -72,25 +89,35 @@ function paRefLabel(t){
   return source+' · TTFT '+paFmt(t.ttft>0?t.ttft/1000:null)+' s / TPOT '+paFmt(t.tpot)+' ms';
 }
 function paRegroup(updateGroups=true) {
+  const cached=paCache,snapshot=paSnapshot();
+  if(!updateGroups && snapshot!==cached){
+    render();return;
+  }
+  const strategy=JSON.stringify([PA.algorithm(paState.axis),paState.axis,paState.strict,paState.multi]);
+  if(paState.scope!==strategy){
+    paGrid.reset();paState.scope=strategy;paState.chosen=null;paState.reps.clear();paState.checks.clear();
+    updateGroups=true;
+  }
   if (updateGroups) {
-  const filtered=paSnapshot().points.filter(p=>Object.entries(paState.filters).every(([k,set])=>!set.size||set.has(String(paFilterValue(p,k)))));
-  paAll=PA.groups(filtered,paState.axis,paState.strict).filter(g=>!paState.multi || g.buckets.size>=2);
-  paAll.sort((a,b)=>b.buckets.size-a.buckets.size||(a.points[0].input-b.points[0].input)||a.key.localeCompare(b.key));
-  paNameGroups(paAll);
-  if (paState.chosen===null) {
-    const multi=paAll.filter(g=>g.buckets.size>=2);
-    paState.chosen=new Set((multi.length?multi:paAll.slice(0,1)).map(g=>g.key));
+    const filtered=snapshot.points.filter(p=>Object.entries(paState.filters).every(([k,set])=>!set.size||set.has(String(paFilterValue(p,k)))));
+    paAll=PA.groups(filtered,paState.axis,paState.strict).filter(g=>!paState.multi || g.buckets.size>=2);
+    paAll.sort((a,b)=>b.buckets.size-a.buckets.size||(a.points[0].input-b.points[0].input)||a.key.localeCompare(b.key));
+    paNameGroups(paAll);
+    paAll.forEach((g,i)=>g.colorIndex=i);
+    if (paState.chosen===null) {
+      const multi=paAll.filter(g=>g.buckets.size>=2);
+      paState.chosen=new Set((multi.length?multi:paAll.slice(0,1)).map(g=>g.key));
+    }
   }
-  }
-  const chosen=paAll.filter(g=>paState.chosen.has(g.key));
+  const chosen=paGrid.active();
   paActive=chosen.map(g=>PA.analyze(g,paState.axis,paState.reps,paState.rules,paState.slo));
   paPlans=paCapabilities().plans?paActive.flatMap(a=>PA.suggestions(a,paState.axis,paLimit(a),paSample)
     .map(p=>({...p,key:JSON.stringify([a.group.key,p.c]),group:a.group}))):[];
-  const keys=new Set(paPlans.map(p=>p.key));paState.checks=new Set([...paState.checks].filter(k=>keys.has(k)));
+  const keys=new Set(paPlans.filter(p=>!p.issue).map(p=>p.key));paState.checks=new Set([...paState.checks].filter(k=>keys.has(k)));
 }
 function paLimit(a){
   const grants=a.levels.map(l=>l.rep?.approval);
-  return grants.length && grants.every(g=>g && Date.parse(g.expires)>Date.now())?Math.min(...grants.map(g=>g.max)):null;
+  return grants.length && a.levels.every(l=>l.rep&&PA.approved(l.rep))?Math.min(...grants.map(g=>g.max)):null;
 }
 function paFiltersHtml(advanced=false) {
   return Object.entries(paFilters).filter(([k])=>(k==='suite')===advanced && (k!=='suite'||paCapabilities().export)).map(([k,label])=>{
@@ -99,22 +126,20 @@ function paFiltersHtml(advanced=false) {
     return `<details class="pa-menu" data-field="${k}"><summary><small>${label}</small><span>${esc([...chosen].join('、')||'全部')}</span></summary><div>${values.map((v,i)=>`<label><input ${paRead} type="checkbox" data-pa-filter="${k}" value="${paAttr(v)}"${paOn(chosen.has(v))}> ${esc(v)}</label>`).join('')||'无选项'}</div></details>`;
   }).join('');
 }
-function paChips() {
-  return paAll.map((g,i)=>`<label class="pa-chip" title="${paAttr(g.grade+'级 · '+g.issues.join('；'))}"><input ${paRead} type="checkbox" data-pa-group="${i}"${paOn(paState.chosen.has(g.key))}> ${esc(paGroupName(g))} <small>${g.grade} · ${g.buckets.size}档/${g.points.length}点</small></label>`).join('')||'没有符合条件的工况';
-}
 function paTargets() {
   const values=[...new Set(paCache.points.flatMap(p=>p.targets.map(t=>t.id)))].sort();
   return paSelect('target','参考用例',[['','自动唯一匹配'],...values.map(k=>[k,k])],paState.slo.target);
 }
 function renderPerformanceAnalysis() {
+  paGrid.closePop();
   paRegroup();
-  queueMicrotask(()=>{if(S.view==='performanceAnalysis'){document.querySelector('.pa-workbench')?.style.setProperty('--pa-rule-top',document.querySelector('.topbar').getBoundingClientRect().height+'px');paRenderResults();}});
+  queueMicrotask(()=>{if(S.view==='performanceAnalysis'){document.querySelector('.pa-workbench')?.style.setProperty('--pa-rule-top',document.querySelector('.topbar').getBoundingClientRect().height+'px');paGrid.draw();paRenderResults();}});
   const s=paState, caps=paCapabilities(), axes=Object.entries(PA.axes);
   return `<div class="pa-workbench"><header class="pa-head"><div><h2>性能分析</h2><p>按可比工况观察吞吐扩展、时延劣化与 SLO 参考边界。</p></div><div>${paButton('reset','重置')} ${caps.export?paButton('downloadSummary','导出分析 CSV'):''} ${caps.plans?paButton('goPlans','查看补测建议 ↓'):''}</div></header>
-    <section class="b7card"><div class="pa-head"><h2>01　分析工况</h2><small id="pa-count"></small></div><div class="pa-source">
-    ${paSelect('source','数据来源',caps.trajectory?[['baseline','活动基线'],['trajectory','摸高轨迹']]:[['baseline','活动基线']],s.source)}
-    </div><div class="pa-filter-grid">${paFiltersHtml()}${paSelect('axis','分析维度（X 轴）',axes,s.axis)}</div>
-    <div class="pa-tools"><b>分析曲线</b><span class="spacer"></span>${paButton('multiOnly','选择多档位')}${paButton('all','全选')}${paButton('none','清空')}</div><div id="pa-groups" class="pa-chips">${paChips()}</div>
+    <section class="b7card"><div class="pa-head"><h2>01　分析工况</h2><small id="pa-count" aria-live="polite"></small></div>
+    ${caps.trajectory?'<div class="pa-source">'+paSelect('source','数据来源',[['baseline','活动基线'],['trajectory','摸高轨迹']],s.source)+'</div>':''}
+    <div class="pa-filter-grid">${paFiltersHtml()}${paSelect('axis','分析维度（X 轴）',axes,s.axis)}</div>
+    ${paGrid.markup()}
     <details class="pa-advanced"><summary>高级筛选与参考 SLO</summary><div class="pa-tools">${paFiltersHtml(true)}${paCheck('strict','严格区分来源和采样',s.strict)}${paCheck('multi','仅多档工况',s.multi)}
     ${paSelect('slo','参考 SLO',[['load','使用原测试配置的目标'],['custom','自定义'],['off','关闭']],s.slo.mode)}${paTargets()}
     <label>TTFT (s) <input ${paRead} data-pa="ttarget" type="number" min=".001" step="any" value="${s.slo.ttft===null?'':s.slo.ttft/1000}"></label>
@@ -123,11 +148,12 @@ function renderPerformanceAnalysis() {
     <section class="b7card pa-rules"><div class="pa-tools"><strong>拐点候选规则</strong>
     <label><span id="pa-axis-label"></span>低于 (%) <input ${paRead} data-pa="gain" type="number" min="0" max="100" step="any" value="${s.rules.gain}"></label>
     <label>TTFT P90 增幅超过 (%) <input ${paRead} data-pa="delay" type="number" min="0" max="1000" step="any" value="${s.rules.delay}"></label>
-    <details><summary>规则说明</summary><div id="pa-rule-help"></div></details></div>
-    <div class="pa-rule-line"><span id="pa-rule-example"></span><small id="pa-rule-summary"></small></div></section>
+    <small id="pa-rule-summary"></small></div>
+    <details id="pa-help"><summary>规则说明</summary><div id="pa-rule-help"></div><span id="pa-rule-example"></span></details>
+    <span id="pa-sensitivity" hidden></span></section>
     <section class="b7card"><div class="pa-head"><h2>02　性能扩展曲线</h2><div class="pa-tools"><small id="pa-plot-count"></small>${paButton('chart','曲线')}${paButton('table','数据表')}
     ${paCheck('guide','参考线',s.guide)}${paCheck('labels','标注',s.labels)}${paCheck('marks','候选区间',s.marks)}</div></div><div id="pa-plots"></div></section>
-    <section class="b7card"><h2>03 性能分析结论</h2><div id="pa-insights"></div><div id="pa-summary"></div><div class="pa-notice" id="pa-limits"></div>
+    <section class="b7card"><h2>03 性能分析结论</h2><div id="pa-insights"></div><div id="pa-summary"></div>
     <details><summary>相邻档位详细分析</summary><div id="pa-interval-tools" class="pa-tools"></div><div id="pa-intervals"></div></details>
     ${caps.export?'<button data-pa-export="summary">导出结论</button> <button data-pa-export="intervals">导出相邻档位</button>':''}</section>
     ${caps.plans?'<section class="b7card"><h2>04 建议补测档位</h2><p>选择待复测档位可导出建议。执行前请确认采样、资源上限和缓存条件。</p><div id="pa-plans"></div><button data-pa-export="plans">导出选中建议</button></section>':''}
@@ -160,29 +186,27 @@ function paOutcome(a,kind) {
   return a.intervals.every(z=>Number.isFinite(z[field]))?'未触发':'区间数据不足，无法判断';
 }
 function paRenderResults(rulesOnly=false) {
-  if (!$('pa-summary')) return;
+  if (!paCurrentView() || !$('pa-summary')) return;
   const axis=paState.axis, pressure=PA.pressure.has(axis), ref=paState.slo.mode!=='off';
   paRenderRules(axis,pressure);
   const selectedRows=paRows(), levels=paActive.flatMap(a=>a.levels);
-  $('pa-count').textContent=paAll.length+' 组 · 已选 '+paActive.length+' 组';
+  $('pa-count').textContent=paGrid.stats();
   const demo=selectedRows.filter(p=>p.simulation).length, reps=levels.filter(l=>l.rep).length;
   $('pa-plot-count').textContent=paActive.length+' 组 · '+reps+' 个档位已选分析记录 / '+(levels.length-reps)+' 待选 · '+
     (selectedRows.length-demo)+' 实测'+(demo?' / '+demo+' 模拟':'');
-  $('pa-scope-note').textContent=axis==='cards'&&paState.filters.deployment?.size?'固定部署配置会限制卡数档位，可清除部署筛选。':'按实际负载归组。A 严格可比，B 探索性可比，C 工况待核。';
-  if(demo)$('pa-scope-note').textContent='空心点为隔离模拟数据，含模拟的曲线仅用于演示。';
-  if(axis==='cards'&&paState.filters.deployment?.size)$('pa-scope-note').insertAdjacentHTML('beforeend',paButton('clearDeploy','清除部署筛选'));
+  const notice=$('pa-scope-note'),deployment=axis==='cards'&&paState.filters.deployment?.size;
+  notice.hidden=!(demo||deployment);
+  notice.innerHTML=(demo?'<span>空心点为隔离模拟数据，含模拟的曲线仅用于演示。</span>':'')+
+    (deployment?'<span>固定部署配置会限制卡数档位，可清除部署筛选。</span>'+paButton('clearDeploy','清除部署筛选'):'');
+  for(const btn of document.querySelectorAll('[data-pa-export],[data-pa=downloadSummary]'))btn.disabled=!paActive.length;
   const headers=['工况','数据性质 / 可比性','收益递减候选','TTFT 劣化候选','最高已测 QPS / 档位','首次回落'];
   if (ref) headers.push('参考目标及出处','适用 P90 最高达标档 / 参考边界');
-  headers.push('分析限制');
   $('pa-summary').innerHTML=paTable(headers,paActive.map(a=>{
     const row=[esc(paGroupName(a.group)),esc((a.group.points.some(p=>p.simulation)?'含隔离模拟':paState.source==='baseline'?'活动实测':'摸高轨迹')+' · '+a.group.grade+'级'),paOutcome(a,'yieldAt'),paOutcome(a,'delayAt'),
       a.peaks.length?paFmt(a.peaks[0].rep.qps,4)+' / '+a.peaks.map(p=>p.x).join('、')+(a.peaks.includes(a.levels.at(-1))?' · 上界未测':''):'待核',paOutcome(a,'drop')];
     if(ref)row.push(esc(paRefLabel(a.sharedTarget)),(a.lastPass?.x??'—')+' / '+a.boundary);
-    const points=a.group.points;
-    row.push([a.group.grade+'级',a.levels.length<3?'实测档位不足':'候选待复测',new Set(points.map(p=>p.file)).size>1?'来源不同':'',
-      new Set(points.map(p=>p.c&&p.n/p.c)).size>1?'采样比不同':'',points.some(p=>p.prefix>0)?'缓存实际复用待核':''].filter(Boolean).join('；'));return row;
+    return row;
   }));
-  $('pa-limits').textContent='分析限制 · '+([...new Set(paActive.flatMap(a=>a.group.issues))].join('、')||'仅代表已测范围，候选区间须复测。');
   paRenderIntervals();
   const rows=paRows(),roles=paIdentities();
   if(!rulesOnly){
@@ -196,13 +220,13 @@ function paRenderResults(rulesOnly=false) {
   const plan=$('pa-plans');
   if(plan){const btn=plan.parentElement.querySelector('[data-pa-export=plans]');if(btn)btn.disabled=!paState.checks.size;}
   if(plan)plan.innerHTML=paPlans.length?paTable(['选择','工况','建议最大并发 / 请求数 / 请求速率 / 前缀数量','来源 Run','目的'],paPlans.map((p,i)=>[
-    `<input data-pa-plan="${i}" type="checkbox"${paOn(paState.checks.has(p.key))}>`,esc(paGroupName(p.group)),[p.c,p.n??'待核',p.ref.rate??'待核',p.ref.g??'待核'].map(esc).join(' / '),paPointButton(p.ref),p.why])):(axis==='c'?'缺少可比档位或原始配置，暂不能定位拐点。':'当前维度请手动确定补测档位。');
+    `<input data-pa-plan="${i}" type="checkbox"${p.issue?` disabled aria-label="待核 · ${paAttr(p.issue)}"`:paOn(paState.checks.has(p.key))}>`,esc(paGroupName(p.group)),[p.c,p.n??'待核',p.ref.rate??'待核',p.ref.g??'待核'].map(esc).join(' / '),paPointButton(p.ref),p.issue?esc(p.why+" · 待核："+p.issue):p.why])):(axis==='c'?'缺少可比档位或原始配置，暂不能定位拐点。':'当前维度请手动确定补测档位。');
   if(rulesOnly)paUpdateBands();else paRenderCharts();
 }
 function paRepresentatives() {
   const rows=[];
-  for(const a of paActive) for(const l of a.levels) if(l.points.length>1) rows.push(
-    `<label>${esc(paGroupName(a.group))} · ${l.x} <select data-pa-rep="${paAttr(l.key)}" ${paRead}>
+  for(const [i,a] of paActive.entries()) for(const [j,l] of a.levels.entries()) if(l.points.length>1) rows.push(
+    `<label>${esc(paGroupName(a.group))} · ${l.x} <select data-pa-rep="${i}:${j}" ${paRead}>
     ${paOpt('','选择用于分析的测试结果',l.rep?.id||'')}${l.points.map(p=>paOpt(p.id,p.runId,l.rep?.id)).join('')}</select></label>`);
   return rows.length?'<div class="pa-tools">'+rows.join('')+'</div>':'';
 }
