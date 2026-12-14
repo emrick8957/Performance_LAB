@@ -235,11 +235,33 @@ function Stop-Managed($process) {
     }
 }
 
+function Open-ReleasePage([string] $path) {
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            return [IO.File]::Open($path, 'Open', 'Read', 'Read')
+        } catch [System.IO.IOException] {
+            $code = $_.Exception.HResult -band 0xffff
+            if ($code -notin 32,33 -or $attempt -ge 20) { throw }
+            Start-Sleep -Milliseconds 150
+        }
+    }
+}
+
 function Start-Release([bool] $hasCatalog,[string] $binding) {
     $launcher = Join-Path $app $launcherFile
     $ports = @{EditorPort=$EditorPort; AdminPort=$AdminPort}
     if ($hasCatalog) { $ports.CatalogPort = $CatalogPort }
-    $output = & $launcher -PythonExe $python -CaddyExe $caddy -Database $db -GatewayHashFile $hashPath -Site $binding @ports
+    # Keep the installed pages readable until the API has loaded them. The same
+    # guard covers the old launcher if the health check triggers a rollback.
+    $pages = [Collections.Generic.List[IO.FileStream]]::new()
+    try {
+        foreach ($page in (Get-ChildItem -LiteralPath (Join-Path $app 'dist') -Filter '*.html' -File)) {
+            $pages.Add((Open-ReleasePage $page.FullName))
+        }
+        $output = & $launcher -PythonExe $python -CaddyExe $caddy -Database $db -GatewayHashFile $hashPath -Site $binding @ports
+    } finally {
+        foreach ($stream in $pages) { $stream.Dispose() }
+    }
     $live = $output | Where-Object {$_.PSObject.Properties['ApiPid'] -and $_.PSObject.Properties['GatewayPid']} | Select-Object -Last 1
     if (-not $live) { throw 'The shared launcher did not return process IDs.' }
     $live
