@@ -273,7 +273,23 @@ function Test-Release([string] $Address, $live, [bool] $hasCatalog) {
         throw 'The launcher returned an unexpected admin endpoint.'
     }
     $admin = $actualAdmin.GetLeftPart([UriPartial]::Authority)
-    $guest = Invoke-WebRequest -Uri "$Address/" -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
+    # The launcher can return before Caddy starts listening, including on rollback.
+    # Only retry a refused connection. Validate the first HTTP response unchanged.
+    $startup = [Diagnostics.Stopwatch]::StartNew()
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            $guest = Invoke-WebRequest -Uri "$Address/" -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
+            break
+        } catch {
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -isnot [Net.Sockets.SocketException] -or
+                $cause.SocketErrorCode -ne [Net.Sockets.SocketError]::ConnectionRefused -or
+                $startup.Elapsed.TotalSeconds -ge 12 -or
+                -not (Get-Process -Id $live.GatewayPid -ErrorAction SilentlyContinue)) { throw }
+            if ($attempt -eq 0) { "等待网关开始监听" }
+            Start-Sleep -Milliseconds 250
+        }
+    }
     if ($guest.StatusCode -ne 401 -or ($guest.Headers['X-Performance-LAB'] -join '') -ne 'shared-single-operator') {
         throw "The endpoint does not identify the Performance LAB gateway."
     }
