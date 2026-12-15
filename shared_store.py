@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 import re
 import sqlite3
+import unicodedata
 from uuid import uuid4
 
 import baseline_governance as governance
@@ -55,6 +56,7 @@ def records(workspace, key):
 WORKLOAD_PHASE_CASES = {"完整PD": ("C", "C"), "纯P": ("P",), "纯D": ("D", "D")}
 BUILTIN_WORKLOADS = {f"W{n:02d}" for n in range(1, 8)}
 BUILTIN_CASE_LIMIT = {"C":14, "P":7, "D":10}
+WORKLOAD_CATALOG_READ_ONLY = True
 
 
 def validate_dynamic_defaults(catalog):
@@ -220,8 +222,6 @@ def check_frozen_design(suite, workspace, previous):
         if row.get("case_id") in MAX_CASES or row.get("maxSequence") or row.get("workloadId") == "W07":
             check_longest_plan(suite,row)
             catalog = workspace.get("workloadCatalog", {})
-            if "W07" in catalog.get("disabled", []) and not row.get("inheritGroup"):
-                raise InvalidWorkspace("W07 已停用")
             if source is not None:
                 rev = row.get("defaultRevision")
                 history = catalog.get("dynamicDefaults", [])
@@ -304,6 +304,187 @@ def validate_workload_catalog(catalog):
     if (any(not isinstance(key, str) or key not in revisions for key in disabled)
             or len(set(disabled)) != len(disabled)):
         raise InvalidWorkspace("停用基础负载列表无效")
+    validate_workload_display(catalog, revisions)
+
+
+def validate_workload_display(catalog, known):
+    deleted = catalog.get("deletedIds", [])
+    if (not isinstance(deleted, list) or
+            any(not isinstance(k, str) or k in BUILTIN_WORKLOADS or k not in known
+                or k not in catalog["disabled"] for k in deleted) or len(set(deleted)) != len(deleted)):
+        raise InvalidWorkspace("仅可删除已登记为停用的自定义负载")
+    remaining = set(known) - set(deleted)
+    order = catalog.get("displayOrder", list(remaining))
+    if (not isinstance(order, list) or len(order) != len(remaining)
+            or any(not isinstance(k, str) for k in order) or set(order) != remaining):
+        raise InvalidWorkspace("显示顺序须完整包含每个未删除的负载，不能重复")
+    labels = catalog.get("tagsById", {})
+    if not isinstance(labels, dict):
+        raise InvalidWorkspace("标签映射无效")
+    for key, tags in labels.items():
+        if (key not in remaining or not isinstance(tags, list)
+                or any(not isinstance(t, str) or not 1 <= len(t) <= 20 or t.strip() != t
+                       or re.search(r"[,，;；、\x00-\x1f]", t) for t in tags)
+                or len({unicodedata.normalize("NFKC", t).lower() for t in tags}) != len(tags)):
+            raise InvalidWorkspace("标签须为 1 至 20 字且同一负载不可重复")
+
+
+def workload_case_index(catalog):
+    # Include superseded IDs. Do not interpret legacy test-suite IDs as Unified Cases.
+    index = {case: d["id"] for d in catalog.get("definitions", []) for case in d["caseIds"]}
+    for prefix, limit in BUILTIN_CASE_LIMIT.items():
+        for number in range(1, limit + 1):
+            n = number if prefix == "P" else (number + 1) // 2
+            index[f"{prefix}{number:02d}"] = f"W{7 if prefix == 'D' and n == 5 else n:02d}"
+    return index
+
+
+def referenced_workloads(record, index):
+    """Resolve typed references in frozen rows, merged targets, scan plans and revision snapshots."""
+    found = set()
+
+    def visit(value, unified=True):
+        if isinstance(value, list):
+            for item in value:
+                visit(item, unified)
+        if not isinstance(value, dict):
+            return
+        for field in ("standard", "suite"):
+            if isinstance(value.get(field), str) and value[field]:
+                unified = value[field] == "Unified"
+        for key, item in value.items():
+            if key in ("workloadId", "基础负载ID") and isinstance(item, str):
+                found.add(item)
+            elif unified and key in ("case_id", "caseId", "Case ID", "standardCaseId", "source_id") and isinstance(item, str):
+                if item in index:
+                    found.add(index[item])
+            elif unified and key == "selected" and isinstance(item, list):
+                found.update(index[k] for k in item if isinstance(k, str) and k in index)
+            elif unified and key == "scanRequirements" and isinstance(item, dict):
+                for spec in item.values():
+                    if isinstance(spec, dict) and isinstance(spec.get("id"), str) and spec["id"] in index:
+                        found.add(index[spec["id"]])
+            elif isinstance(item, (dict, list)):
+                visit(item, unified)
+    visit(record)
+    return found
+
+
+def workspace_workloads(workspace, index, include_draft=False):
+    found = set(workspace.get("workloadUsageHistory", []))
+    for key in ("suites", "results", "imports", "baselineReleases", "trash", governance.FIELD,
+                "configCatalogBindings"):
+        found.update(referenced_workloads(workspace.get(key), index))
+    if include_draft:
+        found.update(referenced_workloads(workspace.get("draft"), index))
+    return found
+
+
+# The copied row may receive a new execution identifier. The workload, targets
+# and executable conditions come from the cited frozen row.
+FROZEN_COPY_FIELDS = (
+    "case_id", "source_id", "workloadId", "workloadRevision", "phase", "evaluationTargets",
+    "input_len", "output_len", "data_num", "concurrency", "request_rate", "prefix_num",
+    "dataset_type", "seed", "dp", "repeat", "prefix_test", "enable_think", "ttft", "tpot",
+    "maxSequence", "scanAxis", "scanPlan",
+)
+
+
+def check_workload_availability(suite, workspace, prior_workspace, before, index, unavailable):
+    if not unavailable:
+        return
+    standard = suite.get("standard")
+    deleted = set(workspace.get("workloadCatalog", {}).get("deletedIds", []))
+    parent_id = suite.get("copyOf")
+    parent = before.get(parent_id) if isinstance(parent_id, str) else None
+    sources = ({c["name"]: c for c in compatible_frozen(parent)["rows"] if isinstance(c.get("name"), str)}
+               if parent and parent.get("standard") == standard else {})
+    allowed = set()
+    copied = set()
+    for row in suite["rows"]:
+        refs = referenced_workloads({"standard": standard, "row": row}, index) & unavailable
+        if not refs:
+            continue
+        pressure = row.get("pressureSource")
+        source = pressure if isinstance(pressure, dict) else {}
+        name = source.get("runName")
+        original = sources.get(name) if isinstance(name, str) else None
+        if (refs & deleted or original is None or source.get("suiteId") != parent["id"]
+                or source.get("version") != parent["version"]
+                or not refs <= referenced_workloads({"standard": standard, "row": original}, index)):
+            raise InvalidWorkspace("负载已停用或删除，须核对原冻结用例")
+        if not row.get("inheritGroup"):
+            ratio = governance.evidence_prefix(prior_workspace, parent, original, {})
+            if (source.get("kind") != "copy" or name in copied
+                    or any(row.get(k) != original.get(k) for k in FROZEN_COPY_FIELDS)
+                    or row.get("prefix_ratio") != ratio):
+                raise InvalidWorkspace("停用负载仅可按原冻结条件复制")
+            copied.add(name)
+        elif suite["profile"].get("mode") != "slo":
+            raise InvalidWorkspace("停用负载仅可按原组开展补测或复测")
+        # check_frozen_design subsequently verifies the parent group and levels.
+        allowed.update(refs)
+    if referenced_workloads({"standard": standard, "profile": suite["profile"]}, index) & (unavailable - allowed):
+        raise InvalidWorkspace("负载已停用或删除，请重新核对标准用例")
+
+
+def guard_workload_directory(previous, submitted, admin, restore=False):
+    """Called under BEGIN IMMEDIATE, before any submitted removal can hide evidence."""
+    old, new = (s.get("workloadCatalog", {}) for s in (previous, submitted))
+    if WORKLOAD_CATALOG_READ_ONLY and (old != new or previous.get(PRESSURE_CATALOG) != submitted.get(PRESSURE_CATALOG)):
+        raise ForbiddenChange("兼容回退期间基础负载库和默认压力仅可查看")
+    if not admin and old != new:
+        raise ForbiddenChange("基础负载库仅可从管理员入口修改")
+    before, after = old.get("definitions", []), new.get("definitions", [])
+    deleted = set(new.get("deletedIds", []))
+    prior_deleted = set(old.get("deletedIds", []))
+    if not prior_deleted.issubset(deleted):
+        raise InvalidWorkspace("不能覆盖已删除负载记录，请核对备份或刷新页面")
+    if not restore and after[:len(before)] != before:
+        raise InvalidWorkspace("负载定义和历史评价点只允许追加")
+    if any(d["id"] in deleted for d in after[len(before):]):
+        raise InvalidWorkspace("不能修订已删除的负载")
+    if not restore and any(k in old and k not in new for k in ("tagsById", "displayOrder")):
+        raise InvalidWorkspace("目录信息不完整，请刷新管理页面")
+    index = workload_case_index(new)
+    removed = deleted - prior_deleted
+    if removed:
+        existing = {d["id"] for d in before}
+        if not restore and not removed <= existing:
+            raise InvalidWorkspace("负载不存在，无法删除")
+        used = workspace_workloads(previous, workload_case_index(old), True) | workspace_workloads(submitted, index, True)
+        if removed & used:
+            raise InvalidWorkspace("负载已被使用或引用，不能删除：" + "、".join(sorted(removed & used)))
+    for key in deleted:
+        if [d for d in before if d["id"] == key] != [d for d in after if d["id"] == key] and key in prior_deleted:
+            raise InvalidWorkspace("已删除负载的编号与定义须保留")
+    if restore:
+        return
+    # Reject old clients dropping presentation metadata or bypassing the review action.
+    events = submitted.get("audit", [])[len(previous.get("audit", [])):]
+    for key, action in (("tagsById", "修改负载标签"), ("displayOrder", "调整负载顺序"),
+                        ("deletedIds", "删除基础负载")):
+        if old.get(key) == new.get(key):
+            continue
+        if key == "displayOrder":
+            original = old.get(key, [])
+            appended = [d["id"] for d in after[len(before):] if d["id"] not in original]
+            if original and new[key] == [k for k in original if k not in removed] + appended:
+                continue
+        if key == "tagsById" and removed and new[key] == {k: v for k, v in old.get(key, {}).items() if k not in removed}:
+            continue
+        if key == "deletedIds":
+            changed = removed
+        elif key == "tagsById":
+            changed = {k for k in set(old.get(key, {})) | set(new[key]) if old.get(key, {}).get(k) != new[key].get(k)}
+        else:
+            changed = set(new[key])
+        event = next((e for e in events if isinstance(e, dict) and e.get("action") == action
+                      and isinstance(e.get("ids"), list) and all(isinstance(k, str) for k in e["ids"])
+                      and sorted(e["ids"]) == sorted(changed)), None)
+        if not event:
+            raise InvalidWorkspace(action + "缺少相符的管理员操作记录")
+        event.update(actor="本机管理员", at=datetime.now(timezone.utc).isoformat(), source_type="USER_INPUT")
 
 
 PRESSURE_FIELDS = ("data_num", "concurrency", "request_rate")
@@ -413,6 +594,13 @@ def validate_workspace(workspace):
         records(workspace, key)
     if "workloadCatalog" in workspace:
         validate_workload_catalog(workspace["workloadCatalog"])
+    history = workspace.get("workloadUsageHistory", [])
+    if not isinstance(history, list) or any(not isinstance(k, str) for k in history):
+        raise InvalidWorkspace("历史负载使用记录无效")
+    if workspace.get("workloadCatalog", {}).get("deletedIds"):
+        directory = workspace["workloadCatalog"]
+        if set(directory["deletedIds"]) & workspace_workloads(workspace, workload_case_index(directory)):
+            raise InvalidWorkspace("已删除的负载仍有历史或业务引用")
     validate_pressure_sources(workspace)
     if "configCatalog" in workspace:
         validate_catalog(workspace["configCatalog"])
@@ -888,6 +1076,8 @@ class WorkspaceStore:
             if not (seed or restore) and PRESSURE_CATALOG not in submitted and PRESSURE_CATALOG in previous:
                 submitted[PRESSURE_CATALOG] = previous[PRESSURE_CATALOG]
             validate_workspace(submitted)
+            if not seed:
+                guard_workload_directory(previous, submitted, admin, restore)
             if not (seed or restore):
                 check_new_reports(previous, submitted)
                 guard_dynamic_change(previous, submitted, admin)
@@ -896,12 +1086,16 @@ class WorkspaceStore:
                 restored = {e["payload"]["suite"]["id"]: e["payload"]["suite"]
                             for e in previous.get("trash", []) if admin and e.get("type") == "suite"
                             and not e.get("restoredAt") and e.get("payload", {}).get("suite")}
+                directory = submitted.get("workloadCatalog", {})
+                unavailable = set(directory.get("disabled", []))
+                index = workload_case_index(directory)
                 for suite in submitted["suites"]:
                     prior = before.get(suite["id"])
                     if not prior and restored.get(suite["id"]) == suite:
                         continue
                     if prior and all(suite.get(k) == prior.get(k) for k in ("profile","rows","route","standard","version")):
                         continue
+                    check_workload_availability(suite, submitted, previous, before, index, unavailable)
                     if any(k in (suite.get("profile") or {}) for k in ("pendingPlan", "editedFields")):
                         raise InvalidWorkspace("运行计划尚未确认，请刷新工作台后核对草稿")
                     if (suite.get("standard") == "Unified" or any(r.get("sloSource") or r.get("maxSequence")
@@ -950,6 +1144,25 @@ class WorkspaceStore:
                 if governance.FIELD in previous:
                     state[governance.FIELD] = deepcopy(previous[governance.FIELD])
                     governance.reconcile(state)
+            # Preserve evidence if an operator removes the last suite or recovery record.
+            if not seed:
+                history = set(previous.get("workloadUsageHistory", []))
+                if restore:
+                    history.update(state.get("workloadUsageHistory", []))
+                prior_catalog = previous.get("workloadCatalog", {})
+                if prior_catalog.get("definitions") and any(
+                        previous.get(k) != state.get(k) for k in ("suites", "trash", "results", "imports", "baselineReleases", governance.FIELD)):
+                    prior_index = workload_case_index(prior_catalog)
+                    # A submitted history field cannot stand in for real surviving references.
+                    surviving = workspace_workloads({**state, "workloadUsageHistory": []}, prior_index)
+                    lost = workspace_workloads(previous, prior_index) - surviving
+                    history.update(lost - BUILTIN_WORKLOADS)
+                if history:
+                    if history.intersection(state.get("workloadCatalog", {}).get("deletedIds", [])):
+                        raise InvalidWorkspace("历史负载使用记录与删除状态冲突")
+                    state["workloadUsageHistory"] = sorted(history)
+                else:
+                    state.pop("workloadUsageHistory", None)
             self.write(connection, revision + 1, state, previous)
             return snapshot(revision + 1, state, admin, publisher)
 

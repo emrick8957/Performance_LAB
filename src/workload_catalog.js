@@ -278,24 +278,26 @@ function proposeWorkload(id, values) {
 }
 
 function renderWorkloadAdmin() {
-  const {allWorkloads, disabled, activeCases} = workloadCatalogView();
+  const {state, allWorkloads, disabled, activeCases} = workloadCatalogView();
   const pressures = pressureIndex(DB);
-  const controls = !lcStorageOK ? note('当前工作区不可写，请使用本地 HTTP 管理入口。','warning') : '';
-  return head('基础负载库','维护负载参数和派生评价点。','<button class="primary" data-workload="new">新增基础负载</button>')
+  const deleted = new Set(state.deletedIds || []);
+  const order = new Map((state.displayOrder || []).map((id, i) => [id, i]));
+  const entries = allWorkloads.filter(w => !deleted.has(w['基础负载ID']))
+    .sort((a,b)=>(order.get(a['基础负载ID'])??Infinity)-(order.get(b['基础负载ID'])??Infinity));
+  const controls = note('兼容回退期间基础负载库和默认压力仅可查看。','warning');
+  return head('基础负载库','查看负载参数和派生评价点。','')
     + controls + section('基础负载', '<div class="tablewrap"><table><thead><tr>'
-    + ['编号','名称','输入 / 输出 (Token)',PREFIX_LABEL,'TTFT (s)','默认 N / C / R','现行修订','派生评价点','操作'].map(label => th(label)).join('')
-    + '</tr></thead><tbody>' + allWorkloads.map(w => {
+    + ['编号','名称','输入 / 输出 (Token)',PREFIX_LABEL,'TTFT (s)','默认 N / C / R','现行修订','派生评价点'].map(label => th(label)).join('')
+    + '</tr></thead><tbody>' + entries.map(w => {
       const id = w['基础负载ID'];
       const stopped = disabled.has(id);
       const ids = activeCases.filter(c => c['基础负载ID'] === id).map(c => c['Case ID']).join('、');
-      const edit = id === 'W07' && stopped ? '' : '<button data-workload="edit" data-key="'+id+'">编辑</button>';
       return '<tr><td>'+id+'</td><td>'+esc(w['名称'] || '—')+'</td><td>'
         +(w['动态负载'] ? '动态最长' : fmt(w['输入Token'],0))+' / '+fmt(w['输出Token'],0)+'</td>'
         +'<td>'+showPrefixRatio(w.prefix_ratio)+'</td><td>'+(w['TTFT上限(s)'] == null ? '待标定' : fmt(w['TTFT上限(s)']))+'</td>'
         +'<td>'+pressureText(pressureDefaults(id,pressures))+'</td>'
-        +'<td>'+(id === 'W07' ? '默认值 '+longestDefaults().revision+' / 压力 '+(pressures.get(id)?.revision || 0) : String(w.workloadRevision || 1))+'</td><td>'+(stopped ? '已停用' : esc(ids))+'</td>'
-        +'<td><div class="row">'+edit+'<button data-workload="copy" data-key="'+id+'">'+(id === 'W07' ? '复制为固定负载' : '复制')+'</button>'
-        +'<button data-workload="'+(stopped ? 'enable' : 'disable')+'" data-key="'+id+'">'+(stopped ? '启用' : '停用')+'</button></div></td></tr>';
+        +'<td>'+(id === 'W07' ? '默认值 '+longestDefaults().revision+' / 压力 '+(pressures.get(id)?.revision || 0) : String(w.workloadRevision || 1))+'</td>'
+        +'<td>'+(stopped ? '已停用' : esc(ids))+'</td></tr>';
     }).join('')+'</tbody></table></div>');
 }
 
