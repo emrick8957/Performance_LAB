@@ -106,6 +106,91 @@ def validate_workload_catalog(catalog):
         raise InvalidWorkspace("停用基础负载列表无效")
 
 
+PRESSURE_FIELDS = ("data_num", "concurrency", "request_rate")
+PRESSURE_CATALOG = "fixedPressureCatalog"
+
+
+def pressure_versions(workspace):
+    """Append-only per-workload revisions. Absence means built-in revision zero."""
+    if PRESSURE_CATALOG not in workspace:
+        return {}
+    catalog = workspace[PRESSURE_CATALOG]
+    if (not isinstance(catalog, dict) or set(catalog) != {"version", "changes"}
+            or type(catalog["version"]) is not int or catalog["version"] != 1
+            or not isinstance(catalog["changes"], list)):
+        raise InvalidWorkspace("默认压力目录格式无效")
+    known = BUILTIN_WORKLOADS | {d["id"] for d in workspace.get("workloadCatalog", {}).get("definitions", [])}
+    versions = {}
+    fields = {"workloadId", "revision", *("default_" + k for k in PRESSURE_FIELDS)}
+    for change in catalog["changes"]:
+        if not isinstance(change, dict) or set(change) != fields:
+            raise InvalidWorkspace("默认压力字段不完整")
+        key, revision = change["workloadId"], change["revision"]
+        if not isinstance(key, str) or key not in known or key == "W07":
+            raise InvalidWorkspace("不支持该负载的普通默认压力")
+        history = versions.setdefault(key, [])
+        if type(revision) is not int or revision != len(history) + 1:
+            raise InvalidWorkspace("默认压力修订号无效")
+        n, c, r = (change["default_" + k] for k in PRESSURE_FIELDS)
+        if (type(n) is not int or type(c) is not int or not 1 <= c <= n <= 2**53 - 1
+                or type(r) not in (float, int) or not 0 <= r <= 1.7976931348623157e308):
+            raise InvalidWorkspace("默认请求数和并发须为正整数，并发不能超过请求数，速率须为非负有限数")
+        history.append((n, c, r))
+    return versions
+
+
+def validate_pressure_sources(workspace):
+    versions = pressure_versions(workspace)
+    for suite in workspace["suites"]:
+        for row in suite["rows"]:
+            if "pressureSource" not in row:
+                continue
+            source = row["pressureSource"]
+            if (not isinstance(source, dict) or source.get("kind") not in
+                    ("workloadDefault", "maximum", "standard", "scan", "followup", "retest", "copy", "historical", "legacy")
+                    or not isinstance(source.get("initial"), dict) or set(source["initial"]) != set(PRESSURE_FIELDS)
+                    or not isinstance(source.get("manualFields"), list)
+                    or any(k not in PRESSURE_FIELDS for k in source["manualFields"])):
+                raise InvalidWorkspace("压力来源无效")
+            if source["kind"] != "workloadDefault":
+                continue
+            key, rev = source.get("workloadId"), source.get("pressureRevision")
+            if (not isinstance(key, str) or key == "W07" or key != row.get("workloadId")
+                    or type(rev) is not int or not 0 <= rev <= len(versions.get(key, []))):
+                raise InvalidWorkspace("负载压力修订不存在")
+            expected = versions[key][rev-1] if rev else (128, 32, 0)
+            for field, value in zip(PRESSURE_FIELDS, expected):
+                initial = source["initial"][field]
+                if (type(initial) not in (int, float) or initial != value
+                        or field not in source["manualFields"] and row.get(field) != value):
+                    raise InvalidWorkspace("压力初值或手工调整记录与修订不符")
+
+
+def guard_pressure_change(previous, submitted, admin):
+    if submitted.get(PRESSURE_CATALOG) == previous.get(PRESSURE_CATALOG):
+        return
+    if not admin:
+        raise ForbiddenChange("默认压力仅可从管理员入口修改")
+    old = previous.get(PRESSURE_CATALOG, {}).get("changes", [])
+    changes = submitted[PRESSURE_CATALOG]["changes"]
+    if len(changes) != len(old) + 1 or changes[:-1] != old:
+        raise InvalidWorkspace("压力修订仅允许追加，不能改写历史")
+    change = changes[-1]
+    key = change["workloadId"]
+    if key in submitted.get("workloadCatalog", {}).get("disabled", []):
+        raise InvalidWorkspace("停用的负载不可修改默认压力")
+    values = {k: change["default_" + k] for k in PRESSURE_FIELDS}
+    history = pressure_versions(previous).get(key)
+    old_values = dict(zip(PRESSURE_FIELDS, history[-1] if history else (128, 32, 0)))
+    if values == old_values:
+        raise InvalidWorkspace("默认压力未发生变更")
+    events = submitted.get("audit", [])[len(previous.get("audit", [])):]
+    if not events or events[-1].get("action") != "修改默认压力" or events[-1].get("ids") != [key]:
+        raise InvalidWorkspace("默认压力变更缺少审计")
+    events[-1].update(actor="本机管理员", at=datetime.now(timezone.utc).isoformat(),
+                      pressureRevision=change["revision"], before=old_values, pressure=values)
+
+
 def validate_workspace(workspace):
     if not isinstance(workspace, dict) or workspace.get("version") != 6:
         raise InvalidWorkspace("需要 schema 6 工作区")
@@ -127,6 +212,7 @@ def validate_workspace(workspace):
         records(workspace, key)
     if "workloadCatalog" in workspace:
         validate_workload_catalog(workspace["workloadCatalog"])
+    validate_pressure_sources(workspace)
     if "configCatalog" in workspace:
         validate_catalog(workspace["configCatalog"])
     if "configCatalogBindings" in workspace:
@@ -173,6 +259,8 @@ def snapshot(revision, workspace, admin, publisher=False):
                      draft=None, audit=[], trash=[])
         if "workloadCatalog" in workspace:
             state["workloadCatalog"] = workspace["workloadCatalog"]
+        if PRESSURE_CATALOG in workspace:
+            state[PRESSURE_CATALOG] = workspace[PRESSURE_CATALOG]
         if "configCatalogBindings" in workspace:
             active = {suite["id"] for suite in state["suites"]}
             state["configCatalogBindings"] = {key: value for key, value in workspace["configCatalogBindings"].items()
@@ -497,7 +585,14 @@ class WorkspaceStore:
                         raise ForbiddenChange("配置目录和历史配置来源仅可通过授权操作更新")
                 submitted = {key: value for key, value in submitted.items()
                              if key not in protected}
+            # Never erase pressure revisions on saves from older clients.
+            if not (seed or restore) and PRESSURE_CATALOG not in submitted and PRESSURE_CATALOG in previous:
+                submitted[PRESSURE_CATALOG] = previous[PRESSURE_CATALOG]
             validate_workspace(submitted)
+            if not (seed or restore):
+                guard_pressure_change(previous, submitted, admin)
+            elif not admin and PRESSURE_CATALOG in submitted:
+                raise ForbiddenChange("默认压力仅可从管理员入口导入")
             if admin or publisher:
                 state = dict(submitted)
             else:

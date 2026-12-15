@@ -41,6 +41,40 @@ class SharedTest(unittest.TestCase):
         state["suites"].append(suite())
         self.state = self.store.save(0, state, admin=True, seed=True)
 
+    def test_fixed_pressure_append_only(self):
+        workspace = deepcopy(self.state['workspace'])
+        change = dict(workloadId='W02', revision=1, default_data_num=256,
+                      default_concurrency=16, default_request_rate=1.5)
+        workspace['fixedPressureCatalog'] = dict(version=1, changes=[change])
+        workspace['audit'].append(dict(id='AUD-test', action='修改默认压力', ids=['W02']))
+        rev = self.state['revision']
+        for publisher in (True, False):
+            with self.assertRaises(ForbiddenChange):
+                self.store.save(rev, workspace, publisher=publisher)
+        for key, bad in [('workloadId','W07'), ('workloadId','W99'), ('revision',2),
+                         ('default_data_num',True), ('default_data_num',2.5),
+                         ('default_concurrency',257), ('default_concurrency',0),
+                         ('default_request_rate',-1), ('default_request_rate',float('inf'))]:
+            invalid = deepcopy(workspace)
+            invalid['fixedPressureCatalog']['changes'][0][key] = bad
+            with self.assertRaises(InvalidWorkspace):
+                self.store.save(rev,invalid,admin=True)
+        saved = self.store.save(rev,workspace,admin=True)
+        version = saved['revision']
+        self.assertEqual(self.store.get()['workspace']['fixedPressureCatalog'],workspace['fixedPressureCatalog'])
+        with self.assertRaises(WorkspaceConflict):
+            self.store.save(rev, self.state['workspace'],admin=True)
+        rewrite = deepcopy(saved['workspace'])
+        rewrite['fixedPressureCatalog']['changes'][0]['default_data_num']=300
+        with self.assertRaises(InvalidWorkspace):
+            self.store.save(version,rewrite,admin=True)
+        old = deepcopy(saved['workspace'])
+        del old['fixedPressureCatalog']
+        old['seq'] += 1
+        unchanged = self.store.save(version,old,admin=True)
+        self.assertEqual(unchanged['workspace']['fixedPressureCatalog'],workspace['fixedPressureCatalog'])
+        self.assertEqual(unchanged['workspace']['suites'],self.state['workspace']['suites'])
+
     def test_migration_and_backup(self):
         initial = self.state["workspace"]
         self.assertEqual(self.store.save(0, initial, admin=True, seed=True), self.state)

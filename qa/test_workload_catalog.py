@@ -116,6 +116,44 @@ def frozen_catalog_suites(page, case_ids, lengths, mode):
     return suites
 
 
+def check_pressure_defaults(page, admin):
+    """Exercise actual browser forms without installing or rewriting historical fixtures."""
+    original = admin.evaluate("DB.workloadCatalog || null")
+    generate = """({mode, paths}) => {
+      const old=W;
+      try {
+        W=Object.assign(defaultDraft(),{mode,paths,selected:['C03','C04','C11'],
+          product_combination:'双机灵衢',model:'DeepSeek-V4.1-Flash',device:'Atlas 800I A3',
+          version:'0.32.0.RC1',quant:'W4A8C16',deploy:'PD分离'});
+        makeRows();
+        return W.rows.map(r=>[r.case_id,r.data_num,r.concurrency,r.request_rate,
+                              r.pressureSource.kind,r.pressureSource.pressureRevision]);
+      } finally { W=old; }
+    }"""
+    paths = ['ASCEND_NATIVE','MA_SERVICE']
+    for selected in (paths, paths[:1], paths[1:]):
+        assert page.evaluate(generate, dict(mode='fixed',paths=selected)) == [
+            ['C03',128,32,0,'workloadDefault',0], ['C11',128,32,0,'workloadDefault',0]]
+    scans = page.evaluate(generate, dict(mode='slo',paths=paths))
+    assert scans and all(row[4]=='scan' for row in scans)
+    admin.locator('[data-workload="edit"][data-key="W02"]').click()
+    admin.locator('#wl-default_concurrency').fill('129')
+    admin.locator('[data-workload="preview"]').click()
+    assert '不能超过' in admin.locator('#wl-error').inner_text()
+    for field, value in [('data_num','256'), ('concurrency','16'), ('request_rate','1.5')]:
+        admin.locator('#wl-default_'+field).fill(value)
+    admin.locator('[data-workload="preview"]').click()
+    assert '标准用例编号与负载修订不变' in admin.locator('#drawerbody').inner_text()
+    admin.locator('[data-workload="save"]').click()
+    admin.reload()
+    assert admin.evaluate("DB.workloadCatalog || null") == original
+    page.reload()
+    assert page.evaluate(generate,dict(mode='fixed',paths=paths)) == [
+        ['C03',256,16,1.5,'workloadDefault',1], ['C11',128,32,0,'workloadDefault',0]]
+    assert page.evaluate(generate,dict(mode='slo',paths=paths)) == scans
+    print('PASS fixed pressure, route isolation, independent pressure revisions, SLO samples',flush=True)
+
+
 def test_offline(browser, fixture):
     server=ThreadingHTTPServer(('127.0.0.1',0),partial(QuietFiles,directory=str(ROOT/'dist')))
     with running(server) as base, browser.new_context(accept_downloads=True) as context:
@@ -142,6 +180,7 @@ def test_offline(browser, fixture):
         admin=context.new_page()
         admin.on('pageerror',lambda error: errors.append(str(error)))
         open_admin(admin,base)
+        check_pressure_defaults(page, admin)
         eight=save_load(admin,length=8192,ttft=4,name='QA 8K')
         thirty_two=save_load(admin,length=32768,ttft=7,name='QA 32K',phases=('纯P','纯D'))
         assert (eight['id'],thirty_two['id']) == ('W08','W09')
@@ -188,11 +227,13 @@ def test_shared(browser):
         with running(public) as public_base, running(admin) as admin_base, browser.new_context() as context:
             admin_page=context.new_page()
             open_admin(admin_page,admin_base)
+            ordinary=context.new_page()
+            ordinary.goto(public_base)
+            check_pressure_defaults(ordinary, admin_page)
             saved=save_load(admin_page,length=8192,ttft=None,name='QA shared 8K')
             updated=store.get(admin=True)
             assert updated['workspace']['workloadCatalog']['definitions'] == [saved]
-            ordinary=context.new_page()
-            ordinary.goto(public_base)
+            ordinary.reload()
             go(ordinary,'cases')
             ordinary.get_by_text('W08 · QA shared 8K',exact=True).wait_for()
             assert ordinary.locator('button[data-workload]').count()==0

@@ -56,7 +56,7 @@ document.addEventListener('click',e=>{
 function exportWorkspaceBackup(){
  try{
   const workspace=LAB_SHARED.mode==='admin' ? LAB_SHARED.backup() : DB;
-  download('Performance_LAB_V1.1.10_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
+  download('Performance_LAB_V1.1.11_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
  }catch(error){toast('未能生成备份。请检查连接并重新下载，勿用不完整的文件恢复。');}
 }
 
@@ -70,6 +70,7 @@ restoreWorkspace=function(file){
      ||!data.suites.every(s=>s&&s.id&&validPath(s.route)&&s.profile&&Array.isArray(s.rows))
      ||!data.results.every(r=>r&&r.id&&data.suites.some(s=>s.id===r.suiteId)&&r.values))throw Error('备份结构无效');
   validateWorkloadCatalog(data.workloadCatalog);
+  pressureIndex(data);
   validateConfigBackup(data);
   if(!confirm('确认用所选备份替换当前工作区？请先备份当前数据。'))return;
   if(LAB_SHARED.mode==='admin'){
