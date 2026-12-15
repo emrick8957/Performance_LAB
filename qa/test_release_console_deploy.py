@@ -66,6 +66,12 @@ def init_repo(source, location, work, revision="HEAD"):
     git(location, "init", "--initial-branch=main")
     git(location, "config", "user.name", "QA Deploy")
     git(location, "config", "user.email", "qa-deploy@example.invalid")
+    # The fixture starts with a single synthetic commit. Import the pinned
+    # fallback and its parent so the real release pipeline can archive them.
+    manifest = location / "deploy/rollback_compat.json"
+    if manifest.exists():
+        pin = json.loads(manifest.read_text(encoding="utf-8"))
+        git(location, "fetch", "--no-tags", "--depth=2", str(source), pin["compatible"])
     base = commit(location, "QA fixture baseline")
     origin = work / "origin.git"
     origin.mkdir()

@@ -7,7 +7,8 @@ param(
     [int] $EditorPort = 8766,
     [int] $AdminPort = 8767,
     [int] $CatalogPort = 8768,
-    [string] $PublicUrl
+    [string] $PublicUrl,
+    [string] $RollbackCandidate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -186,6 +187,25 @@ foreach ($port in $expected.Keys) {
 
 $jobRoot = Join-Path $private ('deployments\'+$Commit.Substring(0,7)+'-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,6))
 $previous = Join-Path $jobRoot 'previous-app'
+$rollbackRoot = $previous
+$rollbackCommit = $run.Commit
+$compatManifest = Join-Path $source 'deploy\rollback_compat.json'
+if ($run.Commit -and (Test-Path -LiteralPath $compatManifest -PathType Leaf)) {
+    $pin = Get-Content -LiteralPath $compatManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($run.Commit -eq $pin.previous) {
+        if (-not $RollbackCandidate -or $pin.compatible -cnotmatch '^[a-f0-9]{40}$' -or $previousOps) {
+            throw 'The active version needs a tested compatible rollback package.'
+        }
+        $fallback = (Resolve-Path -LiteralPath $RollbackCandidate).Path
+        $rollbackRoot = Join-Path $jobRoot 'rollback-app'
+        $rollbackCommit = $pin.compatible
+        Copy-ReleaseFiles $fallback $rollbackRoot $previousFiles
+        $fallbackRequirements = (Get-Content -LiteralPath (Join-Path $rollbackRoot 'requirements-shared.txt') -Raw).Trim()
+        if (($fallbackRequirements -replace "\s+",' ') -ne ($oldRequirements -replace "\s+",' ')) {
+            throw 'Rollback runtime requirements do not match.'
+        }
+    }
+}
 # Use the exact file set for preflight and cutover. The embedded runtime also
 # searches the live app directory, which must be excluded from this import.
 $prepared = Join-Path $jobRoot 'candidate-app'
@@ -199,6 +219,13 @@ sys.path[:] = [str(tree)] + [path for path in sys.path if Path(path).resolve() !
 from serve_shared import make_app
 make_app(None, tree / 'dist')
 make_app(None, tree / 'dist', admin=True)
+if len(sys.argv) == 3:
+    import sqlite3
+    from contextlib import closing
+    from shared_store import WorkspaceStore, validate_workspace
+    with closing(sqlite3.connect(Path(sys.argv[2]).as_uri() + '?mode=ro', uri=True)) as con:
+        _, state = WorkspaceStore.read(con)
+        validate_workspace(state)
 '@
 Push-Location -LiteralPath $prepared
 try {
@@ -217,6 +244,18 @@ if ($LASTEXITCODE) { throw 'Workspace backup failed.' }
 $before = (& $python -X utf8 $serve --db $backup status) | ConvertFrom-Json
 if ($LASTEXITCODE -or $before.integrity -ne 'ok' -or $before.orphans -ne 0) { throw 'Workspace backup integrity failed.' }
 "备份已核验 $backup"
+if ($rollbackRoot -ne $previous) {
+    # Keep previous-app byte-for-byte intact for forensics. The compatible
+    # application was built and tested separately against the new format.
+    Push-Location -LiteralPath $rollbackRoot
+    try {
+        & $python -B -X utf8 -c $preflight $app $backup
+        if ($LASTEXITCODE) { throw 'Compatible rollback failed preflight.' }
+    } finally {
+        Pop-Location
+    }
+    "兼容回退包已核验 $rollbackCommit $rollbackRoot"
+}
 $originalWorkspace = if ($oldApi) {
     Invoke-RestMethod -Uri "http://127.0.0.1:$oldAdminPort/api/workspace" -NoProxy -TimeoutSec 8
 }
@@ -342,7 +381,9 @@ function Save-Release($live, [string] $revision) {
     $live | Add-Member NoteProperty Commit $revision -Force
     $live | Add-Member NoteProperty Backup $backup -Force
     $live | Add-Member NoteProperty DeployedAt (Get-Date).ToString('o') -Force
-    $live | Add-Member NoteProperty PreviousApp $previous -Force
+    $live | Add-Member NoteProperty PreviousApp $rollbackRoot -Force
+    $live | Add-Member NoteProperty PreviousCommit $rollbackCommit -Force
+    $live | Add-Member NoteProperty ArchivedApp $previous -Force
     $nextRecord = Join-Path $jobRoot 'active-run.json'
     [IO.File]::WriteAllText($nextRecord,($live | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
     $tempRecord = Join-Path $private ('running-'+[guid]::NewGuid().ToString('N')+'.tmp')
@@ -380,10 +421,10 @@ try {
         # The last combined version supports LAB-only mode without its optional pages.
         # Never reactivate its old services during an application rollback.
         $rollbackFiles = @($previousFiles | Where-Object { $_ -notin $opsFiles })
-        Install-ReleaseFiles $previous $rollbackFiles
+        Install-ReleaseFiles $rollbackRoot $rollbackFiles
         $restored = Start-Release $oldHasCatalog $oldSite
         Test-Release $oldAddress $restored $oldHasCatalog
-        Save-Release $restored $run.Commit
+        Save-Release $restored $rollbackCommit
         "应用回退成功，SQLite 保持原工作区"
     }
     throw $cause

@@ -78,6 +78,8 @@ python -X utf8 qa/run109_regression.py
 ```text
 python -X utf8 qa/test_workload_catalog.py --workspace "<本地历史工作区备份>"
 python -X utf8 qa/test_w07_defaults.py
+# 参数为按 deploy/rollback_compat.json 固定的兼容提交构建后的源码目录
+python -X utf8 qa/test_w07_rollback.py "<兼容版目录>"
 ```
 
 ## 基线导航与配置管理

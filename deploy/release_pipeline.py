@@ -1,7 +1,9 @@
 """Build and test an exact Git revision, then call the Windows release switch."""
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -125,6 +127,31 @@ def validate_public_url(value):
         raise ValueError("--public-url 需要一个不含凭据的站点地址")
 
 
+def build_rollback(git, tree, data, log):
+    """Use the pinned old UI with a reader for the new workspace contract."""
+    manifest = tree / "deploy/rollback_compat.json"
+    if not manifest.is_file():
+        return None
+    pin = json.loads(manifest.read_text(encoding="utf-8"))
+    previous, commit = pin["previous"], pin["compatible"]
+    if not all(re.fullmatch("[0-9a-f]{40}", value) for value in (previous, commit)):
+        raise ReleaseError("回退版本提交号无效")
+    if git.read("rev-parse", commit + "^").strip() != previous:
+        raise ReleaseError("兼容版必须直接基于指定的上一版，请核对 Git 历史")
+    archive = tree.parent / "rollback.zip"
+    target = tree.parent / "rollback"
+    git.execute("archive", "--format=zip", f"--output={archive}", commit, log=log)
+    extract_commit(archive, target)
+    if os.name == "nt":
+        wait_for_staged_files((p for p in target.rglob("*") if p.is_file()), log, timeout=60)
+    for flags in ([], ["--check"]):
+        run_command([sys.executable, "-X", "utf8", target / "build.py", *flags,
+                     "--data-dir", data], log, cwd=target)
+        if os.name == "nt":
+            wait_for_staged_files([*target.glob("dist/*.html"), target / "build-support/nav-shell.json"], log)
+    return target
+
+
 def run_pipeline(config, git, revision, profile, deploy, log, stage):
     if profile not in PROFILES:
         raise ReleaseError("未知验收范围")
@@ -176,6 +203,7 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                 run_command([config.qa_python, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, unit],
                             log, cwd=tree, env=env)
         if browser_tests:
+            rollback = build_rollback(git, tree, data, log)
             # The embedded interpreter also needs the copied stdlib zip and
             # extension modules before it can even start the Playwright driver.
             # Wait only for file access, never retry a failed test.
@@ -185,6 +213,10 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
             env = {**env, "PLAYWRIGHT_CHROMIUM_EXECUTABLE": str(config.browser),
                    "LAB_QA_CADDY": str(config.install / "runtime" / "caddy.exe"),
                    "PYTHONPATH": str(tree)}
+            if rollback is not None:
+                for script, args in (("test_w07_defaults.py", []), ("test_w07_rollback.py", [rollback])):
+                    run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree,
+                                 tree / "qa" / script, *args], log, cwd=tree, env=env, timeout=300)
             for script in ("test_shared_web.py", "test_nav_first_render.py", "test_workload_catalog.py", "test_prefix_ratio.py",
                            "test_baseline_query_fields.py", "test_report_charts.py", "test_token_filters.py",
                            "test_ordinary_compare.py", "test_dual_path_compare.py", "test_baseline_browser.py"):
@@ -208,4 +240,6 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                 command += ["-PublicUrl", config.public_url]
             if config.catalog_port is not None:
                 command += ["-CatalogPort", config.catalog_port]
+            if rollback is not None:
+                command += ["-RollbackCandidate", rollback]
             run_command(command, log, cwd=tree, timeout=None)
