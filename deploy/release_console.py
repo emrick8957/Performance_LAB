@@ -220,6 +220,8 @@ class ReleaseJobs:
         profile = payload.get("profile", "core") if action in ("verify", "deploy") else None
         if action in ("verify", "deploy") and profile not in PROFILES:
             raise ReleaseError("未知验收范围")
+        if action == "deploy":
+            profile = "e2e"
         with self.lock:
             if self.worker and self.worker.is_alive():
                 raise BlockingIOError("已有操作正在运行")

@@ -143,7 +143,7 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
         # Prepare the isolated Windows runtime before building. Launching the
         # Playwright driver immediately after copytree can hit sharing violations
         # while the freshly created JS files are still being scanned.
-        browser_tests = profile == "e2e" or (deploy and (tree / "src/ops").is_dir())
+        browser_tests = profile == "e2e" or deploy
         if browser_tests:
             if not config.browser or not config.browser.is_file():
                 raise ReleaseError("端到端测试需要可用的 Edge 或 Chromium 路径")
@@ -185,35 +185,17 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
             env = {**env, "PLAYWRIGHT_CHROMIUM_EXECUTABLE": str(config.browser),
                    "LAB_QA_CADDY": str(config.install / "runtime" / "caddy.exe"),
                    "PYTHONPATH": str(tree)}
-            for script in ("test_shared_web.py", "test_workload_catalog.py", "test_prefix_ratio.py",
+            for script in ("test_shared_web.py", "test_nav_first_render.py", "test_workload_catalog.py", "test_prefix_ratio.py",
                            "test_baseline_query_fields.py", "test_report_charts.py", "test_token_filters.py",
                            "test_ordinary_compare.py", "test_dual_path_compare.py", "test_baseline_browser.py"):
                 path = tree / "qa" / script
-                if path.is_file() or script == "test_shared_web.py":
+                if path.is_file() or script in ("test_shared_web.py", "test_nav_first_render.py"):
                     run_command([interpreter, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, path],
                                 log, cwd=tree, env=env, timeout=160)
             if has_pa:
                 for script in ("test_pa_projection.py", "test_pa_browser.py"):
                     run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, tree / "qa" / script],
                                 log, cwd=tree, env=env, timeout=180)
-        if (tree / "src/ops").is_dir() and (deploy or profile == "e2e"):
-            import json
-            if not config.browser:
-                raise ReleaseError("OPS 端到端验收需要浏览器")
-            inputs = config.install / "private" / "ops-acceptance.json"
-            if not inputs.is_file():
-                raise ReleaseError("请配置私有验收快照副本和固定计算引擎的路径 ops-acceptance.json")
-            ops = json.loads(inputs.read_text(encoding="utf-8-sig"))
-            run_command([config.qa_python,"-B","-X","utf8",tree/"qa/test_ops_store.py"],log,cwd=tree,timeout=120)
-            run_command([config.qa_python,"-B","-X","utf8",tree/"qa/test_ops_gateway.py",
-                         "--caddy",config.install/"runtime/caddy.exe"],log,cwd=tree,timeout=90)
-            run_command([config.qa_python, "-B", "-X", "utf8", tree / "qa/test_ops_migration.py",
-                         "--browser", config.browser], log, cwd=tree, timeout=180)
-            run_command([config.qa_python, "-B", "-X", "utf8", tree / "qa/test_ops_analysis_ui.py",
-                         "--browser", config.browser], log, cwd=tree, timeout=180)
-            run_command([config.qa_python, "-B", "-X", "utf8", tree / "qa/test_ops_integration.py",
-                         "--fixture", ops["fixture"], "--package", ops["package"], "--node", config.node,
-                         "--browser", config.browser, "--temp", work], log, cwd=tree, timeout=600)
         if deploy:
             shell = shutil.which("pwsh")
             if not shell:

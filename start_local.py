@@ -24,7 +24,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
-APP_VERSION = "V1.1.9"
+APP_VERSION = "V1.1.10"
 LAUNCHER_VERSION = "V1.0.9"
 HOST = "127.0.0.1"
 HEALTH_PATH = "/__performance_lab_health"
@@ -272,6 +272,10 @@ class LocalHandler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def send_head(self):
+        # A previously built directory may still contain retired pages.
+        if urlsplit(self.path).path not in ("/", "/index.html", "/admin.html"):
+            self.send_error(404)
+            return None
         # Always serve current static bytes; don't send a 304 for an old build.
         for header in ("If-Modified-Since", "If-None-Match"):
             if header in self.headers:

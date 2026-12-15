@@ -6,7 +6,6 @@ import hashlib
 from html import escape
 import json
 import os
-import sys
 from pathlib import Path
 import sqlite3
 from threading import Thread
@@ -57,7 +56,7 @@ def body_json(env):
         raise InvalidWorkspace("请求 JSON 无效") from error
 
 
-def navigation_page(dist, mode, ops_enabled, normal_url):
+def navigation_page(dist, mode, normal_url):
     """Prepare trusted role variants once. Only the view can vary per request."""
     name = "admin.html" if mode == "admin" else "index.html"
     document = (dist / name).read_bytes()
@@ -69,7 +68,7 @@ def navigation_page(dist, mode, ops_enabled, normal_url):
     if not marker or b"<!--lab-shell-->" in remainder or b"<!--/lab-shell-->" in after:
         raise ValueError("Expected a single navigation shell")
     shared = "public" if mode == "guest" else mode
-    attrs = ' data-ops-enabled' if ops_enabled else ''
+    attrs = ""
     if mode == "admin":
         if normal_url:
             attrs += f' data-normal-url="{escape(normal_url)}"'
@@ -79,18 +78,17 @@ def navigation_page(dist, mode, ops_enabled, normal_url):
         attrs += ' data-guest="true"'
     body = b'<body data-admin-entry="true">' if mode == "admin" else b'<body>'
     before = before.replace(body, f"<body{attrs}>".encode(), 1)
-    variant = mode + ("-ops" if ops_enabled else "")
-    shells = manifest["shells"][variant]
+    shells = manifest["shells"][mode]
     if mode == "admin" and normal_url:
         shells = {key: value.replace('href="index.html"', f'href="{escape(normal_url)}"')
                   for key, value in shells.items()}
     return before + b"<!--lab-shell-->", shells, b"<!--/lab-shell-->" + after
 
 
-def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admin_url=None, ops=None):
+def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admin_url=None):
     dist = Path(dist)
     mode = "admin" if admin else "local" if publisher else "public"
-    before, shells, after = navigation_page(dist, mode, ops is not None, normal_url)
+    before, shells, after = navigation_page(dist, mode, normal_url)
     if mode == "local" and os.environ.get("LAB_PA_APPROVED_CAPS"):
         # This optional operator-owned file is outside the workspace and only available on loopback.
         with Path(os.environ["LAB_PA_APPROVED_CAPS"]).open(encoding="utf-8-sig") as handle:
@@ -102,7 +100,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         element = b'<script type="application/json" id="pa-approved-caps">' + content.encode() + b'</script>'
         before = before.replace(b"</head>", element + b"</head>", 1)
     pages = {"/", "/admin.html" if admin else "/index.html"}
-    guest_parts = navigation_page(dist, "guest", ops is not None, None) if mode == "public" else None
+    guest_parts = navigation_page(dist, "guest", None) if mode == "public" else None
 
     def lab_page(guest, query):
         prefix, variants, suffix = guest_parts if guest else (before, shells, after)
@@ -111,25 +109,6 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         if not admin and view == "caseCompare":
             view = "compare"
         return prefix + variants.get(view, variants[default]).encode() + suffix
-
-    docs = {}
-    admin_drawing = None
-    if ops is not None:
-        document_roles = {"operations-admin": "admin"} if admin else {
-            "analysis": "local" if publisher else "lab", "analysis-guest": "guest"
-        }
-        for name, role in document_roles.items():
-            doc = (dist / (name + '.html')).read_bytes()
-            # The HTTP handler selects this document only after resolving the caller's role.
-            attrs = f' data-ops-role="{role}"'
-            if admin and normal_url:
-                attrs += ' data-normal-url="' + escape(normal_url, quote=True) + '"'
-            doc = doc.replace(b'<body>', ('<body' + attrs + '>').encode(), 1)
-            if admin:
-                from operations.presentation import renderer
-                admin_drawing = renderer(ops.engine.rt)
-                doc = doc.replace(b'</head>', b'<script src="/ops/report-renderer.js"></script></head>', 1)
-            docs[name] = doc
 
     def redirect(start, target, query):
         suffix = "?" + query if query and all(32 < ord(char) < 127 for char in query) else ""
@@ -141,24 +120,6 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         host = env.get("HTTP_HOST", "")
         if (admin or publisher) and not local_host(host):
             return reply(start, "403 Forbidden", {"error": "管理入口仅限本机"}, method)
-        if ops is not None and path.startswith("/api/ops/"):
-            from operations.http import dispatch
-            return dispatch(ops, mode, env, start, reply)
-        if admin_drawing is not None and path == "/ops/report-renderer.js" and method in {"GET", "HEAD"}:
-            return reply(start, "200 OK", admin_drawing, method, "text/javascript; charset=utf-8")
-        if ops is not None and path in ("/ops/analysis", "/ops/admin"):
-            from operations.http import request
-            from operations.store import Problem
-            if admin != (path == "/ops/admin"):
-                return reply(start, "404 Not Found", {"error": "地址不可用"}, method)
-            if method not in {"GET", "HEAD"}:
-                return reply(start, "405 Method Not Allowed", {"error": "方法无效"}, method)
-            try:
-                role = request(ops, mode, {**env, "PATH_INFO": "/api/ops/session"})["role"]
-            except Problem:
-                return reply(start, "403 Forbidden", workspace_problem("ACCESS_DENIED", "无法确认登录身份。", "请重新登录。"), method)
-            name = "operations-admin" if admin else "analysis-guest" if role == "guest" else "analysis"
-            return reply(start, "200 OK", docs[name], method, "text/html; charset=utf-8")
         guest = mode == "public" and env.get("HTTP_X_PERFORMANCE_LAB_ACCESS") == "guest"
         if guest and (method not in {"GET", "HEAD"} or path not in {"/", "/index.html", "/api/workspace"}):
             return reply(start, "403 Forbidden", {"error": "游客账号仅可浏览"}, method)
@@ -221,7 +182,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
     return app
 
 
-def serve(store, dist, editor_port, admin_port, catalog_port, ops=None):
+def serve(store, dist, editor_port, admin_port, catalog_port):
     from waitress import create_server
 
     normal_url = f"http://127.0.0.1:{admin_port}/index.html"
@@ -229,13 +190,13 @@ def serve(store, dist, editor_port, admin_port, catalog_port, ops=None):
     with ExitStack() as listeners:
         def listener(app, port, threads):
             server = create_server(app, host="127.0.0.1", port=port,
-                                   max_request_body_size=64*1024**2 if ops and port==catalog_port else MAX_BODY, threads=threads)
+                                   max_request_body_size=MAX_BODY, threads=threads)
             listeners.callback(server.close)
             return server
 
-        editor = listener(make_app(store, dist, ops=ops), editor_port, 4)
-        publisher = listener(make_app(store, dist, publisher=True, admin_url=admin_url, ops=ops), admin_port, 2)
-        admin = listener(make_app(store, dist, admin=True, normal_url=normal_url, ops=ops), catalog_port, 2)
+        editor = listener(make_app(store, dist), editor_port, 4)
+        publisher = listener(make_app(store, dist, publisher=True, admin_url=admin_url), admin_port, 2)
+        admin = listener(make_app(store, dist, admin=True, normal_url=normal_url), catalog_port, 2)
         for name, server in (("publisher", publisher), ("admin", admin)):
             Thread(target=server.run, name=f"lab-local-{name}", daemon=True).start()
         print(f"Workbench upstream http://127.0.0.1:{editor_port}/", flush=True)
@@ -268,11 +229,6 @@ def main():
     run.add_argument("--editor-port", type=int, default=8766)
     run.add_argument("--admin-port", type=int, default=8767, help="Existing local workbench port")
     run.add_argument("--catalog-port", type=int, default=8768, help="Dedicated loopback administration port")
-    run.add_argument("--ops-root", type=Path, help="Explicit private OPS data directory")
-    run.add_argument("--ops-package", type=Path, help="Verified private v0.7.3 source package")
-    run.add_argument("--ops-python", type=Path, default=Path(sys.executable))
-    run.add_argument("--ops-node", type=Path)
-    run.add_argument("--ops-browser", type=Path)
     args = parser.parse_args()
     try:
         store = WorkspaceStore(args.db)
@@ -289,24 +245,7 @@ def main():
             ports = (args.editor_port, args.admin_port, args.catalog_port)
             if len(set(ports)) != 3 or any(not 1 <= port <= 65535 for port in ports):
                 parser.error("The shared editor, local workbench and administrator require separate valid ports.")
-            ops = None
-            if args.ops_root:
-                from operations.engine import Engine
-                from operations.service import Service
-                from operations.store import Store, Problem
-                if not all((args.ops_package,args.ops_node,args.ops_browser)):
-                    parser.error("OPS 服务需要显式指定私有引擎、Node 和浏览器")
-                if args.ops_root.resolve().is_relative_to(ROOT) or args.ops_root.resolve().is_relative_to(args.dist.resolve()):
-                    parser.error("OPS 数据库和对象必须位于工程和站点之外")
-                if (args.ops_root/"ops.sqlite").resolve()==args.db.resolve():
-                    parser.error("两库必须分离")
-                try:
-                    archive = Store(args.ops_root)
-                    engine = Engine(archive,args.ops_package,args.ops_python,args.ops_node,args.ops_browser)
-                    ops = Service(archive,engine,os.environ.get("OPS_GATEWAY_TOKEN",""),os.environ.get("OPS_WRITE_TOKEN",""))
-                except Problem as error:
-                    parser.error(str(error))
-            serve(store, args.dist, *ports, ops=ops)
+            serve(store, args.dist, *ports)
     except (OSError, ValueError, WorkspaceConflict, sqlite3.Error) as error:
         parser.exit(1, f"{error}\n")
 

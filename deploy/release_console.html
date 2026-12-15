@@ -146,7 +146,7 @@
           <label><input type="radio" name="profile" value="core" checked><span><b>核心验收</b><small>构建复核、JS 语法、SQLite 专项</small></span></label>
           <label><input type="radio" name="profile" value="e2e"><span><b>端到端验收</b><small>增加双浏览器共享流程和业务专项</small></span></label>
         </fieldset>
-        <p class="release-target">验收使用 <strong>当前 HEAD</strong>，发布使用快进拉取后的 <strong>origin/main</strong>。</p>
+        <p class="release-target">验收使用 <strong>当前 HEAD</strong>，发布对快进拉取后的 <strong>origin/main</strong> 强制执行端到端验收。</p>
         <div class="actions"><button type="button" data-action="verify">运行本地验收</button><button type="button" class="primary" data-action="deploy">拉取 main 并发布</button></div>
         <p id="message" class="message" role="status"></p>
       </section>

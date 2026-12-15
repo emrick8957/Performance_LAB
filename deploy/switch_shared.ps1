@@ -65,28 +65,28 @@ $opsFiles = @('dist\analysis.html','dist\analysis-guest.html','dist\operations-a
     @('__init__.py','access.py','backup.py','engine.py','governance.py','http.py','import_worker.py','kernel.js','presence.py','presence_worker.py','presentation.py','process.py','runtime.py','service.py','store.py','worker.cjs','migrate_workspace.py') |
     ForEach-Object {if ($_ -like 'dist\*') {$_} else {'operations\'+$_}}
 $previousOps = Test-Path -LiteralPath (Join-Path $app 'dist\operations-admin.html')
-$candidateOps = Test-Path -LiteralPath (Join-Path $source 'dist\operations-admin.html')
-if ($candidateOps -or $previousOps) {
+# No OPS-capable candidate may enter the LAB-only release chain.
+$isolated = ([uri]$PublicUrl).IsLoopback -and $Site -match '^https?://(127\.0\.0\.1|localhost|\[::1\])([:/]|$)'
+if (-not $isolated -and (([uri]$PublicUrl).Scheme -ne 'https' -or ([uri]$localSite).Scheme -ne 'https')) {
+    throw 'Public LAB deployment requires HTTPS.'
+}
+if ((Test-Path -LiteralPath (Join-Path $source 'operations')) -or
+    (Test-Path -LiteralPath (Join-Path $source 'src\ops'))) { throw 'Legacy runtime in candidate.' }
+foreach ($dir in @($source, $app)) {
+    $allowed = @('index.html','admin.html')
+    if ($dir -eq $app -and $previousOps) { $allowed += @('analysis.html','analysis-guest.html','operations-admin.html') }
+    $artifacts = @(Get-ChildItem -LiteralPath (Join-Path $dir 'dist') -Force)
+    if ($artifacts.Count -ne $allowed.Count -or @($artifacts | Where-Object {
+        $_.Name -notin $allowed -or $_.PSIsContainer -or $_.LinkType
+    }).Count) { throw "Unexpected site artifacts in $dir." }
+}
+if ($previousOps) {
     $opsProfile = Get-Content -Encoding UTF8 -Raw -LiteralPath (Join-Path $private 'ops-runtime.json') | ConvertFrom-Json
-    if (-not (Test-Path -LiteralPath (Join-Path $opsProfile.root 'ops.sqlite') -PathType Leaf)) { throw 'OPS database missing.' }
-    $isolated = ([uri]$PublicUrl).IsLoopback -and $Site -match '^https?://(127\.0\.0\.1|localhost|\[::1\])([:/]|$)'
-    if (-not $isolated -and ([uri]$PublicUrl).Scheme -ne 'https') { throw 'Public OPS acceptance requires HTTPS.' }
-    if (-not $isolated -and $candidateOps) {
-        $receipt = Get-Content -Encoding UTF8 -Raw -LiteralPath (Join-Path $private 'ops-release-acceptance.json') | ConvertFrom-Json
-        if ($receipt.commit -cne $Commit -or $receipt.publicUrl.TrimEnd('/') -cne $PublicUrl) { throw 'The acceptance evidence is for another commit or public endpoint.' }
-        foreach ($gate in 1..8) {
-            $key = 'GATE-{0:D2}' -f $gate
-            $entry = $receipt.gates.$key
-            $requiredState = if ($gate -eq 7) { @('PRE_CUTOVER_VERIFIED','PASS') } else { @('PASS') }
-            if ($entry.status -cnotin $requiredState -or -not (Test-Path -LiteralPath $entry.evidence -PathType Leaf) -or
-                (Get-FileHash -LiteralPath $entry.evidence -Algorithm SHA256).Hash -ine $entry.sha256) { throw "Missing verified release evidence for $key." }
-        }
-    }
+    if (-not (Test-Path -LiteralPath (Join-Path $opsProfile.root 'ops.sqlite') -PathType Leaf)) { throw 'Legacy database missing.' }
 }
 $previousFiles = $files
 $candidateFiles = $files
 if ($previousOps) { $previousFiles += $opsFiles }
-if ($candidateOps) { $candidateFiles += $opsFiles }
 if ($oldHasCatalog) { $previousFiles += $catalogFiles }
 if ($newHasCatalog) { $candidateFiles += $catalogFiles }
 foreach ($file in $optionalFiles) {
@@ -221,10 +221,11 @@ $originalWorkspace = if ($oldApi) {
     Invoke-RestMethod -Uri "http://127.0.0.1:$oldAdminPort/api/workspace" -NoProxy -TimeoutSec 8
 }
 
-if ($candidateOps -or $previousOps) {
-    $backupSource = if ($candidateOps) { $prepared } else { $previous }
-    & $python -B -X utf8 (Join-Path $PSScriptRoot 'release_recovery.py') $backupSource $db $opsProfile.root $jobRoot
-    if ($LASTEXITCODE) { throw 'Consistent LAB/OPS/files backup or integrity verification failed.' }
+if ($previousOps) {
+    $archive = Join-Path $jobRoot 'lab-ops-recovery'
+    & $python -B -X utf8 (Join-Path $PSScriptRoot 'release_recovery.py') backup $db $opsProfile.root $archive
+    if ($LASTEXITCODE) { throw 'Final archive or integrity verification failed.' }
+    "旧版双库及对象已完整归档 $archive"
 }
 
 function Stop-Managed($process) {
@@ -293,25 +294,25 @@ function Test-Release([string] $Address, $live, [bool] $hasCatalog) {
     if ($guest.StatusCode -ne 401 -or ($guest.Headers['X-Performance-LAB'] -join '') -ne 'shared-single-operator') {
         throw "The endpoint does not identify the Performance LAB gateway."
     }
-    $hasOps = Test-Path -LiteralPath (Join-Path $app 'dist\operations-admin.html')
-    if ($hasOps) {
-        $ordinary = Invoke-WebRequest -Uri "$Address/ops/analysis" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 10
-        $restricted = Invoke-WebRequest -Uri "$Address/ops/admin" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 10
-        $status = Invoke-RestMethod -Uri "$admin/api/ops/admin/status" -NoProxy -TimeoutSec 10
-        if ($ordinary.StatusCode -ne 200 -or $restricted.StatusCode -ne 404 -or -not $status.snapshot) { throw 'OPS route or active snapshot health check failed.' }
+    foreach ($path in @('/ops/analysis','/ops/admin','/api/ops/session','/operations-admin.html')) {
+        $retired = Invoke-WebRequest -Uri "$Address$path" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
+        if ($retired.StatusCode -ne 404) { throw 'Legacy public route still accessible.' }
+    }
+    foreach ($path in @('/ops/admin','/api/ops/admin/status','/ops/report-renderer.js')) {
+        $retired = Invoke-WebRequest -Uri "$admin$path" -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
+        if ($retired.StatusCode -ne 404) { throw 'Legacy local route still accessible.' }
     }
     $editor = Invoke-WebRequest -Uri "$Address/" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
     $denied = Invoke-WebRequest -Uri "$Address/admin.html" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
     $local = Invoke-WebRequest -Uri $actualAdmin -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
     $manifest = Join-Path $app 'build-support\nav-shell.json'
     if (Test-Path -LiteralPath $manifest -PathType Leaf) {
-        $variant = if ($hasOps) { 'public-ops' } else { 'public' }
-        $expectedHash = (Get-Content -Raw -Encoding UTF8 -LiteralPath $manifest | ConvertFrom-Json).public.$variant
+        $expectedHash = (Get-Content -Raw -Encoding UTF8 -LiteralPath $manifest | ConvertFrom-Json).public.public
         $actualHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($editor.RawContentStream.ToArray()))
         $matchesBuild = $actualHash -ieq $expectedHash
     } else {
         # A rollback may start a version predating role-specific shells.
-        $body = if ($hasOps) { '<body data-ops-enabled data-shared-lab="public">' } else { '<body data-shared-lab="public">' }
+        $body = '<body data-shared-lab="public">'
         $expectedPage = ([regex]'<body>').Replace([IO.File]::ReadAllText((Join-Path $app 'dist\index.html')), $body, 1)
         $matchesBuild = $editor.Content -ceq $expectedPage
     }
@@ -376,7 +377,10 @@ try {
         Stop-Managed (Find-ManagedProcess $newRun.ApiPid $python $serve)
         Stop-Managed $oldGateway
         Stop-Managed $oldApi
-        Install-ReleaseFiles $previous $previousFiles
+        # The last combined version supports LAB-only mode without its optional pages.
+        # Never reactivate its old services during an application rollback.
+        $rollbackFiles = @($previousFiles | Where-Object { $_ -notin $opsFiles })
+        Install-ReleaseFiles $previous $rollbackFiles
         $restored = Start-Release $oldHasCatalog $oldSite
         Test-Release $oldAddress $restored $oldHasCatalog
         Save-Release $restored $run.Commit

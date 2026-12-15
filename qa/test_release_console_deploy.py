@@ -5,7 +5,6 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
-import secrets
 import shutil
 import socket
 import subprocess
@@ -108,34 +107,6 @@ def make_install(install, runtime_source, repo, data, work):
              "seed", seed], work / "seed.log")
 
 
-def prepare_ops(install, source, args):
-    if not (source / "operations").is_dir():
-        return
-    sys.path.insert(0, str(source))
-    from test_ops_store import StoreTest
-
-    private = install / "private"
-    acceptance = args.runtime_source / "private/ops-acceptance.json"
-    inputs = json.loads(acceptance.read_text(encoding="utf-8-sig"))
-    ops_root = private / "qa-ops"
-    # The switch verifies an active snapshot. Reuse the small, synthetic OPS fixture.
-    fixture = StoreTest()
-    fixture.setUp()
-    try:
-        fixture.publish(fixture.candidate())
-        shutil.copytree(fixture.store.root, ops_root)
-    finally:
-        fixture.doCleanups()
-    config = {"root": str(ops_root), "package": inputs["package"], "node": str(args.node),
-              "browser": str(args.browser), "python": sys.executable}
-    for name in ("gatewayTokenFile", "writeTokenFile"):
-        key = private / (name + ".key")
-        key.write_text(secrets.token_hex(32), encoding="ascii")
-        config[name] = str(key)
-    (private / "ops-runtime.json").write_text(json.dumps(config), encoding="utf8")
-    shutil.copyfile(acceptance, private / "ops-acceptance.json")
-
-
 def stop_fixture(install, work):
     # Only executables copied into the fresh fixture may be stopped.
     script = work / "stop-fixture.ps1"
@@ -187,7 +158,7 @@ def expect_action(jobs, page, identity, outcome="passed"):
 
 
 def finish_pipeline(page, jobs, identity, state):
-    # The real LAB and OPS suites run sequentially and have individual time limits.
+    # The LAB browser suites run sequentially and have individual time limits.
     # Join the job before inspecting the page or tearing down its temporary install.
     jobs.worker.join(timeout=30 * 60)
     result = jobs.get(identity)
@@ -254,6 +225,7 @@ def browser_checks(page, install, repo, admin, gateway, baseline, jobs, work, pr
     if guest_original is not None:
         assert guest_file.read_bytes() == guest_original
         guest_auth = {"Authorization":"Basic " + base64.b64encode(b"guest:QA-only-local-release").decode()}
+        assert_retired(f"http://127.0.0.1:{gateway}")
         assert request(f"http://127.0.0.1:{gateway}","/api/workspace",headers=guest_auth)[0]==200
         assert request(f"http://127.0.0.1:{gateway}","/api/baselines",{"action":"preview"},guest_auth)[0]==403
     print("PASS 浏览器 Git 操作、绑定提交的 CI、刷新日志、真实发布及数据保全", flush=True)
@@ -285,7 +257,6 @@ def check_catalog_upgrade(args):
         revision = command(["git", "-c", f"safe.directory={args.source.as_posix()}",
                             "-C", args.source, "rev-parse", "HEAD"], work / "revision.log").strip()
         make_install(install, args.runtime_source, repo, args.data, work)
-        prepare_ops(install, candidate, args)
         python = install / "runtime/python/python.exe"
         command([python, "-X", "utf8", candidate / "build.py", "--data-dir", work / "inputs"], work / "build-new.log")
         initial = switch_arguments(install, repo, baseline, gateway, editor, admin, site)
@@ -326,6 +297,71 @@ def check_catalog_upgrade(args):
             stop_fixture(install, work)
 
 
+def assert_retired(site):
+    for user in ("lab", "guest"):
+        login = base64.b64encode((user + ":QA-only-local-release").encode()).decode()
+        auth = {"Authorization": "Basic " + login}
+        assert request(site, "/api/workspace", headers=auth)[0] == 200
+        for route in ("/ops/analysis", "/ops/admin?view=config", "/ops/admin?view=report",
+                      "/ops/report-renderer.js", "/api/ops/session", "/api/ops/admin/status",
+                      "/analysis.html", "/analysis-guest.html", "/operations-admin.html"):
+            assert request(site, route, headers=auth)[0] in (403, 404), (user, route)
+        assert request(site, "/api/ops/query", {}, auth)[0] in (403, 404)
+
+
+def check_retirement(args):
+    """Install a previous five-page snapshot, then exercise both switch outcomes."""
+    from test_release_recovery import legacy_fixture
+    import release_recovery
+    gateway, editor, admin, catalog, unused = ports(count=5)
+    site = f"http://127.0.0.1:{gateway}"
+    with TemporaryDirectory(prefix="lab-retire-") as directory:
+        work = Path(directory).resolve()
+        repo, candidate, install = (work / name for name in ("previous", "candidate", "install"))
+        export_revision(args.source, args.retire_from, repo, work)
+        export_revision(args.source, "HEAD", candidate, work)
+        revision = git(args.source, "rev-parse", "HEAD").strip()
+        make_install(install, args.runtime_source, repo, args.data, work)
+        assert (install / "app/dist/operations-admin.html").is_file()
+        private = install / "private"
+        legacy = private / "old-data"
+        obj = legacy_fixture(legacy)
+        profile = private / "ops-runtime.json"
+        profile.write_text(json.dumps({"root": str(legacy)}), encoding="utf8")
+        original = [release_recovery.file_hash(p) for p in (legacy / "ops.sqlite", obj)]
+        python = install / "runtime/python/python.exe"
+        command([python, "-X", "utf8", candidate / "build.py", "--data-dir", work / "inputs"], work / "build.log")
+        deploy = switch_arguments(install, candidate, revision, gateway, editor, admin, site)
+        deploy += ["-CatalogPort", catalog]
+        try:
+            if args.rollback:
+                deploy[deploy.index("-PublicUrl") + 1] = f"http://127.0.0.1:{unused}"
+                previous = {"Site": site, "Commit": args.retire_from}
+                (private / "运行状态.json").write_text(json.dumps(previous), encoding="utf8")
+                log = command(deploy, work / "switch.log", success=False, timeout=100)
+                assert "应用回退成功" in log, log
+            else:
+                command(deploy, work / "switch.log", timeout=100)
+            assert live(install)["Commit"] == (args.retire_from if args.rollback else revision)
+            assert_retired(site)
+            assert rest_workspace(catalog)["workspace"]["suites"][0]["id"] == "TS-QA"
+            assert [release_recovery.file_hash(p) for p in (legacy / "ops.sqlite", obj)] == original
+            assert {p.name for p in (install / "app/dist").iterdir()} == {"index.html", "admin.html"}
+            bundles = list((private / "deployments").glob("*/lab-ops-recovery"))
+            assert len(bundles) == 1
+            release_recovery.restore(bundles[0], work / "restored")
+            profile.rename(private / "retired.json")
+            command(switch_arguments(install, candidate, revision, gateway, editor, admin, site)
+                    + ["-CatalogPort", catalog], work / "second.log", timeout=100)
+            assert len(list((private / "deployments").glob("*/lab-ops-recovery"))) == 1
+            assert live(install)["Commit"] == revision
+            assert_retired(site)
+            assert rest_workspace(catalog)["workspace"]["suites"][0]["id"] == "TS-QA"
+            print("PASS legacy retirement, archive, LAB-only second switch; rollback =", args.rollback)
+        finally:
+            stop_fixture(install, work)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
@@ -336,7 +372,13 @@ def main():
     parser.add_argument("--screenshot", type=Path)
     parser.add_argument("--profile", choices=("core", "e2e"), default="core")
     parser.add_argument("--upgrade-from", metavar="COMMIT", help="Test upgrade and rollback from a legacy commit")
+    parser.add_argument("--retire-from", metavar="COMMIT")
+    parser.add_argument("--rollback", action="store_true")
     args = parser.parse_args()
+    if args.retire_from:
+        args.source = args.source.resolve()
+        check_retirement(args)
+        return
     if args.upgrade_from:
         args.source = args.source.resolve()
         check_catalog_upgrade(args)
@@ -348,7 +390,6 @@ def main():
         repo, install = work / "source", work / "install"
         baseline = init_repo(args.source.resolve(), repo, work)
         make_install(install, args.runtime_source, repo, args.data, work)
-        prepare_ops(install, repo, args)
         try:
             command(switch_arguments(install, repo, baseline, gateway, editor, admin, site) +
                     ["-CatalogPort", catalog], work / "start.log")

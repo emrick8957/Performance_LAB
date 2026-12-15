@@ -1,10 +1,19 @@
-"""HTTP navigation invariants. Invoked with the isolated servers in test_ops_integration."""
+"""HTTP navigation invariants. Run against an isolated LAB database and loopback listeners."""
 from html.parser import HTMLParser
 import json
 from pathlib import Path
 import time
+import os
+from tempfile import TemporaryDirectory
+from threading import Thread
+from urllib.request import Request, ProxyHandler, build_opener
+from urllib.error import HTTPError
 
-from serve_shared import reply
+from playwright.sync_api import sync_playwright
+from waitress import create_server
+
+from serve_shared import make_app, reply
+from shared_store import WorkspaceStore
 
 
 class NavigationResponse(HTMLParser):
@@ -98,10 +107,12 @@ OBSERVE = """() => {
 def check_navigation(context, endpoint, role, control):
     catalog = json.loads((Path(__file__).resolve().parents[1] / "src/navigation_catalog.json").read_text("utf8"))
     admin = role == "admin"
-    sections = ("adminBase", "adminManaged", "opsAdmin") if admin else ("ordinary", "opsNormal")
+    sections = ("adminBase", "adminManaged") if admin else ("ordinary",)
     groups = [group for section in sections for group in catalog[section]]
     labels = [label for label, _ in groups]
     keys = [key for _, items in groups for key, *_ in items if role != "guest" or key != "design"]
+    assert len(keys) == (9 if admin else 10 if role == "guest" else 11)
+    assert "智算算力运营" not in labels
     url = endpoint + ("/admin.html" if admin else "/index.html")
     page = context.new_page()
     page.add_init_script("(" + OBSERVE + ")()")
@@ -161,8 +172,7 @@ def check_navigation(context, endpoint, role, control):
             assert "无法读取共享工作区" in page.locator("#content").inner_text()
             assert not page.locator("#content table, #content .cards").count()
         control.failure = None
-        page.locator(".side [data-ops-link]").first.click()
-        page.wait_for_selector(".ops-nav [aria-current=page]")
+        assert not page.locator(".side [data-ops-link]").count()
         assert not errors, errors
         verify(default, page.goto(url))
     finally:
@@ -171,27 +181,52 @@ def check_navigation(context, endpoint, role, control):
         page.close()
     print("NAV_FIRST_RENDER_OK", role, flush=True)
 
+def run():
+    root = Path(__file__).resolve().parents[1]
+    dist = root / "dist"
+    assert {p.name for p in dist.iterdir()} == {"admin.html", "index.html"}
+    manifest = json.loads((root / "build-support/nav-shell.json").read_text("utf8"))
+    assert set(manifest["shells"]) == {"public", "guest", "local", "admin"}
+    for name in manifest["pages"]:
+        text = (dist / name).read_text("utf8")
+        assert all(x not in text for x in ("智算算力运营", "/ops/", "data-ops-", "运营报告工作台"))
+    with TemporaryDirectory() as directory, sync_playwright() as pw:
+        store = WorkspaceStore(Path(directory) / "workspace.sqlite")
+        browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"))
+        for role in ("lab", "guest", "local", "admin"):
+            control = WorkspaceResponse(make_app(store, dist, admin=role == "admin", publisher=role == "local"))
 
-def check_ops_failure(context, endpoint, role):
-    """OPS navigation must survive a slow or failed API even when boot cannot finish."""
-    page = context.new_page()
-    admin = role == "admin"
-    paths = ("session", "admin/status") if admin else ("session", "catalog")
-    for path in paths:
-        pending = []
-        page.route("**/api/ops/" + path, lambda route: pending.append(route), times=1)
-        view = "config" if path == "admin/status" else "report"
-        url = "/ops/admin?view=" + view if admin else "/ops/analysis"
-        with page.expect_request("**/api/ops/" + path):
-            page.goto(endpoint + url, wait_until="domcontentloaded")
-        page.wait_for_selector('.side .nav[aria-current="page"]')
-        expected = "?view=" + view if admin else url
-        assert page.locator(".side .active").get_attribute("href") == expected
-        before = page.locator(".side .nav").all_text_contents()
-        assert pending, (role, path)
-        pending.pop().fulfill(status=500, json={"error": "QA unavailable"})
-        page.wait_for_function("document.querySelector('#notice').textContent.includes('检查连接后重试')")
-        assert "QA unavailable" not in page.locator("body").inner_text()
-        assert page.locator(".side .nav").all_text_contents() == before
-        assert page.locator(".side .active").get_attribute("href") == expected
-    page.close()
+            def gateway(env, start):
+                if role == "guest":
+                    env["HTTP_X_PERFORMANCE_LAB_ACCESS"] = "guest"
+                return control(env, start)
+
+            server = create_server(gateway, host="127.0.0.1", port=0, threads=3)
+            Thread(target=server.run, daemon=True).start()
+            endpoint = f"http://127.0.0.1:{server.effective_port}"
+            context = browser.new_context(viewport={"width": 1440, "height": 1000})
+            retired = []
+            context.on("request", lambda req: retired.append(req.method) if "/ops/" in req.url else None)
+            try:
+                opener = build_opener(ProxyHandler({}))
+                for path in ("/ops/analysis", "/ops/admin?view=report", "/ops/admin?view=config",
+                             "/ops/report-renderer.js", "/analysis.html", "/analysis-guest.html",
+                             "/operations-admin.html", "/api/ops/session", "/api/ops/catalog",
+                             "/api/ops/admin/status", "/api/ops/query", "/api/ops/admin/publish"):
+                    req = Request(endpoint + path, data=b"{}" if path.endswith(("/query", "/publish")) else None)
+                    try:
+                        with opener.open(req, timeout=5):
+                            raise AssertionError((role, path))
+                    except HTTPError as exc:
+                        assert exc.code == (403 if role == "guest" else 404), (role, path, exc.code)
+                        exc.close()
+                check_navigation(context, endpoint, role, control)
+                assert not retired, role
+            finally:
+                context.close()
+                server.close()
+        browser.close()
+
+
+if __name__ == "__main__":
+    run()

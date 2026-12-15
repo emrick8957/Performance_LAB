@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build five documents and the private role-specific LAB navigation shells."""
+"""Build the two LAB documents and the private role-specific LAB navigation shells."""
 
 import argparse
 import hashlib
@@ -24,11 +24,9 @@ SOURCE_FILES = {
 }
 
 
-def navigation(catalog, role, ops, view=None, normal_url="index.html"):
+def navigation(catalog, role, view=None, normal_url="index.html"):
     admin = role in ("admin", "offline-admin")
     sections = ["adminBase", "adminManaged"] if admin else ["ordinary"]
-    if ops:
-        sections.append("opsAdmin" if admin else "opsNormal")
     view = view or ("published" if admin else "overview")
     rows = []
     keys = set()
@@ -46,11 +44,6 @@ def navigation(catalog, role, ops, view=None, normal_url="index.html"):
                 content = escape(label)
                 if icon:
                     content = f'<span class="navico" aria-hidden="true">{escape(icon)}</span>' + content
-                if section.startswith("ops"):
-                    if not re.fullmatch(r"/ops/(analysis|admin[?]view=(report|config))", key):
-                        raise ValueError(f"Invalid OPS path: {key}")
-                    rows.append(f'<a class="nav" data-ops-link href="{escape(key)}">{content}</a>')
-                    continue
                 if not re.fullmatch("[a-zA-Z0-9]+", key):
                     raise ValueError(f"Invalid navigation key: {key}")
                 attr = f'data-lc="admin-tab" data-key="{key}"' if admin else f'data-view="{key}"'
@@ -62,14 +55,14 @@ def navigation(catalog, role, ops, view=None, normal_url="index.html"):
     if not crumb:
         raise ValueError(f"Unknown initial view: {view}")
     brand, actions = (ROOT / "src/navigation_shell.html").read_text(encoding="utf8").splitlines()
-    footer = '<strong>V1.1.9</strong>'
+    footer = '<strong>V1.1.10</strong>'
     if admin:
         brand = '<div class="brand"><div class="mark">A</div><div><b>Performance LAB Admin</b><small>本地数据治理</small></div></div>'
         shared = role == "admin"
         hint = "仅本机回环入口" if shared else "仅本地前端隔离，未实现身份认证"
         title = "本机管理员控制台" if shared else "本地管理员入口（未鉴权）"
         link = f'<a class="entry107" href="{escape(normal_url)}">'
-        footer = f'V1.1.9 · 管理员控制台<br>{hint}<br>{link}返回正常工作台 ↗</a>'
+        footer = f'V1.1.10 · 管理员控制台<br>{hint}<br>{link}返回正常工作台 ↗</a>'
         actions = f'<span>{title}</span>{link}正常工作台 ↗</a>'
     elif role == "public":
         actions = ""
@@ -88,15 +81,12 @@ def shared_shells(catalog, template, outputs):
         sections = ("adminBase", "adminManaged") if role == "admin" else ("ordinary",)
         views = [key for section in sections for _, items in catalog[section] for key, *_ in items
                  if role != "guest" or key != "design"]
-        for ops in (False, True):
-            variant = role + ("-ops" if ops else "")
-            shells = {key: navigation(catalog, role, ops, key) for key in views}
-            manifest["shells"][variant] = shells
-            if role == "public":
-                marker = b" data-ops-enabled" if ops else b""
-                body = b'<body' + marker + b' data-shared-lab="public">'
-                page = template.replace(b"@@SHELL@@", shells["overview"].encode(), 1).replace(b"<body>", body, 1)
-                manifest["public"][variant] = hashlib.sha256(page).hexdigest()
+        shells = {key: navigation(catalog, role, key) for key in views}
+        manifest["shells"][role] = shells
+        if role == "public":
+            page = template.replace(b"@@SHELL@@", shells["overview"].encode(), 1)
+            page = page.replace(b"<body>", b'<body data-shared-lab="public">', 1)
+            manifest["public"][role] = hashlib.sha256(page).hexdigest()
     return json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf8")
 
 
@@ -126,24 +116,9 @@ def render(data_dir):
     admin_html = html.replace(b'<title>Performance LAB', b'<title>Admin | Performance LAB', 1)
     admin_html = admin_html.replace(b'<body>', b'<body data-admin-entry="true">', 1)
     outputs = {
-        'index.html': html.replace(b'@@SHELL@@', navigation(catalog, 'offline', False).encode()),
-        'admin.html': admin_html.replace(b'@@SHELL@@', navigation(catalog, 'offline-admin', False).encode()),
+        'index.html': html.replace(b'@@SHELL@@', navigation(catalog, 'offline').encode()),
+        'admin.html': admin_html.replace(b'@@SHELL@@', navigation(catalog, 'offline-admin').encode()),
     }
-    folder = ROOT / 'src/ops'
-    # LAB owns all visual tokens, shell and generic components. OPS adds only local layout rules.
-    shared_style = contents['src/styles.css']
-    shell = (folder / 'document.html').read_bytes().replace(b'@@STYLE@@', shared_style + b'\n' + (folder / 'ops.css').read_bytes())
-    shell = shell.replace(b'@@COMMON@@', (ROOT / 'src/navigation_catalog.js').read_bytes() + b'\n' + (folder / 'common.js').read_bytes())
-    for name, title, scripts in (
-        ('analysis', '指标分析工作台', ('charts', 'analysis', 'downloads', 'member', 'start_analysis')),
-        ('analysis-guest', '指标分析工作台', ('charts', 'analysis', 'start_analysis')),
-        ('operations-admin', '运营报告工作台', ('downloads', 'editors', 'admin')),
-    ):
-        code = b'\n'.join((folder / (script + '.js')).read_bytes() for script in scripts)
-        # Do not send OPS administration navigation or scripts to public/guest documents.
-        keys = ('adminBase', 'adminManaged', 'opsAdmin') if name == 'operations-admin' else ('ordinary', 'opsNormal')
-        nav_json = json.dumps({key: catalog[key] for key in keys}, ensure_ascii=False, separators=(',', ':')).encode('utf8')
-        outputs[name + '.html'] = shell.replace(b'@@NAVIGATION@@', nav_json).replace(b'@@TITLE@@', title.encode()).replace(b'@@APP@@', code)
     return outputs, shared_shells(catalog, html, outputs)
 
 
@@ -164,6 +139,11 @@ def main():
     dist = ROOT / 'dist'
     try:
         outputs, shells = render(args.data_dir)
+        # The offline launcher serves dist directly. Never publish stale pages.
+        if dist.exists():
+            extra = [p.name for p in dist.iterdir() if p.name not in outputs]
+            if extra:
+                raise ValueError(f'Unexpected files in dist: {sorted(extra)}. Build into a clean directory.')
         support = ROOT / 'build-support' / 'nav-shell.json'
         if args.check:
             if support.read_bytes() != shells:

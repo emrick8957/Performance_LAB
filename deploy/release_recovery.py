@@ -1,188 +1,141 @@
-"""Build a complete schema-1 release bundle. Only immutable OPS backups may share storage."""
-from contextlib import closing
+"""Offline schema-1 archive compatibility for the last combined LAB installation.
+
+This tool is never imported by the LAB service. A retired installation has no
+ongoing dependency on the old database, runtime or credentials.
+"""
+import argparse
+from contextlib import closing, ExitStack
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import sqlite3
-import sys
 from tempfile import TemporaryDirectory
 
-if __name__ == "__main__":
-    # The portable interpreter also searches the live app. Use the staged implementation.
-    sys.path.insert(0, sys.argv[1])
-from operations import backup as recovery
+def require(condition, message, status=None):
+    if not condition:
+        raise ValueError(message)
 
 
-PAGES = {"dist/" + name + ".html" for name in
-         ("index", "admin", "analysis", "analysis-guest", "operations-admin")}
-DISPLAY = PAGES | {"build-support/nav-shell.json"}
-
-
-def display_only(previous, candidate):
-    def files(root):
-        return {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
-
-    paths = files(previous)
-    return (paths == files(candidate) and DISPLAY <= paths and "operations/backup.py" in paths
-            and all(recovery.file_hash(previous / p) == recovery.file_hash(candidate / p)
-                    for p in paths - DISPLAY))
-
-
-def previous_bundle(job):
-    record = job / "previous-run.json"
-    if not record.is_file():
-        return None
-    run = json.loads(record.read_text(encoding="utf-8-sig"))
-    path = Path(run.get("Backup") or "")
-    if (not path.is_absolute() or path.name != "workspace.sqlite" or not path.is_file()
-            or path.parent.parent != job.parent or path.parent == job or path.resolve() != path):
-        return None
-    bundle = path.parent / "lab-ops-recovery"
-    if bundle.resolve() != bundle:
-        return None
-    return bundle
-
-
-def fingerprint(live, saved):
-    # SQLite online backup can regenerate the change counter, schema cookie
-    # and version-valid-for fields. Compare every other byte, including the
-    # complete schema, user_version, free pages, audit and grant records.
-    with saved.open("rb") as f:
-        header = f.read(100)
-    with live.open("rb") as f:
-        data = bytearray(f.read(100))
-        if len(data) != 100 or len(header) != 100 or data[18:20] != b"\x01\x01":
-            return None
-        for offset in (24, 40, 92):
-            data[offset:offset + 4] = header[offset:offset + 4]
-        digest = hashlib.sha256(data)
-        while chunk := f.read(1024 * 1024):
-            digest.update(chunk)
+def file_hash(path):
+    with path.open("rb") as stream:
+        digest = hashlib.sha256()
+        for part in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(part)
         return digest.hexdigest()
 
 
-def generation(db, path):
-    stat = path.stat()
-    return (db.execute("PRAGMA data_version").fetchone()[0],
-            stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+def connect(path, mode):
+    return sqlite3.connect(path.resolve().as_uri() + "?mode=" + mode, uri=True, timeout=8)
 
 
-def probe(db, live, prior):
-    """Read-only test. Recheck the same connection's generation under the write lock."""
-    if not prior:
-        return None, "no previous release"
-    saved = prior / "ops.sqlite"
-    manifest = prior / "manifest.json"
-    try:
-        if (saved.resolve() != saved or manifest.resolve() != manifest
-                or saved.samefile(live) or saved.stat().st_size != live.stat().st_size):
-            return None, "invalid previous file or changed size"
-        if db.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
-            return None, "requires rollback journal"
-        if any(Path(str(p) + suffix).exists() for p in (saved, live)
-               for suffix in ("-wal", "-journal", "-shm")):
-            return None, "SQLite sidecar present"
-        meta = json.loads(manifest.read_text(encoding="utf8"))
-        if meta["schema"] != 1 or recovery.file_hash(saved) != meta["files"]["ops.sqlite"]:
-            return None, "invalid previous fingerprint"
-        token = generation(db, live)
-        if fingerprint(live, saved) != meta["files"]["ops.sqlite"]:
-            return None, "OPS changed"
-        if token != generation(db, live):
-            return None, "OPS changed during comparison"
-        return (token, meta["files"]["ops.sqlite"]), "verified previous OPS"
-    except (OSError, KeyError, TypeError, ValueError, sqlite3.Error):
-        return None, "previous backup or comparison unavailable"
+def check_database(path):
+    with closing(connect(path, "ro")) as db:
+        require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "数据库完整性错误", 422)
+        require(not db.execute("PRAGMA foreign_key_check").fetchone(), "数据库外键错误", 422)
 
 
-def estimate(lab, ops, parent, reuse):
-    def size(path):
-        with closing(recovery.connect(path, "ro")) as db:
-            return (db.execute("PRAGMA page_count").fetchone()[0] *
-                    db.execute("PRAGMA page_size").fetchone()[0])
-
-    ops_db = ops / "ops.sqlite"
-    objects = sum((ops / "objects" / name).stat().st_size for name in recovery.object_names(ops_db))
-    fresh = size(lab) + objects
-    logical = fresh + size(ops_db)
-    additional = fresh if reuse else logical
-    free = shutil.disk_usage(parent).free
-    return dict(free=free, additional=additional, restore=logical,
-                sameVolumeMargin=free - additional - logical)
+def object_names(ops_db):
+    with closing(connect(ops_db, "ro")) as db:
+        names = [row[0] for row in db.execute("SELECT hash FROM objects ORDER BY hash")]
+    for name in names:
+        require(isinstance(name, str) and len(name) == 64 and all(c in "0123456789abcdef" for c in name),
+                "对象清单损坏", 422)
+    return names
 
 
-def check_space(lab, ops, parent, reuse):
-    space = estimate(lab, ops, parent, reuse)
-    print("RECOVERY_SPACE " + json.dumps(space), flush=True)
-    if space["free"] < space["additional"]:
-        raise OSError("Insufficient space for release backup. No switch attempted.")
-    if space["sameVolumeMargin"] < 0:
-        print("WARNING: use another private volume for the restore drill.", flush=True)
-    return space
+def verify(bundle):
+    require(not (bundle / "objects").is_symlink() and not (bundle / "manifest.json").is_symlink(),
+            "归档清单及对象目录不可为符号链接")
+    manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf8"))
+    require(manifest["schema"] == 1, "备份版本不受支持", 422)
+    for name in ("lab.sqlite", "ops.sqlite"):
+        path = bundle / name
+        require(not path.is_symlink() and file_hash(path) == manifest["files"].get(name), "数据库指纹错误", 422)
+        check_database(path)
+    names = object_names(bundle / "ops.sqlite")
+    require(names == manifest["objects"], "对象清单不完整", 422)
+    for name in names:
+        path = bundle / "objects" / name
+        require(not path.is_symlink() and file_hash(path) == name, "对象指纹错误", 422)
+    return manifest
 
 
-def linked_backup(lab, ops, target, prior, db, token):
-    live = ops / "ops.sqlite"
-    version, expected = token
-    with TemporaryDirectory(dir=target.parent) as directory:
-        stage = Path(directory) / "bundle"
-        (stage / "objects").mkdir(parents=True)
-        saved = prior / "ops.sqlite"
-        snapshot = stage / "ops.sqlite"
-        try:
-            os.link(saved, snapshot)
-        except OSError:
-            return "hard links unavailable"
-        if snapshot.samefile(live) or snapshot.samefile(lab) or not snapshot.samefile(saved):
-            raise RuntimeError("Unsafe OPS backup link")
-        # Match the writer lock order in operations.backup. No large hash scan under lock.
-        with closing(recovery.connect(lab, "rw")) as workspace, db:
-            workspace.execute("BEGIN IMMEDIATE")
-            db.execute("BEGIN IMMEDIATE")
-            if version != generation(db, live) or db.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
-                return "OPS changed before backup"
-            with closing(recovery.connect(lab, "ro")) as src, closing(sqlite3.connect(stage / "lab.sqlite")) as dst:
-                src.backup(dst)
-            names = recovery.object_names(live)
+def new_target(path):
+    require(not path.is_symlink(), "目标目录不能是符号链接")
+    path = path.resolve()
+    require(path.parent.is_dir() and not path.exists(), "需要已有父目录中的全新目标")
+    return path
+
+
+def backup(lab, ops_root, target):
+    target = new_target(target)
+    ops_db = ops_root / "ops.sqlite"
+    require(not lab.samefile(ops_db), "需要两个独立的数据库")
+    with closing(connect(ops_db, "ro")) as db:
+        object_bytes = db.execute("SELECT coalesce(sum(size),0) FROM objects").fetchone()[0]
+    needed = lab.stat().st_size + ops_db.stat().st_size + object_bytes
+    if shutil.disk_usage(target.parent).free < needed:
+        raise OSError("Insufficient space for the final legacy archive")
+    with TemporaryDirectory(dir=target.parent) as temp:
+        bundle = Path(temp) / "bundle"
+        (bundle / "objects").mkdir(parents=True)
+        with ExitStack() as locks:
+            for original in (lab, ops_db):
+                locked = locks.enter_context(closing(connect(original, "rw")))
+                locked.execute("BEGIN IMMEDIATE")
+            for original, name in ((lab, "lab.sqlite"), (ops_db, "ops.sqlite")):
+                with closing(connect(original, "ro")) as reader, closing(sqlite3.connect(bundle / name)) as dest:
+                    reader.backup(dest)
+            names = object_names(bundle / "ops.sqlite")
             for name in names:
-                source = ops / "objects" / name
-                if not source.is_file() or source.is_symlink():
-                    raise ValueError("Missing or unsafe OPS object")
-                shutil.copyfile(source, stage / "objects" / name)
+                source = ops_root / "objects" / name
+                require(source.is_file() and not source.is_symlink(), "对象缺失", 422)
+                shutil.copyfile(source, bundle / "objects" / name)
         manifest = {"schema": 1, "objects": names, "files": {
-            "lab.sqlite": recovery.file_hash(stage / "lab.sqlite"), "ops.sqlite": expected}}
-        (stage / "manifest.json").write_text(json.dumps(manifest), encoding="utf8")
-        recovery.verify(stage)
+            name: file_hash(bundle / name) for name in ("lab.sqlite", "ops.sqlite")}}
+        (bundle / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, ensure_ascii=False, separators=(",", ":")), encoding="utf8")
+        verify(bundle)
+        os.rename(bundle, target)
+        return manifest
+
+
+def restore(bundle, target):
+    target = new_target(target)
+    with TemporaryDirectory(dir=target.parent) as temp:
+        stage = Path(temp) / "restored"
+        ops = stage / "ops"
+        ops.mkdir(parents=True)
+        verify(bundle)
+        # Verify private staged copies before materializing the two data domains.
+        copy = Path(temp) / "verified"
+        shutil.copytree(bundle, copy, symlinks=True)
+        manifest = verify(copy)
+        os.rename(copy / "lab.sqlite", stage / "lab.sqlite")
+        os.rename(copy / "ops.sqlite", ops / "ops.sqlite")
+        os.rename(copy / "objects", ops / "objects")
+        with closing(connect(ops / "ops.sqlite", "rw")) as db, db:
+            db.execute("DELETE FROM grants")
+            db.execute("UPDATE active SET acl_rev=acl_rev+1")
+            db.execute("INSERT INTO audit(action,subject) VALUES('restore','access-reset')")
+        check_database(ops / "ops.sqlite")
         os.rename(stage, target)
-    return None
-
-
-def create(lab, ops, job):
-    job = job.resolve()
-    target = recovery.new_target(job / "lab-ops-recovery")
-    if lab.samefile(ops / "ops.sqlite"):
-        raise ValueError("LAB and OPS must be separate databases")
-    reason = "non-display release"
-    prior = None
-    if display_only(job / "previous-app", job / "candidate-app"):
-        prior = previous_bundle(job)
-        with closing(recovery.connect(ops / "ops.sqlite", "rw")) as db:
-            token, reason = probe(db, ops / "ops.sqlite", prior)
-            if token:
-                space = check_space(lab, ops, job, True)
-                reason = linked_backup(lab, ops, target, prior, db, token)
-    if reason:
-        space = check_space(lab, ops, job, False)
-        recovery.backup(lab, ops, target)
-    result = dict(mode="full" if reason else "reuse-ops", reason=reason or "same OPS and runtime",
-                  source=None if reason else prior.parent.name, space=space,
-                  manifestSha256=recovery.file_hash(target / "manifest.json"))
-    (job / "recovery-plan.json").write_text(json.dumps(result, indent=2), encoding="utf8")
-    print("RELEASE_RECOVERY " + json.dumps(result), flush=True)
-    return result
+        return {"objects": len(manifest["objects"]), "access": "reset"}
 
 
 if __name__ == "__main__":
-    create(*map(Path, sys.argv[2:]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    cmds = parser.add_subparsers(dest="cmd", required=True)
+    make = cmds.add_parser("backup")
+    make.add_argument("lab", type=Path)
+    make.add_argument("ops", type=Path)
+    make.add_argument("target", type=Path)
+    unpack = cmds.add_parser("restore")
+    unpack.add_argument("bundle", type=Path)
+    unpack.add_argument("target", type=Path)
+    args = parser.parse_args()
+    if args.cmd == "backup":
+        backup(args.lab, args.ops, args.target)
+    else:
+        restore(args.bundle, args.target)
