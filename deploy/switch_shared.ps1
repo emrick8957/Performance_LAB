@@ -222,9 +222,8 @@ $originalWorkspace = if ($oldApi) {
 }
 
 if ($candidateOps -or $previousOps) {
-    $backupCode = 'import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);from operations.backup import backup;backup(*map(Path,sys.argv[2:]))'
     $backupSource = if ($candidateOps) { $prepared } else { $previous }
-    & $python -B -X utf8 -c $backupCode $backupSource $db $opsProfile.root (Join-Path $jobRoot 'lab-ops-recovery')
+    & $python -B -X utf8 (Join-Path $PSScriptRoot 'release_recovery.py') $backupSource $db $opsProfile.root $jobRoot
     if ($LASTEXITCODE) { throw 'Consistent LAB/OPS/files backup or integrity verification failed.' }
 }
 

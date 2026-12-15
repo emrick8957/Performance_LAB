@@ -145,7 +145,7 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
         if has_pa:
             for script in ("test_pa_algorithm.js", "test_pa_contracts.js"):
                 run_command([config.node, tree / "qa" / script], log, cwd=tree)
-        for script in ("test_shared_store.py", "test_baseline_governance.py"):
+        for script in ("test_shared_store.py", "test_baseline_governance.py", "test_release_recovery.py"):
             unit = tree / "qa" / script
             if unit.is_file() or script == "test_shared_store.py":
                 run_command([config.qa_python, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, unit],
@@ -155,8 +155,8 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                    "LAB_QA_CADDY": str(config.install / "runtime" / "caddy.exe"),
                    "PYTHONPATH": str(tree)}
             for script in ("test_shared_web.py", "test_workload_catalog.py", "test_prefix_ratio.py",
-                           "test_baseline_query_fields.py", "test_token_filters.py", "test_ordinary_compare.py",
-                           "test_dual_path_compare.py", "test_baseline_browser.py"):
+                           "test_baseline_query_fields.py", "test_report_charts.py", "test_token_filters.py",
+                           "test_ordinary_compare.py", "test_dual_path_compare.py", "test_baseline_browser.py"):
                 path = tree / "qa" / script
                 if path.is_file() or script == "test_shared_web.py":
                     run_command([interpreter, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, path],
