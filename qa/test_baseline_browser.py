@@ -91,6 +91,45 @@ def main():
                 && DB.baselineGovernance.active.length===1;}
               finally {Storage.prototype.setItem=original;}
             }""")
+            # A later lock holder can have an older renderer-local snapshot.
+            # Exercise that condition deterministically without changing the live key.
+            assert b.evaluate("""async () => {
+              const real = Storage.prototype.getItem, initial = real.call(localStorage,BASELINE_STORAGE);
+              const previous = DB.baselineGovernance;
+              const request = {operation:'publish',runIds:['C']};
+              delete DB.baselineGovernance;
+              Storage.prototype.getItem = function(k) {return k===BASELINE_STORAGE?null:real.call(this,k)};
+              try {
+                await baselineOfflineCommit({...request,requestId:crypto.randomUUID(),
+                  choices:[{runId:'C',expectedReleaseId:null}]},baselineOfflinePlan(request));
+                return false;
+              } catch(error) {
+                return error.message==='另一窗口已更新，请重新确认' &&
+                  real.call(localStorage,BASELINE_STORAGE)===initial;
+              } finally {
+                Storage.prototype.getItem = real;
+                DB.baselineGovernance = previous;
+              }
+            }""")
+            # An aborted revision transaction must not leave a new local baseline behind.
+            assert a.evaluate("""async () => {
+              const put=IDBObjectStore.prototype.put, before=localStorage.getItem(BASELINE_STORAGE);
+              const request={operation:'publish',runIds:['C']}, preview=baselineOfflinePlan(request);
+              IDBObjectStore.prototype.put=function(...args){
+                const result=put.apply(this,args);
+                if(this.name==='guard')this.transaction.abort();
+                return result;
+              };
+              try {
+                await baselineOfflineCommit({...request,requestId:crypto.randomUUID(),
+                  choices:[{runId:'C',expectedReleaseId:null}]},preview);
+                return false;
+              } catch(error) {
+                return error.message.includes('无法核对基线版本') &&
+                  before===localStorage.getItem(BASELINE_STORAGE) && DB.baselineGovernance.active.length===1;
+              } finally { IDBObjectStore.prototype.put=put; }
+            }""")
+            print("PASS offline revision guard rejects stale reads and rolls back aborted writes")
             admin=context.new_page()
             admin.goto(origin+"/admin.html")
             assert admin.evaluate("""async () => {

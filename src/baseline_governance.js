@@ -16,9 +16,79 @@ function baselineReadOffline() {
   return state;
 }
 
+// A Web Lock serializes callbacks, but a second renderer can still see an older
+// localStorage snapshot when it acquires the lock. Keep just the last revision
+// in IndexedDB. No Run, workspace or baseline data leaves localStorage.
+function baselineGuardOfflineWrite(callback) {
+  return new Promise((resolve, reject) => {
+    const unavailable = () => Error('浏览器无法核对基线版本，请检查本机存储后再试');
+    let blocked = false;
+    const open = indexedDB.open(baselineLock, 1);
+    open.onblocked = () => { blocked = true; reject(unavailable()); };
+    open.onupgradeneeded = () => open.result.createObjectStore('guard');
+    open.onerror = () => reject(unavailable());
+    open.onsuccess = () => {
+      const db = open.result;
+      if (blocked) { db.close(); return; }
+      let tx, result, error, before, written, workspace, savedWorkspace;
+      try {
+        tx = db.transaction('guard', 'readwrite');
+        const guard = tx.objectStore('guard');
+        const read = guard.get('revision');
+        read.onsuccess = () => {
+          try {
+            before = localStorage.getItem(BASELINE_STORAGE);
+            const revision = before === null ? 0 : JSON.parse(before).revision;
+            if (!Number.isSafeInteger(revision) || revision < 0) throw unavailable();
+            if ((read.result ?? 0) > revision) throw Error('另一窗口已更新，请重新确认');
+            // All offline writers are synchronous. Hold the lock until the
+            // revision is visible to the next transaction, including on restore.
+            workspace = localStorage.getItem(STORAGE);
+            result = callback();
+            const after = localStorage.getItem(BASELINE_STORAGE);
+            if (after !== before && after !== null) {
+              written = after;
+              savedWorkspace = localStorage.getItem(STORAGE);
+              guard.put(JSON.parse(after).revision, 'revision');
+            }
+          } catch (e) {
+            error = e;
+            tx.abort();
+          }
+        };
+        tx.oncomplete = () => resolve(result);
+        tx.onabort = () => {
+          try {
+            if (written !== undefined && localStorage.getItem(BASELINE_STORAGE) === written) {
+              if (before === null) localStorage.removeItem(BASELINE_STORAGE);
+              else localStorage.setItem(BASELINE_STORAGE, before);
+              if (workspace !== savedWorkspace && localStorage.getItem(STORAGE) === savedWorkspace) {
+                if (workspace === null) localStorage.removeItem(STORAGE);
+                else localStorage.setItem(STORAGE, workspace);
+                lcSync(workspace);
+              }
+              if (before === null) delete DB.baselineGovernance;
+              else baselineUseOfflineStore();
+              updateHistory();
+              render();
+            }
+          } finally {
+            reject(error || unavailable());
+          }
+        };
+      } catch {
+        reject(unavailable());
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+
 function baselineWithLock(callback) {
   if (!navigator.locks) throw Error('基线写入需要支持同源锁的本机 HTTP 浏览器');
-  return navigator.locks.request(baselineLock, callback);
+  if (!globalThis.indexedDB) throw Error('请允许浏览器使用本机存储，再提交基线');
+  return navigator.locks.request(baselineLock, () => baselineGuardOfflineWrite(callback));
 }
 
 function baselineRunConfig(run, db = DB) {
@@ -241,6 +311,7 @@ async function baselineRestoreOffline(data) {
   const incoming = data.baselineGovernance, current = baselineReadOffline();
   if (!incoming && !current && !DB.baselineGovernance) {
     return baselineWithLock(() => lcTransaction(() => {
+      if (baselineReadOffline()) throw Error('另一窗口已更新，请重新确认');
       DB = migrate8(data);
       DB.imports ??= [];
       W = DB.draft || defaultDraft();
