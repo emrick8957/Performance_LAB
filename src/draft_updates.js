@@ -153,6 +153,17 @@ function planPreview(force){
   const full=force||base.suite!==next.suite||base.mode!==next.mode||
     (next.mode==='slo'&&base.searchAxis!==next.searchAxis);
   const unifiedScan=next.suite==='Unified'&&next.mode==='slo';
+  const pathOnly=!full&&base.caseListState==='inherited'&&
+    Object.keys(current.pendingPlan?.before||{}).join('|')==='paths';
+  if(pathOnly&&wlInvalidCases(next,true).length&&!wlInvalidCases(next).length){
+    if(!next.paths.length)throw Error('至少选择一条测试路径');
+    try{
+      W=next;
+      const issue=firstDraftMaxPlanIssue106();
+      if(issue)throw Error(issue);
+    }finally{W=current;}
+    return {next,impact:{kept:next.rows.length,updated:0,removed:0,added:0,lines:[]},missing:[]};
+  }
   let previousScope;
   try{
     if(unifiedScan&&!full){

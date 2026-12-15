@@ -155,9 +155,15 @@ def build_rollback(git, tree, data, log):
 def test_rollback(interpreter, tree, rollback, env, log):
     for script, args in (("test_w07_defaults.py", []), ("test_w07_rollback.py", [rollback]),
                          ("test_draft_updates.py", []), ("test_draft_updates.py", ["--shared"]),
-                         ("test_scan_guard.py", [rollback])):
+                         ("test_scan_guard.py", [rollback]), ("test_workload_rollback.py", [rollback])):
         run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree,
                      tree / "qa" / script, *args], log, cwd=tree, env=env, timeout=300)
+
+
+def test_workload_release(interpreter, tree, env, log):
+    for script in ("test_workload_management.py", "test_workload_retest.py"):
+        run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree,
+                     tree / "qa" / script], log, cwd=tree, env=env, timeout=240)
 
 
 def run_pipeline(config, git, revision, profile, deploy, log, stage):
@@ -231,6 +237,7 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                 if path.is_file() or script in ("test_shared_web.py", "test_nav_first_render.py"):
                     run_command([interpreter, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, path],
                                 log, cwd=tree, env=env, timeout=160)
+            test_workload_release(interpreter, tree, env, log)
             if has_pa:
                 for script in ("test_pa_projection.py", "test_pa_browser.py"):
                     run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, tree / "qa" / script],

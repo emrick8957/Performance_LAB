@@ -146,8 +146,6 @@ function formalValidation(rows,profile){
       if(legacy.length===rows.length&&!profile.scanRequirements)v.errors.push(...scanCoverageErrors(rows,profile));
     }
     if(v.pending.length)v.errors.push('正式生成前请补齐执行参数。'+v.pending[0]);
-    if(rows.some(r=>r.workloadId==='W07'&&!r.inheritGroup)&&workloadCatalogView().disabled.has('W07'))
-      v.errors.push('W07 已停用，不能新建或重新生成');
   }
   return v;
 }
@@ -303,7 +301,7 @@ function setDraftRows(rows){
 }
 
 function generateDraftRows(){
-  if(wlInvalidCases().length){toast('请先核对失效的负载');return false;}
+  if(wlInvalidCases(W,true).length){toast('请先移除停用或失效的评价点再生成');return false;}
   if(maxPurpose106(W)==='probe'){toast('历史探索套仅供追溯，请另建测试套');return false;}
   if(!W.paths.length){toast('至少选择一条测试路径');return false;}
   if(!selectedBase().length){toast('请先选定标准用例');return false;}

@@ -108,8 +108,14 @@ def verify(browser, rollback, store):
         assert pending and get('W.rows.length===3')
         active = 1
         page.reload()
-        assert '新版' in loc('#content').inner_text() and not loc('#content [data-v6=next]').count()
-        get('()=>{nextStep();stepMove(5)}')
+        assert get('W.pendingPlan') == pending
+        get('stepMove(5)')
+        if loc('#content [data-v6=next]').count():
+            # A rollback with the draft preview can still read and preview the plan.
+            hit('next')
+            assert button('regen-now').is_visible()
+        else:
+            assert '新版' in loc('#content').inner_text()
         assert get('W.step===4&&!profileFromDraft().pendingPlan&&!profileFromDraft().editedFields')
         assert get('formalValidation(W.rows,W).errors.length>0')
         active = 0

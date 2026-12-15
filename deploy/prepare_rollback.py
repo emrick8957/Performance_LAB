@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 from release_console import GitWorkspace
 from release_pipeline import (build_rollback, extract_commit, extract_inputs, run_command,
-                              test_rollback, wait_for_staged_files)
+                              test_rollback, test_workload_release, wait_for_staged_files)
 
 
 FILES = ("serve_shared.py", "shared_store.py", "requirements-shared.txt", "dist/index.html",
@@ -45,8 +45,9 @@ def prepare(repo, install, data, browser, log):
                          "--data-dir", inputs], log, cwd=tree)
             wait_for_staged_files([tree / name for name in FILES], log)
         rollback = build_rollback(git, tree, inputs, log)
-        test_rollback(sys.executable, tree, rollback,
-                      {**os.environ, "PLAYWRIGHT_CHROMIUM_EXECUTABLE": str(browser)}, log)
+        env = {**os.environ, "PLAYWRIGHT_CHROMIUM_EXECUTABLE": str(browser)}
+        test_rollback(sys.executable, tree, rollback, env, log)
+        test_workload_release(sys.executable, tree, env, log)
         result = dict(target=revision, state="passed", candidate=hashes(tree),
                       files=hashes(rollback), **pin)
         with TemporaryDirectory(dir=parent) as stage:

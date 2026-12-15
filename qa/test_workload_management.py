@@ -283,7 +283,38 @@ def check(context, base, admin_url, store, screens):
         state['suites'][-1]['rows'][0].update(case_id='C17',workloadId='W09')
         reject(lambda:store.save(snap['revision'],state,admin=True))
         assert store.get(admin=True)==snap
+    admin.reload()
+    admin.once('dialog',lambda d:d.accept())
+    click('disable','W08')
+    editor.goto(base+'/?view=suites')
+    parent=next(s for s in frozen if s['route']=='ASCEND_NATIVE')
+    wizard(editor,'clone-suite',parent['id'])
+    confirm=editor.locator('#overlay.open #drawerfoot [data-v6=commit-plan]')
+    if confirm.is_visible():
+        confirm.click()
+    assert editor.evaluate('W.step===5 && wlInvalidCases().length===0')
+    inherited=editor.evaluate('W.rows')
+    wizard(editor,'jump',4)
+    wizard(editor,'regen')
+    assert '停用' in editor.locator('#toast').inner_text()
+    assert editor.evaluate('W.rows')==inherited
+    editor.locator('[data-v6c=path][data-key=MA_SERVICE]').check()
+    wizard(editor,'next')
+    assert editor.evaluate('W.step===5 && W.paths.includes("MA_SERVICE")')
+    assert editor.evaluate('W.rows')==inherited
+    wizard(editor,'next')
+    wizard(editor,'next')
+    wizard(editor,'create-suite')
+    assert editor.evaluate('W.generated.length')==2,editor.locator('#toast').inner_text()
+    if store:
+        snap=store.get(admin=True)
+        state=deepcopy(snap['workspace'])
+        copy=next(s for s in state['suites'] if s.get('copyOf')==parent['id'])
+        copy['rows'][0]['data_num']+=1
+        reject(lambda:store.save(snap['revision'],state,admin=True))
+        assert store.get(admin=True)==snap
     assert not errors,errors
+    print('PASS disabled load copy preserves frozen rows and path changes, explicit rebuild and altered rows refused')
     print('PASS frozen suites, delete protection, conflict, rollback, tombstones and monotonic IDs')
 
 

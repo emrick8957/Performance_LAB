@@ -330,13 +330,39 @@ function wlSaveOrder(view){
     window.open(target.href,'_blank','noopener');
   }
 }
-function wlInvalidCases(){
-  if(W.suite!=='Unified'||W.generated.length)return [];
-  const disabled=workloadCatalogView().disabled;
-  return W.selected.filter(id=>{const item=catalogCase(id);return !item||disabled.has(workloadKey(item));});
+function wlFrozenSource(row, sources, parent){
+  const source=row.pressureSource;
+  if(!source||!parent||source.suiteId!==parent.id||source.version!==parent.version)return false;
+  const original=sources.get(source.runName);
+  if(!original||original.case_id!==row.case_id)return false;
+  if(row.inheritGroup){
+    return row.inheritGroup===original.searchGroup&&
+      (source.kind==='followup'||source.kind==='retest');
+  }
+  const fields=[...CONF_FIELDS.slice(1).filter(key=>key!=='prefix_ratio'),'source_id','workloadId','workloadRevision',
+    'phase','evaluationTargets','ttft','tpot','maxSequence','scanAxis','scanPlan'];
+  return source.kind==='copy'&&row.prefix_ratio===frozenPrefixRatio(parent,original)&&
+    fields.every(key=>JSON.stringify(canonical105(row[key]??null))===JSON.stringify(canonical105(original[key]??null)));
+}
+
+function wlInvalidCases(draft=W, fresh=false){
+  if(draft.suite!=='Unified'||draft.generated.length)return [];
+  const {state,disabled}=workloadCatalogView();
+  const deleted=new Set(state.deletedIds||[]);
+  const parent=draft.copyOf&&suiteOf(draft.copyOf);
+  const sources=new Map((parent?.standard===draft.suite?parent.rows:[]).map(r=>[r.name,r]));
+  return draft.selected.filter(id=>{
+    const point=catalogCase(id);
+    if(!point)return true;
+    const workload=workloadKey(point);
+    if(!disabled.has(workload))return false;
+    if(fresh||deleted.has(workload))return true;
+    const rows=draft.rows.filter(r=>r.case_id===id||r.evaluationTargets?.some(t=>t.case_id===id));
+    return !rows.length||rows.some(r=>!wlFrozenSource(r,sources,parent));
+  });
 }
 function wlDraftNotice(){
   const ids=wlInvalidCases();
   return ids.length?note('草稿中有已停用、删除或无法定位的评价点：'+esc(ids.join('、'))+
-    '。请核对后再继续。 '+b6('移除失效项','remove-invalid-loads'),'warning'):'';
+    '。停用负载仅可按原冻结条件复制或同组续测。请核对后再继续。 '+b6('移除失效项','remove-invalid-loads'),'warning'):'';
 }

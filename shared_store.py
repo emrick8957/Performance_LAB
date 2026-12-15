@@ -56,6 +56,7 @@ def records(workspace, key):
 WORKLOAD_PHASE_CASES = {"完整PD": ("C", "C"), "纯P": ("P",), "纯D": ("D", "D")}
 BUILTIN_WORKLOADS = {f"W{n:02d}" for n in range(1, 8)}
 BUILTIN_CASE_LIMIT = {"C":14, "P":7, "D":10}
+WORKLOAD_CATALOG_READ_ONLY = False
 
 
 def validate_dynamic_defaults(catalog):
@@ -221,8 +222,6 @@ def check_frozen_design(suite, workspace, previous):
         if row.get("case_id") in MAX_CASES or row.get("maxSequence") or row.get("workloadId") == "W07":
             check_longest_plan(suite,row)
             catalog = workspace.get("workloadCatalog", {})
-            if "W07" in catalog.get("disabled", []) and not row.get("inheritGroup"):
-                raise InvalidWorkspace("W07 已停用")
             if source is not None:
                 rev = row.get("defaultRevision")
                 history = catalog.get("dynamicDefaults", [])
@@ -381,9 +380,59 @@ def workspace_workloads(workspace, index, include_draft=False):
     return found
 
 
+# The copied row may receive a new execution identifier. The workload, targets
+# and executable conditions come from the cited frozen row.
+FROZEN_COPY_FIELDS = (
+    "case_id", "source_id", "workloadId", "workloadRevision", "phase", "evaluationTargets",
+    "input_len", "output_len", "data_num", "concurrency", "request_rate", "prefix_num",
+    "dataset_type", "seed", "dp", "repeat", "prefix_test", "enable_think", "ttft", "tpot",
+    "maxSequence", "scanAxis", "scanPlan",
+)
+
+
+def check_workload_availability(suite, workspace, prior_workspace, before, index, unavailable):
+    if not unavailable:
+        return
+    standard = suite.get("standard")
+    deleted = set(workspace.get("workloadCatalog", {}).get("deletedIds", []))
+    parent_id = suite.get("copyOf")
+    parent = before.get(parent_id) if isinstance(parent_id, str) else None
+    sources = ({c["name"]: c for c in compatible_frozen(parent)["rows"] if isinstance(c.get("name"), str)}
+               if parent and parent.get("standard") == standard else {})
+    allowed = set()
+    copied = set()
+    for row in suite["rows"]:
+        refs = referenced_workloads({"standard": standard, "row": row}, index) & unavailable
+        if not refs:
+            continue
+        pressure = row.get("pressureSource")
+        source = pressure if isinstance(pressure, dict) else {}
+        name = source.get("runName")
+        original = sources.get(name) if isinstance(name, str) else None
+        if (refs & deleted or original is None or source.get("suiteId") != parent["id"]
+                or source.get("version") != parent["version"]
+                or not refs <= referenced_workloads({"standard": standard, "row": original}, index)):
+            raise InvalidWorkspace("负载已停用或删除，须核对原冻结用例")
+        if not row.get("inheritGroup"):
+            ratio = governance.evidence_prefix(prior_workspace, parent, original, {})
+            if (source.get("kind") != "copy" or name in copied
+                    or any(row.get(k) != original.get(k) for k in FROZEN_COPY_FIELDS)
+                    or row.get("prefix_ratio") != ratio):
+                raise InvalidWorkspace("停用负载仅可按原冻结条件复制")
+            copied.add(name)
+        elif suite["profile"].get("mode") != "slo":
+            raise InvalidWorkspace("停用负载仅可按原组开展补测或复测")
+        # check_frozen_design subsequently verifies the parent group and levels.
+        allowed.update(refs)
+    if referenced_workloads({"standard": standard, "profile": suite["profile"]}, index) & (unavailable - allowed):
+        raise InvalidWorkspace("负载已停用或删除，请重新核对标准用例")
+
+
 def guard_workload_directory(previous, submitted, admin, restore=False):
     """Called under BEGIN IMMEDIATE, before any submitted removal can hide evidence."""
     old, new = (s.get("workloadCatalog", {}) for s in (previous, submitted))
+    if WORKLOAD_CATALOG_READ_ONLY and (old != new or previous.get(PRESSURE_CATALOG) != submitted.get(PRESSURE_CATALOG)):
+        raise ForbiddenChange("兼容回退期间基础负载库和默认压力仅可查看")
     if not admin and old != new:
         raise ForbiddenChange("基础负载库仅可从管理员入口修改")
     before, after = old.get("definitions", []), new.get("definitions", [])
@@ -1046,9 +1095,7 @@ class WorkspaceStore:
                         continue
                     if prior and all(suite.get(k) == prior.get(k) for k in ("profile","rows","route","standard","version")):
                         continue
-                    if unavailable and referenced_workloads({"standard": suite.get("standard"), "rows": suite["rows"],
-                                                            "profile": suite["profile"]}, index) & unavailable:
-                        raise InvalidWorkspace("负载已停用或删除，请重新核对标准用例")
+                    check_workload_availability(suite, submitted, previous, before, index, unavailable)
                     if any(k in (suite.get("profile") or {}) for k in ("pendingPlan", "editedFields")):
                         raise InvalidWorkspace("运行计划尚未确认，请刷新工作台后核对草稿")
                     if (suite.get("standard") == "Unified" or any(r.get("sloSource") or r.get("maxSequence")
