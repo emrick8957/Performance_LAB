@@ -109,6 +109,35 @@ class SharedTest(unittest.TestCase):
         self.assertIn(self.store.get()["workspace"]["suites"][0]["remark"], {"A", "B"})
         self.assertEqual(self.store.get()["revision"], 2)
 
+    def test_report_alias_conflict_is_atomic_and_historical_runs_are_preserved(self):
+        state = deepcopy(self.state['workspace'])
+        add_run(state)
+        record = state['results'][0]
+        for key, a, column, b in [
+            ('total_req', 128, '总请求数（个）', 100), ('max_concurrency', 32, '最大并发数(个)', 10),
+            ('actual_input', 128, '平均输入(Token)', 127), ('actual_output', 64, '平均输出', 128),
+            ('request_rate', 0, '请求速率', 1), ('prefix_num', 0, '公共前缀数量', 2),
+            ('actual_prefix_ratio', 0, '实测公共前缀比例', .3),
+            ('test_suite_id', 'A', '测试套ID', 'B'), ('route', 'MA', '测试路径', '昇腾'),
+            ('success_rate', .9, '请求成功率(%)', 95),
+        ]:
+            for raw in ({key:a, column:b}, {column:b, key:a}):
+                record['raw'] = raw
+                for role in ({}, {'admin':True}, {'publisher':True}):
+                    with self.assertRaisesRegex(InvalidWorkspace, '同义列冲突'):
+                        self.store.save(1, deepcopy(state), **role)
+        self.assertEqual(self.store.get(admin=True), self.state)
+        legacy = WorkspaceStore(self.root / 'legacy.sqlite')
+        legacy.save(0, state, admin=True, seed=True)
+        note = legacy.get()['workspace']
+        note['suites'][0]['remark'] = 'notes only'
+        legacy.save(1, note)
+        self.assertEqual(legacy.get()['workspace']['results'][0]['raw'], record['raw'])
+        record['raw'] = {'total_req': '1,024', '总请求数(个)': 1024, '请求速率': 0,
+                         'request_rate': '', '请求成功率(%)': 95, 'success_rate': .95,
+                         'route':'ASCEND_NATIVE', '测试路径':'昇腾', '平均输入':None, 'actual_input':0}
+        self.assertEqual(self.store.save(1, state)['revision'], 2)
+
     def test_unpublished_import_and_retry(self):
         state = deepcopy(self.state["workspace"])
         add_run(state)

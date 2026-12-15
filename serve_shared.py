@@ -174,6 +174,9 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
                 "结果导出表仅供查阅，请使用现场回填文件": ("FILE_INVALID", "结果导出表仅供查阅。", "请使用现场回填文件。"),
             }
             default = ("INVALID_INPUT", "未能处理当前内容。", "请核对所选记录和必填项，仍有问题请联系管理员。")
+            if str(error).startswith("结果报告同义列冲突"):
+                default = ("IMPORT_COLUMN_CONFLICT", "同一字段的多个报告列数值冲突，未保存。",
+                           "请刷新工作台并检查导入预览，核对原报告后重试。")
             return reply(start, "400 Bad Request", workspace_problem(*messages.get(str(error), default)), method)
         except (sqlite3.Error, OSError, RuntimeError):
             return reply(start, "503 Service Unavailable", workspace_problem(

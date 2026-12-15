@@ -51,11 +51,8 @@ function compareValue(value) {
 }
 
 const BASELINE_LOAD_LABELS = {rate: M8.request_rate.header, prefixCount: '前缀数量'};
-const BASELINE_RATE_HEADERS = new Set([
-  'request_rate', 'request-rate', 'request_rate(req/s)', 'request-rate(req/s)',
-  '请求速率', '请求频率', '请求速率(req/s)', '请求频率(req/s)'
-]);
-const BASELINE_COUNT_HEADERS = new Set(['prefix_num', '前缀数量', '公共前缀数量', '前缀数量(组)', '公共前缀数量(组)']);
+const BASELINE_RATE_HEADERS = new Set(alias.request_rate.map(normHeader8));
+const BASELINE_COUNT_HEADERS = new Set(['prefix_num', ...alias.prefix_num].map(normHeader8));
 const baselineLoadText = value => String(value ?? '').trim();
 
 function baselineLoadValue(input, source, detail, integer = false) {
@@ -129,6 +126,8 @@ function baselineLoadEvidence(fact, run, suite, snapshots, fingerprints, sourceF
   const unresolved = detail => ({rate: unavailable(detail), prefixCount: unavailable(detail)});
   if (!run || !suite) return unresolved('缺少唯一关联的活动 Run 或测试套');
   const raw = run.raw || {};
+  const groups = reportColumnGroups(raw);
+  if (reportIdentityKeys.some(k=>groups.get(k)?.conflict)) return unresolved('报告关联字段冲突');
   const reportedSuite = baselineLoadText(lookup(raw, 'suite_id'));
   const reportedPath = baselineLoadText(lookup(raw, 'profile_route'));
   if ((fact.r.__suite && fact.r.__suite !== suite.id) ||

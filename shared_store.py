@@ -587,6 +587,102 @@ def check_editor_suites(before, after):
             raise InvalidWorkspace("修订快照与上一版本不一致")
 
 
+# Normalized import headers. Browser parity is checked against METRICS8 and
+# the template aliases in qa/test_report_aliases.py. Never scan historical rows
+# during startup, restore, note edits or baseline governance.
+REPORT_ALIASES = {
+    "scene": "场景",
+    "product_combination": "产品组合 产品形态",
+    "name": "runtime_name case_name 用例名称 测试用例 运行名称",
+    "case_id": "caseid case 评价点 标准评价点",
+    "run_id": "runid 独立执行id",
+    "source_key": "sourcekey 来源键",
+    "suite_id": "test_suite_id testsuiteid 测试套id",
+    "profile_route": "route 测试路径 path",
+    "model": "model_name 模型 模型名称",
+    "device": "设备 设备型号",
+    "version": "engine_version 引擎版本 版本",
+    "quant": "quantization 数据格式 量化",
+    "actual_input": "actual_input_avg ais_input_tokens_avg input_len 平均输入 实测平均输入 平均输入(token)",
+    "actual_output": "actual_output_avg ais_output_tokens_avg output_len 平均输出 实测平均输出 平均输出(token)",
+    "total_req": "ais_total_requests 总请求数 总请求数(个)",
+    "max_concurrency": "ais_max_concurrency 最大并发数 最大并发 最大并发数(个)",
+    "system_concurrency": "concurrency ais_concurrency 系统并发数 系统并发数(个)",
+    "request_rate": "request-rate 请求速率 请求速率(req/s) request_rate(req/s) request-rate(req/s) 请求频率 请求频率(req/s)",
+    "ttft_avg": "ttftavg ais_ttft_avg ttft_avg_ms ttft平均(ms) ttft均值(ms) ttft平均",
+    "ttft_p90": "ttftp90 ais_ttft_p90 ttft_p90_ms ttftp90(ms)",
+    "tpot_avg": "tpotavg ais_tpot_avg tpot_avg_ms tpot平均(ms) tpot均值(ms) tpot平均",
+    "tpot_p90": "tpotp90 ais_tpot_p90 tpot_p90_ms tpotp90(ms)",
+    "input_tps": "input_token_throughput ais_input_token_throughput 输入吞吐(tps) 输入吞吐",
+    "output_tps": "output_token_throughput ais_output_token_throughput 输出吞吐(tps) 输出吞吐",
+    "total_tps": "total_token_throughput ais_total_token_throughput e2e吞吐(tps) e2e吞吐",
+    "qps": "ais_request_throughput request_throughput qps(req/s)",
+    "e2e": "e2e_time benchmark_duration_s e2e时间(s) e2e时间",
+    "success_rate": "成功率 请求成功率(%) 请求成功率 成功率(0~1) 请求成功率(0~1)",
+    "joint_slo_rate": "联合slo达标率 联合slo达标率(%) 联合slo达标率(0~1)",
+    "actual_cache_rate": "实际缓存复用率 实际缓存复用率(%) 实际复用率(0~1) 实际缓存复用率(0~1)",
+    "input_token_throughput_avg": "单请求平均输入吞吐(tps) 单请求平均输入吞吐 ais_input_token_throughput_avg",
+    "output_token_throughput_avg": "单请求平均输出吞吐(tps) 单请求平均输出吞吐 ais_output_token_throughput_avg outputtokenthroughputavg outputtokenthroughput/average",
+    "prefill_token_throughput": "prefill阶段token吞吐率(tps) prefill阶段token吞吐率 ais_prefill_token_throughput prefilltokenthroughput prefilltokenthroughput(tps)",
+    "input_tps_per_card": "单卡输入吞吐(tps/card) 单卡输入吞吐 单卡输入吞吐(tps) per_card_input_tps input_token_throughput_per_card",
+    "output_tps_per_card": "单卡输出吞吐(tps/card) 单卡输出吞吐 单卡输出吞吐(tps) per_card_output_tps output_token_throughput_per_card",
+    "e2e_tps_per_card": "单卡e2e吞吐(tps/card) 单卡e2e吞吐 单卡e2e吞吐(tps) per_card_e2e_tps total_token_throughput_per_card",
+    "prefix_num": "前缀数量 公共前缀数量 前缀数量(组) 公共前缀数量(组)",
+    "actual_prefix_ratio": "实测公共前缀比例 实测公共前缀比例(0-1)",
+}
+REPORT_HEADERS = {h: key for key, names in REPORT_ALIASES.items() for h in [key, *names.split()]}
+REPORT_IDENTIFIERS = {"name", "case_id", "suite_id", "profile_route", "run_id", "source_key",
+                      "model", "device", "version", "quant", "scene", "product_combination"}
+
+
+def check_report_columns(raw):
+    if not isinstance(raw, dict):
+        return
+    seen = {}
+    for header, value in raw.items():
+        if value is None or not str(value).strip():
+            continue
+        name = "".join(header.split()).replace("（", "(").replace("）", ")").lower()
+        key = REPORT_HEADERS.get(name)
+        if key is None:
+            continue
+        text = str(value).strip()
+        if key in REPORT_IDENTIFIERS:
+            normalized = ({"昇腾": "ASCEND_NATIVE", "MA": "MA_SERVICE"}.get(text, text)
+                          if key == "profile_route" else text)
+        elif text.lower() in {"—", "-", "/", "\\", "null", "nan", "未知", "未采集", "待绑定"}:
+            continue
+        elif text.lower() in {"不适用", "n/a", "na", "纯p不涉及", "纯d不涉及"}:
+            normalized = "不适用"
+        else:
+            percent = text.endswith("%") or (key in {"success_rate", "joint_slo_rate", "actual_cache_rate"}
+                                             and name.endswith("(%)"))
+            number = text.removesuffix("%").replace(",", "")
+            try:
+                normalized = float(number) / (100 if percent else 1)
+            except (ValueError, OverflowError):
+                normalized = text
+        prior, column = seen.setdefault(key, (normalized, header))
+        if prior != normalized:
+            raise InvalidWorkspace(f"结果报告同义列冲突（{column}、{header}），请核对原报告")
+
+
+def check_new_reports(previous, submitted):
+    existing = records(previous, "results")
+    # A restored historical run may predate alias validation.
+    archived = {}
+    for entry in previous.get("trash", []):
+        payload = entry.get("payload") or {}
+        for run in [payload.get("run"), *(payload.get("runs") or [])]:
+            if isinstance(run, dict):
+                archived[run.get("id")] = run
+    for run in submitted["results"]:
+        original = existing.get(run["id"]) or archived.get(run["id"])
+        if original is not None and original.get("raw") == run.get("raw"):
+            continue
+        check_report_columns(run.get("raw"))
+
+
 def check_editor_imports(before, after):
     suites = records(after, "suites")
     old_suites = records(before, "suites")
@@ -793,6 +889,7 @@ class WorkspaceStore:
                 submitted[PRESSURE_CATALOG] = previous[PRESSURE_CATALOG]
             validate_workspace(submitted)
             if not (seed or restore):
+                check_new_reports(previous, submitted)
                 guard_dynamic_change(previous, submitted, admin)
                 guard_pressure_change(previous, submitted, admin)
                 before = records(previous, "suites")

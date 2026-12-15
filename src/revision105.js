@@ -16,6 +16,8 @@ function applyRevisionValidation105(s,a,rows){
  const byName=new Map(s.rows.map(c=>[c.name,c]));
  a.forEach((r,i)=>{
    const raw=rows[i]||r.raw||{},c=byName.get(r.name);
+   // Use the untouched row even for external baselines whose name was rebound.
+   r.errors.push(...reportColumnErrors(raw));
    r.errors.push(...revisionValidation105(s,raw));
    if(c?.sloSource&&!r.baselineBinding){
      for(const [key,header,scale] of [['ttft','卡TTFT(s)',1],['tpot','卡TPOT(ms)',1],['ttft','ttft_limit_ms',1000]]){

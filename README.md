@@ -1,5 +1,7 @@
 # Performance LAB
 
+V1.1.14 在导入预览和确认时检查同义列。例如“总请求数(个)”与 total_req 都有值时，数值相同可导入，数值不同会列出冲突列和值，仅阻止该行。空白不覆盖有效值，0 是有效值。计划请求数和实测总请求数仍可不同。历史记录保留原始值，详情中冲突项显示“待核”。
+
 V1.1.13 将基础负载汇总为可搜索和折叠的目录。点击编号可筛选关联评价点。新建统一测试套默认勾选 C03 和 C11，纯 D 执行条件按需在 Step 03 设置。Step 04 不再填写推理入口、鉴权引用和缓存说明。旧配置在复制、快照和导出中保留。
 
 从测试结果、基线查询和分析图打开同一条 Run，可在记录来源下方对照冻结计划和结果报告。缺少唯一计划时显示「待核」。实测缺失显示「—」，保留原始 0 值。部署配置和原始导入字段可以展开查看。
@@ -82,6 +84,7 @@ python -X utf8 qa/run109_regression.py
 ```text
 python -X utf8 qa/test_workload_catalog.py --workspace "<本地历史工作区备份>"
 python -X utf8 qa/test_design_usability.py --screens qa/output/design
+python -X utf8 qa/test_report_aliases.py
 python -X utf8 qa/test_w07_defaults.py
 # 参数为按 deploy/rollback_compat.json 固定的兼容提交构建后的源码目录
 python -X utf8 qa/test_w07_rollback.py "<兼容版目录>"

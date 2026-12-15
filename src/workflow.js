@@ -495,8 +495,64 @@ Object.assign(alias,{
 });
 // Historic v0.7 English aliases remain; planned values have distinct headers in the new template.
 alias.success_rate.push('成功率(0~1)','请求成功率(0~1)');alias.joint_slo_rate.push('联合SLO达标率(0~1)');alias.actual_cache_rate.push('实际复用率(0~1)','实际缓存复用率(0~1)');
-const metricHeader8=(r,k)=>{let names=[k,...(alias[k]||[])].map(normHeader8);return Object.keys(r).find(x=>names.includes(normHeader8(x)))};
-function metricValues(r){let values={};for(let m of METRICS8){let h=metricHeader8(r,m.key),raw=h===undefined?null:r[h],v=parseMetric(raw);if(m.unit==='%'&&h!==undefined&&normHeader8(h).endsWith('(%)')&&finite(v)&&!(typeof raw==='string'&&raw.trim().endsWith('%')))v/=100;values[m.key]=v;}return values}
+// Resolve report columns independently of their order. Planned columns, cache
+// hits, system concurrency and QPS must not become aliases of measured loads.
+alias.request_rate.push('request_rate(req/s)','request-rate(req/s)','请求频率','请求频率(req/s)');
+alias.prefix_num=['前缀数量','公共前缀数量','前缀数量(组)','公共前缀数量(组)'];
+alias.actual_prefix_ratio=['实测公共前缀比例','实测公共前缀比例(0-1)'];
+const reportHeaders=new Map();
+const reportIdentityKeys=['suite_id','profile_route','name','case_id','run_id','source_key'];
+function reportColumnGroups(raw){
+  const groups=new Map();
+  for(const [header,value] of Object.entries(raw||{})){
+    const normalized=normHeader8(header),key=reportHeaders.get(normalized);
+    if(!key||value==null||String(value).trim()==='')continue;
+    const text=String(value).trim();
+    let parsed=text;
+    if(M8[key]||key==='prefix_num'||key==='actual_prefix_ratio'){
+      if(/^(未知|未采集|待绑定)$/.test(text))continue;
+      parsed=/^(不适用|N\/?A|纯[PD]不涉及)$/i.test(text)?'不适用':parseMetric(value);
+      if(parsed===null)continue;
+      if(finite(parsed)&&M8[key]?.unit==='%'&&normalized.endsWith('(%)')&&!text.endsWith('%'))parsed/=100;
+    }else if(key==='profile_route'){
+      if(text===routeText('ASCEND_NATIVE'))parsed='ASCEND_NATIVE';
+      if(text===routeText('MA_SERVICE'))parsed='MA_SERVICE';
+    }
+    if(!groups.has(key))groups.set(key,{header,value:parsed,entries:[],conflict:false});
+    const group=groups.get(key);
+    group.entries.push([header,text]);
+    if(group.value!==parsed)group.conflict=true;
+  }
+  return groups;
+}
+
+function reportColumnErrors(raw){
+  const errors=[];
+  for(const [key,g] of reportColumnGroups(raw)){
+    const label=M8[key]?.label||({prefix_num:'前缀数量',actual_prefix_ratio:'实测公共前缀比例',
+      suite_id:'测试套',profile_route:'测试路径',name:'运行名称',case_id:'用例编号',run_id:'Run ID'})[key]||key;
+    if(g.conflict){
+      errors.push(label+'同义列冲突（'+g.entries.map(([k,v])=>k+' = '+v).join('，')+'），请核对原报告');
+    }else if(g.value!=='不适用'&&(
+      (key==='prefix_num'&&(!Number.isSafeInteger(g.value)||g.value<0))||
+      (key==='actual_prefix_ratio'&&(!finite(g.value)||g.value<0||g.value>1)))){
+      errors.push(label+'格式或范围无效');
+    }
+  }
+  return errors;
+}
+function metricHeader8(raw,key){
+  const names=Object.keys(raw).filter(h=>reportHeaders.get(normHeader8(h))===key);
+  if(names.length<2)return names[0];
+  return reportColumnGroups(raw).get(key)?.header??names[0];
+}
+function metricValues(raw){
+  const groups=reportColumnGroups(raw);
+  return Object.fromEntries(metricKeys.map(key=>{
+    const g=groups.get(key);
+    return [key,!g||g.conflict||g.value==='不适用'?null:g.value];
+  }));
+}
 function sloAssessment(c,v){let applicable=[['TTFT',executionTarget(c,'ttft'),v.ttft_p90,v.ttft_avg,1000],['TPOT',executionTarget(c,'tpot'),v.tpot_p90,v.tpot_avg,1]].filter(x=>finite(x[1])&&x[1]>0&&(c.phase!=='纯D'||x[0]!=='TTFT')&&(c.phase!=='纯P'||x[0]!=='TPOT'));if(!applicable.length)return '未定义SLO · 仅记录性能';if(applicable.some(x=>finite(x[2])&&x[2]>x[1]*x[4]))return 'P90超限';if(finite(v.success_rate)&&v.success_rate<.99||finite(v.joint_slo_rate)&&v.joint_slo_rate<.90)return '成功率或联合SLO超限';if(applicable.some(x=>!finite(x[2]))){if(applicable.some(x=>finite(x[3])&&x[3]>x[1]*x[4]))return '平均时延超限 · P90待核';return 'P90缺失 · 仅参考'}if(c.sloSource&&c.phase==='完整PD'&&applicable.length<2)return '仅已定义目标通过初筛 · 目标未齐';return 'P90初筛达标 · 其他门禁待核'}
 const CARD8=[['input_tps_per_card','input_tps','P'],['output_tps_per_card','output_tps','D'],['e2e_tps_per_card','total_tps','TOTAL']];
 function applicable8(c,k){return !(c.phase==='纯P'&&['output_tps_per_card','e2e_tps_per_card','tpot_avg','tpot_p90','output_token_throughput_avg'].includes(k)||c.phase==='纯D'&&['input_tps_per_card','e2e_tps_per_card','ttft_avg','ttft_p90','prefill_token_throughput'].includes(k))}
@@ -507,7 +563,11 @@ function enrich8(s,c,v,raw,sourceKey=null){let meta={};for(let m of METRICS8){le
 function rawMetrics8(r){let t=D.raw[r['交付页签']],row=t?.[Number(r['交付行号'])-1];if(!t||!row)return {};let raw=Object.fromEntries(t[0].map((k,i)=>[String(k??'').replace(/^\*/,''),row[i]]));let out={};for(let [k] of CARD8){let h=metricHeader8(raw,k);out[k]=h===undefined?null:raw[h]}return out}
 function migrate8(db){for(let s of db.suites||[]){s.profile.product_combination??='';}if(db.draft)db.draft.product_combination??='';let upgradeRow=(r,p)=>{if(!r.sloSource&&p?.mode==='fixed'){if(r.ttft==null&&finite(r.ref_ttft))r.ttft=r.ref_ttft;if(r.tpot==null&&finite(r.ref_tpot))r.tpot=r.ref_tpot}};for(let s of db.suites||[])for(let r of s.rows||[])upgradeRow(r,s.profile);for(let r of db.draft?.rows||[])upgradeRow(r,db.draft);for(let r of db.results||[]){let s=db.suites.find(x=>x.id===r.suiteId),c=resultCase102(s,r);if(!s||!c)continue;let old=r.values||{};r.values=Object.fromEntries(metricKeys.map(k=>[k,old[k]??null]));if(!r.metricProvenance){let imported=metricValues(r.raw||{});for(let k of metricKeys)if(r.values[k]==null&&finite(imported[k]))r.values[k]=imported[k];r.metricProvenance=enrich8(s,c,r.values,r.raw||{},r.sourceKey);} let next=sloAssessment(c,r.values);if(r.slo!==next&&r.legacySlo===undefined){r.legacySlo=r.slo;r.sloReevaluatedBy='V0.8';}r.slo=next;}return db}
 
-const lookup=(r,k)=>{let names=[k,...(alias[k]||[])].map(normHeader8);let key=Object.keys(r).find(x=>names.includes(normHeader8(x)));return key===undefined?null:r[key]};
+const lookup=(r,k)=>{
+  const key=Object.keys(r).find(x=>(reportHeaders.get(normHeader8(x))===k||normHeader8(x)===normHeader8(k))
+    &&r[x]!=null&&String(r[x]).trim()!=='');
+  return key===undefined?null:r[key];
+};
 function parseMetric(x){if(x===null||x===undefined||x==='')return null;if(typeof x==='number')return Number.isFinite(x)?x:null;let v=String(x).trim();if(!v||['—','-','/','\\','NA','N/A','纯P不涉及','纯D不涉及','null','nan'].includes(v))return null;if(/^\d+(?:\.\d+)?%$/.test(v))return Number(v.slice(0,-1))/100;let n=Number(v.replace(/,/g,''));return Number.isFinite(n)?n:NaN}
 function parseCSV(t){t=t.replace(/^\ufeff/,'');let a=[],r=[],v='',quote=false;for(let i=0;i<t.length;i++){let c=t[i];if(c==='"'){if(quote&&t[i+1]==='"'){v+='"';i++}else quote=!quote}else if(!quote&&(c===','||c==='\n'||c==='\r')){r.push(v);v='';if(c!==','){if(c==='\r'&&t[i+1]==='\n')i++;if(r.some(x=>x.trim()!==''))a.push(r);r=[]}}else v+=c}if(quote)throw Error('CSV引号未闭合');if(v||r.length){r.push(v);if(r.some(x=>x.trim()!==''))a.push(r)}return objectsFromMatrix(a)}
 function objectsFromMatrix(a){if(a.length<2)throw Error('未找到表头及数据行');let key=Array.from(a[0],s=>String(s??'').trim());if(new Set(key.filter(Boolean)).size!==key.filter(Boolean).length)throw Error('重复列名，请整理表头');if(!key.some(k=>alias.name.concat(alias.case_id,alias.source_key).map(x=>x.toLowerCase()).includes(k.toLowerCase())))throw Error('未找到 name/runtime_name/Case ID 等关联字段');return a.slice(1).filter(r=>!String(r[0]??'').startsWith('【字段说明】')&&r.some(x=>x!==null&&x!==undefined&&x!=='')).map(r=>Object.fromEntries(key.map((k,i)=>[k,r[i]??null]).filter(x=>x[0])))}
@@ -643,6 +703,8 @@ function runWarnings(run) {
 function runPlan(suite,run){
   const unknown=detail=>({detail});
   if(!suite||run.suiteId!==suite.id)return unknown('测试套关联待核');
+  const groups=reportColumnGroups(run.raw);
+  if(reportIdentityKeys.some(k=>groups.get(k)?.conflict))return unknown('结果报告中的关联字段冲突');
   const raw=run.raw||{},reported=baselineLoadText(lookup(raw,'suite_id')),path=baselineLoadText(lookup(raw,'profile_route'));
   if((reported&&reported!==suite.id)||(path&&path!==suite.route&&path!==routeText(suite.route)))
     return unknown('结果报告与测试套或路径冲突');
@@ -662,22 +724,26 @@ function runPlan(suite,run){
 
 function runComparison(config,run,phase){
   const row=config.row, raw=run.raw||{}, v=run.values||{};
-  const rate=baselineReportedLoad(raw,BASELINE_RATE_HEADERS,'结果报告','');
-  const groups=baselineReportedLoad(raw,BASELINE_COUNT_HEADERS,'结果报告','',true);
-  const ratio=baselineReportedLoad(raw,new Set(['actual_prefix_ratio','实测公共前缀比例','实测公共前缀比例(0-1)']),'结果报告','');
-  const conflict=item=>['invalid','conflict'].includes(item.status);
-  const rateIssue=conflict(rate)||(finite(rate.value)&&finite(v.request_rate)&&v.request_rate!==rate.value);
+  const groups=reportColumnGroups(raw);
+  function reported(key){
+    const g=groups.get(key),saved=v[key],value=g?.value;
+    const na=value==='不适用';
+    const issue=g?.conflict||(!na&&g&&(!finite(value)||value<0||
+      (key==='prefix_num'&&!Number.isSafeInteger(value))||(key==='actual_prefix_ratio'&&value>1)))||
+      (g&&finite(saved)&&saved!==value);
+    return [saved??value,issue,na&&!issue];
+  }
   const fields=[
-    ['输入长度 (Token)',row?.input_len,v.actual_input],
-    ['输出长度 (Token)',row?.output_len,v.actual_output],
-    ['公共前缀比例 (0–1)',row?frozenPrefixRatio(config.snapshot,row):null,ratio.value,conflict(ratio)||ratio.value>1,phase==='纯D',ratio.status==='notApplicable'],
-    ['前缀数量 (组)',row?.prefix_num,groups.value,conflict(groups),false,groups.status==='notApplicable'],
-    ['请求速率 (req/s)',row?.request_rate,v.request_rate??rate.value,rateIssue,false,rate.status==='notApplicable'],
-    ['请求数',row?.data_num,v.total_req],
-    ['最大并发',row?.concurrency,v.max_concurrency]
+    ['输入长度 (Token)',row?.input_len,...reported('actual_input')],
+    ['输出长度 (Token)',row?.output_len,...reported('actual_output')],
+    ['公共前缀比例 (0–1)',row?frozenPrefixRatio(config.snapshot,row):null,...reported('actual_prefix_ratio'),phase==='纯D'],
+    ['前缀数量 (组)',row?.prefix_num,...reported('prefix_num')],
+    ['请求速率 (req/s)',row?.request_rate,...reported('request_rate')],
+    ['请求数',row?.data_num,...reported('total_req')],
+    ['最大并发',row?.concurrency,...reported('max_concurrency')]
   ];
   const number=n=>n.toLocaleString('en-US',{maximumSignificantDigits:15});
-  const rows=fields.map(([label,plan,actual,issue,na,noResult])=>{
+  const rows=fields.map(([label,plan,actual,issue,noResult,na])=>{
     const known=finite(plan)&&plan>=0, measured=finite(actual)&&actual>=0;
     const planText=na?'不适用':known?number(plan):'待核';
     const resultText=na||noResult?'不适用':issue?'待核':measured?number(actual):'—';
@@ -706,6 +772,7 @@ function showRun(id,context){
   const s=suiteOf(r.suiteId);
   if(!s)return;
   const plan=runPlan(s,r), frozen=plan.snapshot;
+  const columns=reportColumnGroups(r.raw);
   const c=baselineBinding103(r)||plan.row;
   const p=frozen?.profile||{},phase=c?.phase||r.raw?.phase||r.raw?.['测试方式'];
   const summary=context?v7runChartSummary(context.chart,context.point):'';
@@ -723,7 +790,7 @@ function showRun(id,context){
     ${runComparison(plan,r,phase)}${runBindingNotice(r)}${runWarnings(r)}
     ${maxRunVerification(frozen,c,r)}
     <details class="run-deployment"><summary>部署配置</summary>${kv(deployment)}</details>
-    <div class="sectiontitle"><h3>结果指标（原单位保留）</h3></div>${kv(METRICS8.map(m=>[m.header,metricDisplay8(r,m,c)]))}
+    <div class="sectiontitle"><h3>结果指标（原单位保留）</h3></div>${kv(METRICS8.map(m=>[m.header,columns.get(m.key)?.conflict?'待核':metricDisplay8(r,m,c)]))}
     ${c&&typeof fixedEvaluationView104==='function'?fixedEvaluationView104(frozen||s,c,r):''}
     <details><summary>技术详情与原始记录</summary>${kv(evidence)}
       <div class="sectiontitle"><h3>指标来源与计算依据</h3></div>
@@ -803,6 +870,9 @@ function updateField(el){
 // Offline XLSX export. No external JS library or network dependency.
 const templateInfo8=[['runtime_name','运行名称','唯一运行名称，关联执行用例'],['case_id','Case ID','标准评价点/来源用例编号'],['run_id','Run ID','每次独立运行的唯一标识；重复测试请复制一行并填写不同ID'],['test_suite_id','测试套ID','关联生成时冻结的测试套'],['route','测试路径','ASCEND_NATIVE 或 MA_SERVICE'],['model','模型','测试套模型'],['device','设备','测试套设备'],['engine_version','引擎版本','测试套引擎版本'],['quantization','数据格式','测试套量化配置'],['phase','测试方式','纯P/纯D/完整PD'],['scene','场景','由冻结执行方案与SLO确定；历史原始场景另行保留'],['product_combination','产品组合','冻结物理组网配置；未配置留空'],['mode','测试方案','固定负载或固定SLO'],['planned_input','目标输入(Token)','设计配置，不是实测'],['planned_output','目标输出(Token)','设计配置，不是实测'],['ttft_limit','卡TTFT(s)','目标时延；空表示未定义/不适用，详见测试方式'],['tpot_limit','卡TPOT(ms)','目标时延；空表示未定义/不适用，详见测试方式'],['planned_requests','计划总请求数(个)','设计配置，不是实测'],['planned_concurrency','计划最大并发数(个)','设计配置，不是实测'],['planned_rate','计划请求速率(req/s)','设计配置，不是实测'],['prefix_ratio',PREFIX_LABEL,'冻结的数据集输入构造参数，空值继承冻结配置；纯D不适用'],['cards','总卡数(张)','配置值'],['pcards','P卡数(张)','配置值'],['dcards','D卡数(张)','配置值']];
 for(let [k,h] of templateInfo8){if(alias[k])alias[k]=[...new Set([...alias[k],h])];}alias.name.push('运行名称');alias.suite_id.push('测试套ID');alias.profile_route.push('测试路径');alias.version.push('引擎版本');alias.quant.push('数据格式');
+for(const [key,names] of Object.entries(alias)){
+  for(const name of [key,...names])reportHeaders.set(normHeader8(name),key);
+}
 function templateMatrix8(s){let headers=[...templateInfo8.map(a=>a[1]),...METRICS8.map(m=>m.header)],notes=[...templateInfo8.map((a,i)=>i===0?'【字段说明】'+a[2]:a[2]),...METRICS8.map(m=>m.definition)];let rows=s.rows.map(c=>[c.name,c.case_id,'',s.id,s.route,s.profile.model,s.profile.device,s.profile.version,s.profile.quant,c.phase,scene9(s.profile,c),s.profile.product_combination||'',s.profile.mode==='fixed'?'固定负载':'固定SLO',c.input_len,c.output_len,executionTarget(c,'ttft'),executionTarget(c,'tpot'),c.data_num,c.concurrency,c.request_rate,frozenPrefixRatio(s,c),s.profile.cards,s.profile.pcards,s.profile.dcards,...metricKeys.map(()=>null)]);return addMaxColumns106(s,{headers,notes,rows})}
 function templateFor(s,type='csv'){if(!s)return;let {headers,notes,rows}=templateMatrix8(s);if(type==='csv'){download(fileSafe(s.id)+revisionSuffix105(s)+'_完整结果回填模板.csv',csv(rows.map(r=>Object.fromEntries(headers.map((h,i)=>[h,r[i]??''])))),'text/csv;charset=utf-8');return}let sheet2=[['字段ID','字段名称及单位','单位','统计口径','来源/映射'],['【字段说明】稳定机器标识','结果回填对应列名','显示单位','定义与适用性','原始指标或计算依据'],...METRICS8.map(m=>[m.key,m.header,m.unit,m.definition,m.source])];let p=profileExport(s),sheet3=[['项目','值'],['【字段说明】配置快照字段','冻结配置，现场仍需核验'],...Object.entries(p).map(([k,v])=>[k,typeof v==='object'?JSON.stringify(v):v]),['测试套名称',s.name],['测试方案',s.profile.mode],['配置版本',s.version]];download(fileSafe(s.id)+revisionSuffix105(s)+'_完整结果回填模板.xlsx',xlsx8([['01_结果回填',[headers,notes,...rows]],[ '02_指标说明',sheet2],['03_测试配置',sheet3]]),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')}
 const xmlEsc8=x=>String(x??'').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
