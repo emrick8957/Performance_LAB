@@ -152,7 +152,13 @@ function planPreview(force){
   delete next.pendingPlan;
   const full=force||base.suite!==next.suite||base.mode!==next.mode||
     (next.mode==='slo'&&base.searchAxis!==next.searchAxis);
+  const unifiedScan=next.suite==='Unified'&&next.mode==='slo';
+  let previousScope;
   try{
+    if(unifiedScan&&!full){
+      W=base;
+      previousScope=new Set(expandedUnified().map(point=>point.id));
+    }
     W=next;
     if(!W.paths.length)throw Error('至少选择一条测试路径');
     if(!selectedBase().length)throw Error('请先选定标准用例');
@@ -163,19 +169,15 @@ function planPreview(force){
   }finally{W=current;}
   const impact={kept:0,updated:0,removed:0,added:0,lines:[]};
   const prior=updateGroups(base.rows,base),fresh=updateGroups(next.rows,next);
-  // Selection and sampling are independent. A row deliberately deleted in Step 05
-  // must not come back when the user adds an unrelated workload.
+  // Keep the generator's complete scope, including groups missing from the editor.
+  // Dropping the last row of a scan group is not a change of selection.
+  const missing=previousScope?[...fresh.keys()].filter(id=>previousScope.has(id)&&!prior.has(id)):[];
   const wasSelected=new Set(base.selected);
-  const selectedFamilies=new Set(base.selected.map(id=>{
-    const c=catalogCase(id);
-    return c&&[c['基础负载ID'],c['测试方式']].join('|');
-  }));
-  if(!full){
+  if(!full&&!unifiedScan){
     for(const [key,batch] of fresh){
       if(prior.has(key))continue;
       const first=batch[0];
-      const selected=base.mode==='slo'&&base.suite==='Unified'
-        ?selectedFamilies.has([first.workloadId,first.phase].join('|')):wasSelected.has(first.case_id);
+      const selected=wasSelected.has(first.case_id);
       if(selected && (base.mode==='fixed'||base.level===next.level) &&
         !mustResample(batch,base,next,first) &&
         !Object.keys(current.pendingPlan?.before||{}).some(k=>/^(search|scan)/.test(k)))fresh.delete(key);
@@ -226,13 +228,21 @@ function planPreview(force){
   next.counter=counter;
   next.sel=[];
   next.editedFields=Object.fromEntries(rows.filter(r=>base.editedFields?.[r.uid]).map(r=>[r.uid,base.editedFields[r.uid]]));
-  if(next.mode==='slo'&&next.suite==='Unified'&&next.rows.every(r=>r.sloSource)){
+  if(unifiedScan){
     if(next.rows.length>SCAN_MAX_ROWS)throw Error('单路径最多 2000 条，请缩小摸高范围');
-    next.scanRequirements=Object.fromEntries(next.rows.map(r=>[r.scanKey,{id:r.case_id,plan:clone(r.scanPlan)}]));
+    // Keep existing group keys. Rebind the independently generated plan rather
+    // than inferring required points from whichever execution rows survived.
+    const required=new Map(Object.values(next.scanRequirements).map(entry=>[entry.id,entry]));
+    const present=new Set(next.rows.map(row=>row.case_id));
+    if([...required.keys()].some(id=>!present.has(id))||next.rows.some(row=>!required.has(row.case_id)))
+      throw Error('扫描组与选定范围不一致，请核对所选用例');
+    if(next.rows.every(r=>r.sloSource)){
+      next.scanRequirements=Object.fromEntries(next.rows.map(r=>[r.scanKey,required.get(r.case_id)]));
+    }else delete next.scanRequirements;
   }else delete next.scanRequirements;
   next.caseListState='ready';
   if(full||impact.added)delete next.copiedStandardVersion;
-  return {next,impact};
+  return {next,impact,missing};
 }
 
 let draftDecision=null;
@@ -335,13 +345,24 @@ function previewDraftUpdate(advance=false){
   let preview;
   try{preview=planPreview(explicit);}catch(error){toast(error.message);return;}
   if(!preview)return;
-  const {next,impact}=preview;
-  const reason=explicit?'按当前负载默认值和测试策略重新生成，覆盖原有运行用例及手工编辑。':
-    updateReason();
-  reviewDraftAction(explicit?'确认重新生成用例？':'确认更新运行用例',reason,impact,next.rows.length,
-    explicit?'确认重新生成':'确认更新',()=>{
-      W=next;
-      invalidateDraftConfirmation();
-      stepMove(advance?5:W.step);
-    },cancelPlan,'regen-now');
+  const {next,impact,missing}=preview;
+  if(missing.length){
+    const ids=missing.join('、');
+    openDrawer('仍有选中的扫描组缺少全部档位','尚未修改原用例',
+      note(esc(ids)+' 已删除全部运行行，但仍在本次摸高范围内。可预览恢复这些组，或取消调整后在 Step 01 移除对应负载。','warning'),
+      b6('取消调整','close6')+b6('预览恢复缺失组','commit-plan','primary'));
+    draftDecision={draft:W,apply:()=>reviewUpdate(),cancel:cancelPlan};
+    return;
+  }
+  reviewUpdate();
+  function reviewUpdate(){
+    const reason=explicit?'按当前负载默认值和测试策略重新生成，覆盖原有运行用例及手工编辑。':
+      updateReason()+(missing.length?' 将恢复 '+missing.join('、')+' 的全部档位。':'');
+    reviewDraftAction(explicit?'确认重新生成用例？':'确认更新运行用例',reason,impact,next.rows.length,
+      explicit?'确认重新生成':missing.length?'确认恢复并更新':'确认更新',()=>{
+        W=next;
+        invalidateDraftConfirmation();
+        stepMove(advance?5:W.step);
+      },cancelPlan,'regen-now');
+  }
 }

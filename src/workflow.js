@@ -136,6 +136,7 @@ function checkExecutionTargets(rows,profile,errors){
 
 function formalValidation(rows,profile){
   const v=validateRows(rows,profile);
+  if(profile.pendingPlan)v.errors.unshift('运行计划尚未确认，请先处理草稿中的调整');
   if(rows.some(c=>c.maxSequence?.purpose==='probe')||profile.maxSequencePurpose==='probe')
     v.errors.unshift('历史探索套仅供追溯，不能生成或改写为正式测试套');
   if(profile.suite==='Unified'||rows.some(c=>c.sloSource)){

@@ -66,6 +66,15 @@ makeRows=function(){if(W.mode==='slo'&&!checkScanDesign(true)){W.rows=[];return;
 // Validate each initial cohort against its frozen grid, not just the levels still present.
 function scanCoverageErrors(rows,profile){
   const errors=[],groups=new Map(),seen=new Set();
+  // A draft saved by an older build can already have a truncated requirements
+  // map. Never re-expand historical snapshots, unchanged copies or follow-ups.
+  if(profile===W&&profile.suite==='Unified'&&!profile.pendingPlan&&!profile.catalogEditing&&
+     !profile.generated.length&&draftListState()!=='inherited'&&!rows.some(r=>r.inheritGroup)){
+    const covered=new Set(rows.map(r=>r.case_id));
+    for(const point of expandedUnified()){
+      if(!covered.has(point.id))errors.push(point.id+'：扫描组已删除，请重新生成或调整所选用例');
+    }
+  }
   for(const row of rows){
     if(row.inheritGroup || (!row.sloSource&&profile.suite!=='Unified'))continue;
     if(!row.scanKey||!row.scanPlan||row.scanAxis!==profile.searchAxis){
@@ -80,7 +89,10 @@ function scanCoverageErrors(rows,profile){
     groups.get(key).levels.push(row[row.scanAxis]);
   }
   if(!rows.some(r=>r.inheritGroup))for(const [key,entry] of Object.entries(profile.scanRequirements||{})){
-    if(!seen.has(key))errors.push(entry.id+'：扫描组已删除，请重新生成或调整所选用例');
+    if(!seen.has(key)){
+      const message=entry.id+'：扫描组已删除，请重新生成或调整所选用例';
+      if(!errors.includes(message))errors.push(message);
+    }
   }
   for(const {row:r,levels} of groups.values()){
     let expected;

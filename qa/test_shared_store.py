@@ -44,6 +44,14 @@ class SharedTest(unittest.TestCase):
         state["suites"].append(suite())
         self.state = self.store.save(0, state, admin=True, seed=True)
 
+    def test_reject_unconfirmed_draft_fields(self):
+        for field in ("pendingPlan", "editedFields"):
+            workspace = deepcopy(self.state["workspace"])
+            workspace["suites"][0]["profile"][field] = {"before": {}}
+            with self.assertRaisesRegex(InvalidWorkspace, "运行计划尚未确认"):
+                self.store.save(self.state["revision"], workspace, admin=True)
+            self.assertEqual(self.store.get(admin=True)["revision"], self.state["revision"])
+
     def test_fixed_pressure_append_only(self):
         workspace = deepcopy(self.state['workspace'])
         change = dict(workloadId='W02', revision=1, default_data_num=256,

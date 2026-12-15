@@ -153,7 +153,9 @@ def build_rollback(git, tree, data, log):
 
 
 def test_rollback(interpreter, tree, rollback, env, log):
-    for script, args in (("test_w07_defaults.py", []), ("test_w07_rollback.py", [rollback])):
+    for script, args in (("test_w07_defaults.py", []), ("test_w07_rollback.py", [rollback]),
+                         ("test_draft_updates.py", []), ("test_draft_updates.py", ["--shared"]),
+                         ("test_scan_guard.py", [rollback])):
         run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree,
                      tree / "qa" / script, *args], log, cwd=tree, env=env, timeout=300)
 

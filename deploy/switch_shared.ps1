@@ -244,7 +244,7 @@ if ($run.Commit -and (Test-Path -LiteralPath $compatManifest -PathType Leaf)) {
                     $digest = (Get-FileHash -LiteralPath (Join-Path $source $file)).Hash
                     if ($proof.candidate.$key -ne $digest) { throw "Candidate file mismatch: $key" }
                 }
-                "已核对本次提交的 W07 专项及四组回退验收 $receipt"
+                "已核对本次提交的 W07、草稿和扫描组回退验收 $receipt"
             }
         }
         if (-not $RollbackCandidate -or $pin.compatible -cnotmatch '^[a-f0-9]{40}$' -or $previousOps) {
