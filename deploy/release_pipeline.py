@@ -176,6 +176,12 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                 run_command([config.qa_python, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, unit],
                             log, cwd=tree, env=env)
         if browser_tests:
+            # Windows can still be scanning the newly copied Playwright driver
+            # even after the source tree is ready. Do not launch Node against
+            # a partially locked runtime, or retry any browser assertions.
+            if os.name == "nt" and interpreter != config.qa_python:
+                driver = interpreter.parent / "playwright" / "driver"
+                wait_for_staged_files((p for p in driver.rglob("*") if p.is_file()), log, timeout=60)
             env = {**env, "PLAYWRIGHT_CHROMIUM_EXECUTABLE": str(config.browser),
                    "LAB_QA_CADDY": str(config.install / "runtime" / "caddy.exe"),
                    "PYTHONPATH": str(tree)}
