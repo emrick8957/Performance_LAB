@@ -2,6 +2,7 @@
 import base64
 from contextlib import ExitStack
 import csv
+import gzip
 from io import StringIO
 import os
 from pathlib import Path
@@ -20,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def free_ports():
     with ExitStack() as stack:
-        listeners = [stack.enter_context(socket.socket()) for _ in range(4)]
+        listeners = [stack.enter_context(socket.socket()) for _ in range(5)]
         for listener in listeners:
             listener.bind(("127.0.0.1", 0))
         return [item.getsockname()[1] for item in listeners]
@@ -41,6 +42,25 @@ def ready(url, status, processes):
             pass
         time.sleep(0.1)
     raise AssertionError(f"Service not ready: {url}")
+
+
+def check_compression(site, credentials, guest):
+    for path in ("/", "/index.html?view=results", "/api/workspace"):
+        def fetch(encoding):
+            req = Request(site + path, headers={**credentials, "Accept-Encoding": encoding})
+            with urlopen(req, timeout=8) as response:
+                assert response.status == 200
+                assert response.headers["Cache-Control"] == "no-store"
+                assert response.headers.get("Content-Encoding", "identity") == encoding
+                if encoding == "gzip":
+                    assert "accept-encoding" in response.headers["Vary"].lower()
+                return response.read()
+
+        original = fetch("identity")
+        compressed = fetch("gzip")
+        assert len(compressed) < len(original) and gzip.decompress(compressed) == original
+        if path != "/api/workspace":
+            assert (b'data-guest="true"' in original) == guest
 
 
 def stop(process):
@@ -181,7 +201,8 @@ def test_browser(site, local, credentials, guest_credentials, engine):
 def main():
     caddy = Path(os.environ["LAB_QA_CADDY"])
     engine = os.environ["PLAYWRIGHT_CHROMIUM_EXECUTABLE"]
-    gateway_port, editor_port, admin_port, catalog_port = free_ports()
+    gateway_port, editor_port, admin_port, catalog_port, secondary_port = free_ports()
+    secondary = f"http://127.0.0.1:{secondary_port}"
     site, local = f"http://127.0.0.1:{gateway_port}", f"http://127.0.0.1:{admin_port}"
     username, password = "lab", "QA-only-shared-gateway-password"
     guest_password = "QA-only-shared-guest-password"
@@ -195,6 +216,9 @@ def main():
         guest_auth = Path(directory) / "guest-account.caddy"
         guest_auth.write_text("guest " + guest_hash + "\n", encoding="utf-8")
         env["LAB_GUEST_AUTH_IMPORT"] = str(guest_auth)
+        extra_site = Path(directory) / "lab-http.caddy"
+        extra_site.write_text(secondary + " {\n bind 127.0.0.1\n import lab_workbench\n}\n", encoding="utf-8")
+        env["LAB_HTTP_ACCESS_IMPORT"] = str(extra_site)
         guest_headers = {"Authorization": "Basic " + base64.b64encode(f"guest:{guest_password}".encode()).decode()}
         api_log = stack.enter_context(open(Path(directory) / "api.log", "w+b"))
         gateway_log = stack.enter_context(open(Path(directory) / "gateway.log", "w+b"))
@@ -213,6 +237,18 @@ def main():
         try:
             ready(local + "/healthz", 200, (backend, gateway))
             ready(site, 401, (backend, gateway))
+            ready(secondary, 401, (backend, gateway))
+            check_compression(secondary, headers, False)
+            check_compression(secondary, guest_headers, True)
+            for path, creds, expected in (("/admin.html", headers, 404), ("/admin.html", guest_headers, 403)):
+                try:
+                    urlopen(Request(secondary + path, headers=creds), timeout=5).close()
+                except HTTPError as error:
+                    assert error.code == expected
+                else:
+                    raise AssertionError("Secondary gateway exposed administration")
+            check_compression(site, headers, False)
+            check_compression(site, guest_headers, True)
             for path in ("/admin.html", "/build-support/nav-shell.json", "/workspace.sqlite", "/private_workspace/backup.json"):
                 try:
                     urlopen(Request(site + path, headers=headers), timeout=3).close()

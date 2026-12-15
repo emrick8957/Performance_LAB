@@ -101,4 +101,3 @@ function fixedEvaluationView104(s,c,r){
  const v=r.values||{},mismatch=c.derived||[['input_len','actual_input'],['output_len','actual_output'],['data_num','total_req'],['concurrency','max_concurrency'],['request_rate','request_rate']].some(([a,b])=>finite(v[b])&&finite(c[a])&&v[b]!==c[a]);
  return `<div class="sectiontitle"><h3>关联标准SLO目标（同一Run，不重复入库）</h3></div>${note(mismatch?'实际负载或派生配置与标准/计划不同；下列仅参考时延初筛，不认定为标准负载达标。':'以下是原始参考门限的独立时延初筛；仍需适用的质量及稳态证据，不代表正式达标。')}<div class="tablewrap"><table><thead><tr><th>Case ID</th><th>TTFT(s)</th><th>TPOT(ms)</th><th>评价</th></tr></thead><tbody>${c.evaluationTargets.map(t=>`<tr><td>${esc(t.case_id)}</td><td>${fmt(t.ttft)}</td><td>${fmt(t.tpot)}</td><td>${esc(sloAssessment({phase:c.phase,ttft:t.ttft,tpot:t.tpot},v))}</td></tr>`).join('')}</tbody></table></div>`;
 }
-render();

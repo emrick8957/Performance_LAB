@@ -651,7 +651,7 @@ if (!LAB_SHARED.mode) {
     }
   };
   if (lcStorageOK) {
-    try { baselineUseOfflineStore(); updateHistory(); render(); } catch (error) { toast(error.message); }
+    try { baselineUseOfflineStore(); updateHistory(); } catch (error) { toast(error.message); }
   }
   window.addEventListener('storage',event=>{
     if (event.key===BASELINE_STORAGE) {

@@ -56,7 +56,7 @@ document.addEventListener('click',e=>{
 function exportWorkspaceBackup(){
  try{
   const workspace=LAB_SHARED.mode==='admin' ? LAB_SHARED.backup() : DB;
-  download('Performance_LAB_V1.1.14_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
+  download('Performance_LAB_V1.1.15_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
  }catch(error){toast('未能生成备份。请检查连接并重新下载，勿用不完整的文件恢复。');}
 }
 
@@ -108,4 +108,3 @@ else if(['overview','cases','design','suites','results','history','compare','per
 applyRoute107(location.search);
 // Avoid leaving an uncommitted revision silently through the separate admin link.
 document.addEventListener('click',e=>{const a=e.target.closest('a.entry107');if(a&&typeof edit105!=='undefined'&&edit105){if(!confirm('放弃未保存的测试套修改并切换工作台？'))e.preventDefault();else abandonEdit105();}},true);
-render();

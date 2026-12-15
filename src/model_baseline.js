@@ -690,4 +690,4 @@ document.addEventListener('click',e=>{let el=e.target.closest('button[data-b7]')
 document.addEventListener('click',e=>{let el=e.target.closest('button[data-action="compare-row"]');if(!el||el.disabled)return;let [m,id]=String(el.dataset.key).split('|');S.compareModel=m;S.compareCase=id;if(typeof dual!=='undefined')dual.legacy={model:m,caseId:id};closeDrawer();go('caseCompare');e.stopImmediatePropagation()},true);
 // V0.6 data and local storage format are intentionally retained to avoid breaking workspaces.
 window.PL07={get sourceCount(){return BASE_HISTORY.length},get historyCount(){return D.history.length},get legacyCount(){return LEG.length},get queryCount(){return v7queryRows().length},get visibleCount(){return v7rows().length},get scope(){return B7.scope},get picked(){return [...B7.picked]},get coverage(){return {screens:37,detailPages:5,detailOverlay:1,pendingPages:0,removedPages:2}},v7fact};
-S.view='overview';render();
+S.view='overview';

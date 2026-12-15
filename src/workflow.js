@@ -962,4 +962,4 @@ document.addEventListener('click',e=>{let el=e.target.closest('button[data-v6]')
 // Expose read-only diagnostic access through JS evaluation for offline acceptance; no hidden test data.
 window.PL06={get suites(){return clone(DB.suites)},get results(){return clone(DB.results)},get legacyCount(){return LEG.length},get historyCount(){return D.history.length},get draft(){return clone(W)},get sourceCount(){return BASE_HISTORY.length},confFields:CONF_FIELDS.slice()};
 DB=migrate8(DB);W=DB.draft&&DB.draft.suite?DB.draft:W;updateHistory();
-S.view='design';render();
+S.view='design';

@@ -236,4 +236,3 @@ document.addEventListener('toggle',e=>{if(e.target.tagName==='DETAILS'&&e.target
 window.addEventListener('resize',t108CloseMenu); // Keep popover open during asynchronous horizontal scroll and option-list scroll.
 window.addEventListener('storage',e=>{if(e.key===T108_KEY){t108Prefs=t108Read();render();}});
 window.PL108={get tables(){return [...t108TableSet.values()].map(i=>({id:i.id,columns:i.fields.map(f=>({key:f.key,label:f.label,kind:f.kind,filter:i.filterable&&!f.select&&!f.action})),rows:i.rows.length,visible:t108Visible(i.t).length,paged:i.paged}));},get preferences(){return clone(t108Prefs)},key:T108_KEY};
-render();

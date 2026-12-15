@@ -33,6 +33,17 @@ $env:LAB_GUEST_AUTH_IMPORT = if (Test-Path -LiteralPath $guestAuth -PathType Lea
 $env:LAB_EDITOR_PORT = [string] $EditorPort
 $env:XDG_CONFIG_HOME = Join-Path $logs 'caddy-config'
 $privateDirectory = Split-Path -Parent $dbPath
+$directHttp = Join-Path $privateDirectory 'lab-http.caddy'
+$directSite = $null
+$env:LAB_HTTP_ACCESS_IMPORT = 'http-access-disabled-*.caddy'
+if ($Site -match '^https://' -and (Test-Path -LiteralPath $directHttp -PathType Leaf)) {
+    $directSite = 'http://' + ([uri]$Site).Host
+    $entry = (Get-Content -LiteralPath $directHttp -Raw -Encoding UTF8).Trim() -replace '\s+', ' '
+    if ($entry -cne "$directSite { import lab_workbench }") {
+        throw 'The optional HTTP entry must use the HTTPS hostname and the same authenticated workbench.'
+    }
+    $env:LAB_HTTP_ACCESS_IMPORT = $directHttp
+}
 $env:XDG_DATA_HOME = Join-Path $privateDirectory 'caddy-data'
 $legacyRedirect = Join-Path $privateDirectory 'ops-http-redirect.caddy'
 $env:LAB_LEGACY_REDIRECT_IMPORT = if ($Site -match '^https://' -and (Test-Path -LiteralPath $legacyRedirect -PathType Leaf)) {$legacyRedirect} else {'redirect-not-configured-*.caddy'}
@@ -64,6 +75,7 @@ try {
     if ($gateway.WaitForExit(700)) { throw "Caddy did not start. See $logs." }
     [pscustomobject] @{
         Site = $Site
+        DirectHttpSite = $directSite
         Administrator = "http://127.0.0.1:$CatalogPort/admin.html"
         LocalWorkbench = "http://127.0.0.1:$AdminPort/index.html"
         ApiPid = $api.Id
@@ -75,6 +87,7 @@ try {
     if ($api -and -not $api.HasExited) { $api.Kill() }
     throw
 } finally {
+    Remove-Item Env:\LAB_HTTP_ACCESS_IMPORT -ErrorAction SilentlyContinue
     Remove-Item Env:\LAB_TLS_CONFIG_IMPORT,Env:\LAB_TLS_GLOBAL_IMPORT,Env:\LAB_LEGACY_REDIRECT_IMPORT -ErrorAction SilentlyContinue
     Remove-Item Env:\LAB_GATEWAY_HASH -ErrorAction SilentlyContinue
     Remove-Item Env:\LAB_GUEST_AUTH_IMPORT -ErrorAction SilentlyContinue

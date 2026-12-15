@@ -90,6 +90,11 @@ OBSERVE = """() => {
     XMLHttpRequest.prototype.open = function(method, url) {
         if (method === 'GET' && url === '/api/workspace' && !window.beforeWorkspace) {
             window.beforeWorkspace = navSnapshot();
+            const content = document.getElementById('content');
+            window.firstContentWrites = 0;
+            new MutationObserver(records => {
+                window.firstContentWrites += records.filter(r => r.addedNodes.length).length;
+            }).observe(content, {childList:true});
             const nodes = items();
             window.sameItems = () => nodes.every((n,i) => n === items()[i]);
             window.navRemoved = false;
@@ -130,6 +135,8 @@ def check_navigation(context, endpoint, role, control):
         final = page.evaluate("navSnapshot()")
         assert initial["items"] == keys and initial["groups"] == labels, (role, initial)
         assert initial["active"] == [view] and final["active"] == [view], (role, initial, final)
+        if not control.failure and view == default and not admin:
+            assert page.evaluate("firstContentWrites") == 1, (role, view, "repeated content write")
         assert final["items"] == keys and final["groups"] == labels
         assert page.evaluate("sameItems() && !navRemoved")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

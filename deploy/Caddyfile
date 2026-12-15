@@ -4,8 +4,7 @@
 	import "{$LAB_TLS_GLOBAL_IMPORT:tls-global-not-configured-*.caddy}"
 }
 
-{$LAB_SITE:http://:8080} {
-	import "{$LAB_TLS_CONFIG_IMPORT:tls-not-configured-*.caddy}"
+(lab_workbench) {
 	header X-Performance-LAB shared-single-operator
 	route {
 		basic_auth {
@@ -15,6 +14,16 @@
 
 		@retired path /ops /ops/* /api/ops /api/ops/* /analysis.html /analysis-guest.html /operations-admin.html
 		respond @retired 404
+
+		@labRead {
+			method GET
+			path / /index.html /api/workspace
+		}
+		encode @labRead zstd gzip {
+			match {
+				status 200
+			}
+		}
 
 		@guest expression `{http.auth.user.id} == 'guest'`
 		handle @guest {
@@ -38,4 +47,10 @@
 	}
 }
 
+{$LAB_SITE:http://:8080} {
+	import "{$LAB_TLS_CONFIG_IMPORT:tls-not-configured-*.caddy}"
+	import lab_workbench
+}
+
+import "{$LAB_HTTP_ACCESS_IMPORT:http-access-disabled-*.caddy}"
 import "{$LAB_LEGACY_REDIRECT_IMPORT:redirect-not-configured-*.caddy}"

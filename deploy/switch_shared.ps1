@@ -145,6 +145,20 @@ $env:LAB_SITE = $Site
 $env:LAB_GATEWAY_HASH = $hash
 $env:LAB_GUEST_AUTH_IMPORT = if (Test-Path -LiteralPath $guestAuth -PathType Leaf) { $guestAuth } else { 'guest-account-disabled-*.caddy' }
 $env:LAB_EDITOR_PORT = [string]$EditorPort
+$directHttp = Join-Path $private 'lab-http.caddy'
+$directSite = $null
+$env:LAB_HTTP_ACCESS_IMPORT = 'http-access-disabled-*.caddy'
+if ($Site -match '^https://' -and (Test-Path -LiteralPath $directHttp -PathType Leaf)) {
+    $directSite = 'http://' + ([uri]$Site).Host
+    $entry = (Get-Content -LiteralPath $directHttp -Raw -Encoding UTF8).Trim() -replace '\s+', ' '
+    if (80 -in @($gatewayPort, $EditorPort, $AdminPort, $CatalogPort)) {
+        throw 'The additional HTTP entry requires a dedicated port 80.'
+    }
+    if ($entry -cne "$directSite { import lab_workbench }") {
+        throw 'Invalid HTTP entry. Only a same-host import of lab_workbench is allowed.'
+    }
+    $env:LAB_HTTP_ACCESS_IMPORT = $directHttp
+}
 $legacyRedirect = Join-Path $private 'ops-http-redirect.caddy'
 $env:LAB_LEGACY_REDIRECT_IMPORT = if ($Site -match '^https://' -and (Test-Path -LiteralPath $legacyRedirect -PathType Leaf)) {$legacyRedirect} else {'redirect-not-configured-*.caddy'}
 $tlsGlobal = Join-Path $private 'ops-tls-global.caddy'
@@ -157,6 +171,7 @@ try {
 } finally {
     Remove-Item Env:\LAB_GATEWAY_HASH,Env:\LAB_TLS_GLOBAL_IMPORT,Env:\LAB_TLS_CONFIG_IMPORT,Env:\LAB_LEGACY_REDIRECT_IMPORT -ErrorAction SilentlyContinue
     Remove-Item Env:\LAB_GUEST_AUTH_IMPORT -ErrorAction SilentlyContinue
+    Remove-Item Env:\LAB_HTTP_ACCESS_IMPORT -ErrorAction SilentlyContinue
 }
 
 function Find-ManagedProcess([int] $ProcessId, [string] $Executable, [string] $Argument) {
@@ -172,6 +187,7 @@ function Find-ManagedProcess([int] $ProcessId, [string] $Executable, [string] $A
 $oldApi = Find-ManagedProcess $run.ApiPid $python $serve
 $oldGateway = Find-ManagedProcess $run.GatewayPid $caddy $caddyConfig
 $expected = @{ $EditorPort=$oldApi.Id; $AdminPort=$oldApi.Id; $gatewayPort=$oldGateway.Id }
+if ($directSite) { $expected[80] = $oldGateway.Id }
 if ($oldHasCatalog -or $newHasCatalog) {
     $expected[$CatalogPort] = if ($oldHasCatalog) { $oldApi.Id }
 }
@@ -358,6 +374,13 @@ function Test-Release([string] $Address, $live, [bool] $hasCatalog) {
     if ($guest.StatusCode -ne 401 -or ($guest.Headers['X-Performance-LAB'] -join '') -ne 'shared-single-operator') {
         throw "The endpoint does not identify the Performance LAB gateway."
     }
+    if ($live.DirectHttpSite) {
+        # Never send the production password through a cleartext network hop.
+        $plain = Invoke-WebRequest -Uri "$($live.DirectHttpSite)/" -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
+        if ($plain.StatusCode -ne 401 -or ($plain.Headers['X-Performance-LAB'] -join '') -ne 'shared-single-operator') {
+            throw 'The additional HTTP endpoint must challenge clients before serving any workbench data.'
+        }
+    }
     foreach ($path in @('/ops/analysis','/ops/admin','/api/ops/session','/operations-admin.html')) {
         $retired = Invoke-WebRequest -Uri "$Address$path" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
         if ($retired.StatusCode -ne 404) { throw 'Legacy public route still accessible.' }
@@ -431,6 +454,7 @@ try {
     "切换应用 $Commit"
     Install-ReleaseFiles $prepared $candidateFiles
     $newRun = Start-Release $newHasCatalog $Site
+    if ($newRun.DirectHttpSite -ne $directSite) { throw 'Unexpected HTTP gateway configuration.' }
     Test-Release $PublicUrl $newRun $newHasCatalog
     Save-Release $newRun $Commit
     "已部署 $Commit"

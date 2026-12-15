@@ -146,4 +146,3 @@ V7FIELDS.push(['maxSequenceContext','W07有效上下文(Token)'],['maxSequenceRe
 // Render after committed W07 configuration edits so live previews stay consistent, without altering drafts when not selected.
 document.addEventListener('change',e=>{if(e.target.dataset.w?.startsWith('maxSequence')&&e.target.tagName==='INPUT'&&[3,4].includes(W.step))render();});
 window.PL106={plan:p=>maxPlan106(p),sample:scanSample106,probeLevels:maxProbeLevels106,result:(s,c,r)=>maxResult106(s,c,r),cases:()=>D.cases.filter(c=>c['基础负载ID']==='W07').map(c=>c['Case ID'])};
-render();

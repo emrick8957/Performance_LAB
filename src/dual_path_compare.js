@@ -727,4 +727,3 @@ document.addEventListener('click',event=>{
   }
   render();
 });
-if (S.view==='caseCompare'&&!LC_ADMIN) render();

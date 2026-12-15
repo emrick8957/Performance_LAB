@@ -22,6 +22,8 @@ if (!LAB_SHARED.mode || labInitialWorkspace) {
     document.body.append(script);
   }
   business.remove();
+  // Render only after the route, table wrappers and role controls are registered.
+  render();
   labStarting = false;
   const selectedView = S.view === 'caseCompare' ? 'compare' : S.view;
   labSelectNav(LC_ADMIN ? lcAdminTab : selectedView);
