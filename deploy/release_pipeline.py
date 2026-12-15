@@ -161,9 +161,11 @@ def test_rollback(interpreter, tree, rollback, env, log):
 
 
 def test_workload_release(interpreter, tree, env, log):
-    for script in ("test_workload_management.py", "test_workload_retest.py"):
+    for script, args in (("test_workload_management.py", ["--mode", "shared"]),
+                         ("test_workload_management.py", ["--mode", "offline"]),
+                         ("test_workload_retest.py", [])):
         run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree,
-                     tree / "qa" / script], log, cwd=tree, env=env, timeout=240)
+                     tree / "qa" / script, *args], log, cwd=tree, env=env, timeout=240)
 
 
 def run_pipeline(config, git, revision, profile, deploy, log, stage):
