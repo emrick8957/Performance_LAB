@@ -2,6 +2,7 @@
 // A missing catalog means built-in defaults. Never materialize it while reading.
 const pressureKeys = ['data_num', 'concurrency', 'request_rate'];
 const pressureLetters = ['N', 'C', 'R'];
+const maximumPressure = {default_data_num:8, default_concurrency:1, default_request_rate:0};
 const builtinPressure = {default_data_num:128, default_concurrency:32, default_request_rate:0};
 
 function checkPressureValues(values) {
@@ -21,7 +22,7 @@ function pressureIndex(workspace) {
   for (const def of workspace.workloadCatalog?.definitions || []) known.add(def.id);
   for (const change of catalog.changes) {
     const id = change?.workloadId;
-    if (!known.has(id) || id === 'W07' || change.revision !== (latest.get(id)?.revision || 0) + 1)
+    if (!known.has(id) || change.revision !== (latest.get(id)?.revision || 0) + 1)
       throw Error('默认压力的负载或修订号无效');
     checkPressureValues(change);
     latest.set(id, change);
@@ -30,7 +31,7 @@ function pressureIndex(workspace) {
 }
 
 function pressureDefaults(id, index) {
-  const entry = index.get(id) || builtinPressure;
+  const entry = index.get(id) || (id === 'W07' ? maximumPressure : builtinPressure);
   return {data_num:entry.default_data_num, concurrency:entry.default_concurrency,
     request_rate:entry.default_request_rate};
 }

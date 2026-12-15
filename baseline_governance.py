@@ -196,7 +196,7 @@ def final_checks(suite, row, values):
     phase, profile = row.get("phase"), suite["profile"]
     for target, actual, excluded, scale in (("ttft", "ttft_p90", "纯D", 1000), ("tpot", "tpot_p90", "纯P", 1)):
         bound = row.get(target)
-        if bound is None:
+        if bound is None and not row.get('sloSource'):
             bound = row.get("ref_" + target)
         if phase != excluded and (not is_number(bound) or bound <= 0 or values[actual] > bound * scale):
             return False

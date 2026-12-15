@@ -114,7 +114,7 @@ function paCollect(source) {
       frozenPrefixConfig:!!cfg.row, dataset:row.dataset_type, dp:row.dp,seed:row.seed,repeat:row.repeat,prefixTest:row.prefix_test,think:row.enable_think,
       ain:num(v.actual_input??fact?.ain),aout:num(v.actual_output??fact?.aout),
       file:run?.file??fact?.source,external:run?.externalRun, load,targets,
-      executed:{ttft:num(row.ttft??row.ref_ttft),tpot:num(row.tpot??row.ref_tpot)},
+      executed:{ttft:num(row.sloSource?row.ttft:row.ttft??row.ref_ttft),tpot:num(row.sloSource?row.tpot:row.tpot??row.ref_tpot)},
       sampleProfile:{scanMinN:p.scanMinN,scanFactor:p.scanFactor,maxSequenceMinN:p.maxSequenceMinN,maxSequenceFactor:p.maxSequenceFactor},
       durationPolicy:isMaxCase106(row.case_id)?p.maxSequenceRateSeconds:p.scanRateSeconds,warmup:row.warmup??p.warmup,
       maxBudget:isMaxRow106(row)?(row.maxSequence?.effectiveContext>0 && row.maxSequence.outputBudget>0 && row.maxSequence.reserve>=0 && row.maxSequence.purpose?

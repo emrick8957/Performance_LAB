@@ -243,6 +243,6 @@ def projection(workspace, fingerprint):
         observed = {k: display_scalar((run.get("values") or {}).get(k)) for k in OBSERVED}
         base.update(load=cells, issues=[], version=display_scalar(frozen.get("version")), observed=observed,
                     optional={k: display_scalar(frozen["profile"].get(k)) for k in OPTIONAL},
-                    targets={k: display_scalar(row.get(k) if row.get(k) is not None else row.get("ref_" + k)) for k in ("ttft", "tpot")})
+                    targets={k: display_scalar(row.get(k) if row.get("sloSource") or row.get(k) is not None else row.get("ref_" + k)) for k in ("ttft", "tpot")})
         records.append(base)
     return {"state": "governed", "records": records}

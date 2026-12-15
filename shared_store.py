@@ -57,12 +57,36 @@ BUILTIN_WORKLOADS = {f"W{n:02d}" for n in range(1, 8)}
 BUILTIN_CASE_LIMIT = {"C":14, "P":7, "D":10}
 
 
+def validate_dynamic_defaults(catalog):
+    history = catalog.get("dynamicDefaults", [])
+    if not isinstance(history, list):
+        raise InvalidWorkspace("动态负载默认值列表无效")
+    fields = {"id", "revision", "source_type", "name", "conditions", "ttft"}
+    for index, item in enumerate(history, 1):
+        if (not isinstance(item, dict) or set(item) != fields or item["id"] != "W07"
+                or type(item["revision"]) is not int or item["revision"] != index
+                or item["source_type"] != "USER_INPUT"
+                or not isinstance(item["name"], str) or not item["name"].strip() or len(item["name"]) > 80
+                or not isinstance(item["conditions"], str) or len(item["conditions"]) > 500
+                or item["ttft"] is not None and not valid_target(item["ttft"], 1000)):
+            raise InvalidWorkspace("W07 默认值或修订无效")
+
+
+def pressure_initial(key):
+    return (8, 1, 0) if key == "W07" else (128, 32, 0)
+
+
+def valid_target(value, scale=1):
+    return type(value) in (float, int) and 0 < value <= 1.7976931348623157e308 / scale
+
+
 def validate_workload_catalog(catalog):
     """Validate the optional schema-6 workload catalog and its stable references."""
     if (not isinstance(catalog, dict) or type(catalog.get("version")) is not int
             or catalog["version"] != 1 or not isinstance(catalog.get("definitions"), list)
             or not isinstance(catalog.get("disabled"), list)):
         raise InvalidWorkspace("基础负载目录格式无效")
+    validate_dynamic_defaults(catalog)
     revisions = dict.fromkeys(BUILTIN_WORKLOADS, 1)
     case_ids = {f"{prefix}{n:02d}" for prefix, limit in BUILTIN_CASE_LIMIT.items()
                 for n in range(1, limit + 1)}
@@ -126,7 +150,7 @@ def pressure_versions(workspace):
         if not isinstance(change, dict) or set(change) != fields:
             raise InvalidWorkspace("默认压力字段不完整")
         key, revision = change["workloadId"], change["revision"]
-        if not isinstance(key, str) or key not in known or key == "W07":
+        if not isinstance(key, str) or key not in known:
             raise InvalidWorkspace("不支持该负载的普通默认压力")
         history = versions.setdefault(key, [])
         if type(revision) is not int or revision != len(history) + 1:
@@ -155,10 +179,11 @@ def validate_pressure_sources(workspace):
             if source["kind"] != "workloadDefault":
                 continue
             key, rev = source.get("workloadId"), source.get("pressureRevision")
-            if (not isinstance(key, str) or key == "W07" or key != row.get("workloadId")
+            if (not isinstance(key, str) or key not in BUILTIN_WORKLOADS and key not in versions and not any(d["id"] == key for d in workspace.get("workloadCatalog", {}).get("definitions", []))
+                    or key != row.get("workloadId")
                     or type(rev) is not int or not 0 <= rev <= len(versions.get(key, []))):
                 raise InvalidWorkspace("负载压力修订不存在")
-            expected = versions[key][rev-1] if rev else (128, 32, 0)
+            expected = versions[key][rev-1] if rev else pressure_initial(key)
             for field, value in zip(PRESSURE_FIELDS, expected):
                 initial = source["initial"][field]
                 if (type(initial) not in (int, float) or initial != value
@@ -181,7 +206,7 @@ def guard_pressure_change(previous, submitted, admin):
         raise InvalidWorkspace("停用的负载不可修改默认压力")
     values = {k: change["default_" + k] for k in PRESSURE_FIELDS}
     history = pressure_versions(previous).get(key)
-    old_values = dict(zip(PRESSURE_FIELDS, history[-1] if history else (128, 32, 0)))
+    old_values = dict(zip(PRESSURE_FIELDS, history[-1] if history else pressure_initial(key)))
     if values == old_values:
         raise InvalidWorkspace("默认压力未发生变更")
     events = submitted.get("audit", [])[len(previous.get("audit", [])):]
@@ -289,6 +314,8 @@ def compatible_frozen(suite):
     if profile.get("mode") == "fixed":
         for row in rows:
             for metric in ("ttft", "tpot"):
+                if row.get("sloSource"):
+                    continue
                 value = row.get("ref_" + metric)
                 if row.get(metric) is None and value not in (None, ""):
                     try:
@@ -590,6 +617,20 @@ class WorkspaceStore:
                 submitted[PRESSURE_CATALOG] = previous[PRESSURE_CATALOG]
             validate_workspace(submitted)
             if not (seed or restore):
+                # A fallback can read the new defaults, but must never revise or discard them.
+                def w07_defaults(state):
+                    return (state.get("workloadCatalog", {}).get("dynamicDefaults", []),
+                            [v for v in state.get(PRESSURE_CATALOG, {}).get("changes", [])
+                             if v["workloadId"] == "W07"])
+
+                if w07_defaults(previous) != w07_defaults(submitted):
+                    raise InvalidWorkspace("兼容回退期间 W07 默认值只读")
+                old_suites = records(previous, "suites")
+                for suite in submitted["suites"]:
+                    prior = old_suites.get(suite["id"])
+                    if (prior and any(row.get("sloSource") for row in prior["rows"])
+                            and any(prior.get(k) != suite.get(k) for k in ("profile", "rows", "route", "version"))):
+                        raise ForbiddenChange("兼容回退期间新版冻结配置不可修订")
                 guard_pressure_change(previous, submitted, admin)
             elif not admin and PRESSURE_CATALOG in submitted:
                 raise ForbiddenChange("默认压力仅可从管理员入口导入")
