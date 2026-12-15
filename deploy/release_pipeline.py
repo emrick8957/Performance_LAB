@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from zipfile import ZipFile
@@ -26,6 +27,24 @@ class ReleaseError(RuntimeError):
 
 def log_line(log, text):
     log.write((str(text) + "\n").encode("utf-8", errors="replace"))
+
+
+def wait_for_staged_files(paths, log, timeout=20):
+    """Bound the wait for Windows scanners that briefly lock new build files."""
+    deadline = time.monotonic() + timeout
+    for path in paths:
+        logged = False
+        while True:
+            try:
+                with path.open("rb"):
+                    break
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                if not logged:
+                    log_line(log, f"等待新生成文件可读 {path.name}")
+                    logged = True
+                time.sleep(0.2)
 
 
 def run_command(args, log, *, cwd, env=None, timeout=90):
@@ -131,7 +150,13 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
             interpreter = browser_python(config.qa_python, tree, work)
         extract_inputs(config.data, data)
         build = tree / "build.py"
+        if os.name == "nt":
+            paths = [build, *data.iterdir(), *(tree / "src").rglob("*")]
+            wait_for_staged_files((p for p in paths if p.is_file()), log)
         run_command([sys.executable, "-X", "utf8", build, "--data-dir", data], log, cwd=tree)
+        if os.name == "nt":
+            wait_for_staged_files([*(tree / "dist").glob("*.html"),
+                                   *(tree / "build-support").glob("*.json")], log)
         run_command([sys.executable, "-X", "utf8", build, "--check", "--data-dir", data], log, cwd=tree)
         for source in sorted((tree / "src").rglob("*.js")):
             run_command([config.node, "--check", source], log, cwd=tree, timeout=25)

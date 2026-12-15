@@ -1,5 +1,6 @@
 """Isolated Git and HTTP regression tests for the local release console."""
 from contextlib import contextmanager
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
@@ -8,7 +9,7 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -72,6 +73,23 @@ def completed(jobs, jobid):
             return job
         time.sleep(0.025)
     raise AssertionError("Operation stayed busy")
+
+
+class StagingTests(unittest.TestCase):
+    def test_only_retry_transient_access_errors(self):
+        from release_pipeline import wait_for_staged_files
+        path = Mock()
+        log = BytesIO()
+        path.open.side_effect = [PermissionError(), BytesIO()]
+        with patch("release_pipeline.time.sleep") as sleep:
+            wait_for_staged_files([path], log)
+            sleep.assert_called_once()
+        path.open.side_effect = PermissionError()
+        with self.assertRaises(PermissionError):
+            wait_for_staged_files([path], log, timeout=0)
+        path.open.side_effect = FileNotFoundError()
+        with self.assertRaises(FileNotFoundError):
+            wait_for_staged_files([path], log)
 
 
 class ConsoleTests(unittest.TestCase):
