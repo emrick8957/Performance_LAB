@@ -16,7 +16,7 @@ from playwright.sync_api import expect, sync_playwright
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_release_console import ROOT, console, git, request
 from release_console import GitWorkspace, PipelineConfig, ReleaseJobs
-from release_pipeline import extract_commit, extract_inputs
+from release_pipeline import extract_commit, extract_inputs, wait_for_staged_files
 
 
 APP_FILES = ("serve_shared.py", "shared_store.py", "requirements-shared.txt", "dist/index.html",
@@ -57,6 +57,8 @@ def export_revision(source, revision, location, work):
     command(["git", "-c", f"safe.directory={source.as_posix()}", "-C", source,
              "archive", "--format=zip", f"--output={archive}", revision], work / "archive.log")
     extract_commit(archive, location)
+    with (work / "staging.log").open("ab") as log:
+        wait_for_staged_files((p for p in location.rglob("*") if p.is_file()), log, timeout=60)
 
 
 def init_repo(source, location, work, revision="HEAD"):
@@ -216,6 +218,7 @@ def browser_checks(page, install, repo, admin, gateway, baseline, jobs, work, pr
     expect(page.locator("#production")).to_have_text(target[:10], timeout=20_000)
     current = live(install)
     assert current["Commit"] == target
+    assert jobs.history()[0]["profile"] == "e2e"
     actual_page = (install / "app/dist/index.html").read_bytes()
     assert b"qa-console-new-build" in actual_page
     assert rest_workspace(admin) == original
