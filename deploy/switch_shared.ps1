@@ -160,6 +160,17 @@ if ($Site -match '^https://' -and (Test-Path -LiteralPath $directHttp -PathType 
     $env:LAB_HTTP_ACCESS_IMPORT = $directHttp
 }
 $legacyRedirect = Join-Path $private 'ops-http-redirect.caddy'
+# Reuse an existing 8080 redirect listener only on explicitly enabled dual sites.
+$env:LAB_HTTP_COMPAT_IMPORT = 'http-compat-disabled-*.caddy'
+$env:LAB_HTTP_COMPAT_SITE = $null
+if ($directSite -and (Test-Path -LiteralPath $legacyRedirect -PathType Leaf)) {
+    $legacy = (Get-Content -LiteralPath $legacyRedirect -Raw -Encoding UTF8).Trim() -replace '\s+', ' '
+    if ($legacy -ceq "http://:8080 { redir ${Site}{uri} 308 }") {
+        $env:LAB_HTTP_COMPAT_IMPORT = 'lab_http_compat'
+        $env:LAB_HTTP_COMPAT_SITE = "${directSite}:8080"
+    }
+}
+$compatSite = $env:LAB_HTTP_COMPAT_SITE
 $env:LAB_LEGACY_REDIRECT_IMPORT = if ($Site -match '^https://' -and (Test-Path -LiteralPath $legacyRedirect -PathType Leaf)) {$legacyRedirect} else {'redirect-not-configured-*.caddy'}
 $tlsGlobal = Join-Path $private 'ops-tls-global.caddy'
 $tlsSite = Join-Path $private 'ops-tls.caddy'
@@ -172,6 +183,7 @@ try {
     Remove-Item Env:\LAB_GATEWAY_HASH,Env:\LAB_TLS_GLOBAL_IMPORT,Env:\LAB_TLS_CONFIG_IMPORT,Env:\LAB_LEGACY_REDIRECT_IMPORT -ErrorAction SilentlyContinue
     Remove-Item Env:\LAB_GUEST_AUTH_IMPORT -ErrorAction SilentlyContinue
     Remove-Item Env:\LAB_HTTP_ACCESS_IMPORT -ErrorAction SilentlyContinue
+    Remove-Item Env:\LAB_HTTP_COMPAT_IMPORT,Env:\LAB_HTTP_COMPAT_SITE -ErrorAction SilentlyContinue
 }
 
 function Find-ManagedProcess([int] $ProcessId, [string] $Executable, [string] $Argument) {
@@ -188,6 +200,7 @@ $oldApi = Find-ManagedProcess $run.ApiPid $python $serve
 $oldGateway = Find-ManagedProcess $run.GatewayPid $caddy $caddyConfig
 $expected = @{ $EditorPort=$oldApi.Id; $AdminPort=$oldApi.Id; $gatewayPort=$oldGateway.Id }
 if ($directSite) { $expected[80] = $oldGateway.Id }
+if ($compatSite) { $expected[8080] = $oldGateway.Id }
 if ($oldHasCatalog -or $newHasCatalog) {
     $expected[$CatalogPort] = if ($oldHasCatalog) { $oldApi.Id }
 }
@@ -381,6 +394,12 @@ function Test-Release([string] $Address, $live, [bool] $hasCatalog) {
             throw 'The additional HTTP endpoint must challenge clients before serving any workbench data.'
         }
     }
+    if ($live.CompatHttpSite) {
+        $compat = Invoke-WebRequest -Uri "$($live.CompatHttpSite)/index.html" -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
+        if ($compat.StatusCode -ne 401 -or ($compat.Headers['X-Performance-LAB'] -join '') -ne 'shared-single-operator') {
+            throw 'The HTTP compatibility path must require authentication without redirecting.'
+        }
+    }
     foreach ($path in @('/ops/analysis','/ops/admin','/api/ops/session','/operations-admin.html')) {
         $retired = Invoke-WebRequest -Uri "$Address$path" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
         if ($retired.StatusCode -ne 404) { throw 'Legacy public route still accessible.' }
@@ -455,6 +474,7 @@ try {
     Install-ReleaseFiles $prepared $candidateFiles
     $newRun = Start-Release $newHasCatalog $Site
     if ($newRun.DirectHttpSite -ne $directSite) { throw 'Unexpected HTTP gateway configuration.' }
+    if ($newRun.CompatHttpSite -ne $compatSite) { throw 'Unexpected HTTP compatibility configuration.' }
     Test-Release $PublicUrl $newRun $newHasCatalog
     Save-Release $newRun $Commit
     "已部署 $Commit"

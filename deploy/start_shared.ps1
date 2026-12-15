@@ -46,6 +46,16 @@ if ($Site -match '^https://' -and (Test-Path -LiteralPath $directHttp -PathType 
 }
 $env:XDG_DATA_HOME = Join-Path $privateDirectory 'caddy-data'
 $legacyRedirect = Join-Path $privateDirectory 'ops-http-redirect.caddy'
+# Reuse an existing 8080 redirect listener only on explicitly enabled dual sites.
+$env:LAB_HTTP_COMPAT_IMPORT = 'http-compat-disabled-*.caddy'
+$env:LAB_HTTP_COMPAT_SITE = $null
+if ($directSite -and (Test-Path -LiteralPath $legacyRedirect -PathType Leaf)) {
+    $legacy = (Get-Content -LiteralPath $legacyRedirect -Raw -Encoding UTF8).Trim() -replace '\s+', ' '
+    if ($legacy -ceq "http://:8080 { redir ${Site}{uri} 308 }") {
+        $env:LAB_HTTP_COMPAT_IMPORT = 'lab_http_compat'
+        $env:LAB_HTTP_COMPAT_SITE = "${directSite}:8080"
+    }
+}
 $env:LAB_LEGACY_REDIRECT_IMPORT = if ($Site -match '^https://' -and (Test-Path -LiteralPath $legacyRedirect -PathType Leaf)) {$legacyRedirect} else {'redirect-not-configured-*.caddy'}
 $tlsGlobal = Join-Path $privateDirectory 'ops-tls-global.caddy'
 $env:LAB_TLS_GLOBAL_IMPORT = if (Test-Path -LiteralPath $tlsGlobal -PathType Leaf) {$tlsGlobal} else {'tls-global-not-configured-*.caddy'}
@@ -76,6 +86,7 @@ try {
     [pscustomobject] @{
         Site = $Site
         DirectHttpSite = $directSite
+        CompatHttpSite = $env:LAB_HTTP_COMPAT_SITE
         Administrator = "http://127.0.0.1:$CatalogPort/admin.html"
         LocalWorkbench = "http://127.0.0.1:$AdminPort/index.html"
         ApiPid = $api.Id
@@ -88,6 +99,7 @@ try {
     throw
 } finally {
     Remove-Item Env:\LAB_HTTP_ACCESS_IMPORT -ErrorAction SilentlyContinue
+    Remove-Item Env:\LAB_HTTP_COMPAT_IMPORT,Env:\LAB_HTTP_COMPAT_SITE -ErrorAction SilentlyContinue
     Remove-Item Env:\LAB_TLS_CONFIG_IMPORT,Env:\LAB_TLS_GLOBAL_IMPORT,Env:\LAB_LEGACY_REDIRECT_IMPORT -ErrorAction SilentlyContinue
     Remove-Item Env:\LAB_GATEWAY_HASH -ErrorAction SilentlyContinue
     Remove-Item Env:\LAB_GUEST_AUTH_IMPORT -ErrorAction SilentlyContinue

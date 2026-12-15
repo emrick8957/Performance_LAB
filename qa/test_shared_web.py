@@ -3,6 +3,7 @@ import base64
 from contextlib import ExitStack
 import csv
 import gzip
+from http.client import HTTPConnection
 from io import StringIO
 import os
 from pathlib import Path
@@ -201,7 +202,8 @@ def test_browser(site, local, credentials, guest_credentials, engine):
 def main():
     caddy = Path(os.environ["LAB_QA_CADDY"])
     engine = os.environ["PLAYWRIGHT_CHROMIUM_EXECUTABLE"]
-    gateway_port, editor_port, admin_port, catalog_port, secondary_port = free_ports(5)
+    gateway_port, editor_port, admin_port, catalog_port, secondary_port, compat_port = free_ports(6)
+    compat = f"http://127.0.0.1:{compat_port}"
     secondary = f"http://127.0.0.1:{secondary_port}"
     site, local = f"http://127.0.0.1:{gateway_port}", f"http://127.0.0.1:{admin_port}"
     username, password = "lab", "QA-only-shared-gateway-password"
@@ -219,6 +221,12 @@ def main():
         extra_site = Path(directory) / "lab-http.caddy"
         extra_site.write_text(secondary + " {\n bind 127.0.0.1\n import lab_workbench\n}\n", encoding="utf-8")
         env["LAB_HTTP_ACCESS_IMPORT"] = str(extra_site)
+        env["LAB_HTTP_COMPAT_SITE"] = compat
+        env["LAB_HTTP_COMPAT_IMPORT"] = "lab_http_compat"
+        redirect = Path(directory) / "legacy.caddy"
+        redirect.write_text(f"http://:{compat_port} {{\n bind 127.0.0.1\n redir {site}{{uri}} 308\n}}\n",
+                            encoding="utf-8")
+        env["LAB_LEGACY_REDIRECT_IMPORT"] = str(redirect)
         guest_headers = {"Authorization": "Basic " + base64.b64encode(f"guest:{guest_password}".encode()).decode()}
         api_log = stack.enter_context(open(Path(directory) / "api.log", "w+b"))
         gateway_log = stack.enter_context(open(Path(directory) / "gateway.log", "w+b"))
@@ -229,6 +237,8 @@ def main():
         stack.callback(stop, backend)
         config = Path(directory) / "Caddyfile"
         template = (ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+        template = template.replace("{$LAB_HTTP_COMPAT_SITE:http://127.0.0.1:8080} {",
+                                    "{$LAB_HTTP_COMPAT_SITE:http://127.0.0.1:8080} {\n\t\tbind 127.0.0.1")
         config.write_text(template.replace("{$LAB_SITE:http://:8080} {",
                                            "{$LAB_SITE:http://:8080} {\n\tbind 127.0.0.1"), encoding="utf-8")
         gateway = subprocess.Popen([str(caddy), "run", "--config", str(config), "--adapter", "caddyfile"],
@@ -238,6 +248,20 @@ def main():
             ready(local + "/healthz", 200, (backend, gateway))
             ready(site, 401, (backend, gateway))
             ready(secondary, 401, (backend, gateway))
+            ready(compat + "/index.html", 401, (backend, gateway))
+            probe = HTTPConnection("127.0.0.1", compat_port, timeout=5)
+            try:
+                probe.request("GET", "/?view=results")
+                response = probe.getresponse()
+                assert response.status == 308 and response.getheader("Location") == site + "/?view=results"
+            finally:
+                probe.close()
+            for path in ("/index.html", "/api/workspace"):
+                for login in (headers, guest_headers):
+                    with urlopen(Request(compat + path, headers=login), timeout=8) as response:
+                        assert response.status == 200 and response.geturl() == compat + path
+                        if path == "/index.html":
+                            assert (b'data-guest="true"' in response.read()) == (login is guest_headers)
             check_compression(secondary, headers, False)
             check_compression(secondary, guest_headers, True)
             for path, creds, expected in (("/admin.html", headers, 404), ("/admin.html", guest_headers, 403)):

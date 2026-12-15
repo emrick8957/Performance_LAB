@@ -53,4 +53,13 @@
 }
 
 import "{$LAB_HTTP_ACCESS_IMPORT:http-access-disabled-*.caddy}"
+# Some browsers automatically upgrade port 80. Keep the old root bookmark
+# while allowing an explicit /index.html on the existing redirect listener.
+(lab_http_compat) {
+	{$LAB_HTTP_COMPAT_SITE:http://127.0.0.1:8080} {
+		redir / {$LAB_SITE}{uri} 308
+		import lab_workbench
+	}
+}
+import {$LAB_HTTP_COMPAT_IMPORT:http-compat-disabled-*.caddy}
 import "{$LAB_LEGACY_REDIRECT_IMPORT:redirect-not-configured-*.caddy}"
