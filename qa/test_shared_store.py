@@ -16,7 +16,10 @@ from shared_store import (ForbiddenChange, InvalidWorkspace, WorkspaceConflict, 
 def suite(key="TS-000001", name="QA suite"):
     return {"id": key, "name": name, "route": "ASCEND_NATIVE", "group": "CG-000001", "version": "1.0",
             "profile": {"mode": "fixed", "product_combination": ""}, "rows": [
-                {"name": "qa_case", "case_id": "C03", "repeat": 1}],
+                {"name": "qa_case", "case_id": "C03", "repeat": 1, "phase": "完整PD",
+                 "input_len": 4096, "output_len": 2048, "data_num": 128, "concurrency": 32,
+                 "request_rate": 0, "dp": 1, "seed": 1, "dataset_type": "normal", "prefix_ratio": 0,
+                 "prefix_num": 0, "prefix_test": False, "enable_think": False, "ttft": 4, "tpot": 20}],
             "standard": "Unified", "standardVersion": "V0.4", "created": "2026-01-01T00:00:00Z"}
 
 

@@ -39,9 +39,9 @@ CREATE_FIXTURE = """([kind,id,n])=>{
     if(kind==='max')return row;
     row.name='QA_1094_'+(i+1);
     row.data_num=512+i;
-    row.concurrency=16+i;
+    row.concurrency=kind==='slo'?16+4*Math.floor(i/base.length):16+i;
     row.request_rate=kind==='slo'?0:i/10;
-    row.seed=700+i;
+    row.seed=700+(kind==='slo'?i%base.length:i);
     row.repeat=2+i%3;
     row.derived=i%2===0;
     row.workloadRevision=i%2+1;
@@ -294,7 +294,12 @@ def run_regeneration(page,base,history,receipt,dialogs):
 
 def run_slo_and_max(stack,browser,errors,base,history,receipt):
     page=new_page(stack,browser,errors,[])
-    first=install(page,base,history,"slo",4)
+    install(page,base,history,"slo",4)
+    wizard(page,"clone-suite",SOURCE)
+    wizard(page,"next")
+    assert snapshot(page)["step"]==5 and "覆盖 1/5" in page.locator("#toast").inner_text()
+    page=new_page(stack,browser,errors,[])
+    first=install(page,base,history,"slo",20)
     wizard(page,"clone-suite",SOURCE)
     inherited=snapshot(page)
     assert all(r["scanKind"]=="explore" and r["scanRound"]==1 and not r.get("inheritGroup")

@@ -3,29 +3,60 @@ function hasMaxSelection106(){return W.suite==='Unified'&&W.selected.some(isMaxC
 function maxField106(label,key,def,type='number',hint=''){
  let value=maxDefault106(W,key,def);return `<div class="field"><label for="w-${key}">${esc(label)}</label><input id="w-${key}" class="finput" data-w="${key}" type="${type}" ${type==='number'?'step="any"':''} value="${esc(value??'')}" placeholder="待绑定">${hint?`<small>${esc(hint)}</small>`:''}</div>`;
 }
-function maxEnvironment106(){let plan;try{plan=maxPlan106(W);}catch(e){plan=null;}
- return section('W07 · 最长序列有效容量',`<div class="formgrid">${maxField106('昇腾有效上下文容量(Token)','maxSequenceNativeContext',null,'number','按模型、引擎及实际服务限制核定；不是默认1M')}${maxField106('MA有效上下文容量(Token)','maxSequenceMAContext',null,'number','双路径都选时两项必填；仅单路径时仅绑定适用路径')}${maxField106('模板/特殊Token预留','maxSequenceReserve',1024,'number','若输入已包含全部模板开销可设0')}${field('最长序列比较口径','maxSequenceScope','text','单路径独立容量请分别创建；同序列比较可指定双路径共同长度',[['selected','所选路径共同上限'],['both','双路径共同上限（含单路径测试）']])}${maxField106('容量核验说明','maxSequenceCapacityEvidence','','text','可填写实际配置来源/测试报告，不自动证明容量')}</div>${note(plan?`计算边界：${fmt(plan.effectiveContext,0)} − 1024 − ${fmt(plan.reserve,0)} = <b>${fmt(plan.boundaryInput,0)}</b> 输入Token；纯P使用相同输入、输出1。`:'请填写实际有效上下文容量，再生成最长序列。','warning')}`);
+function maxCapacityNote106(){
+  try{
+    const plan=maxPlan106(W);
+    return note(`最长输入 = ${fmt(plan.effectiveContext,0)} − 1024 − ${fmt(plan.reserve,0)} = <b>${fmt(plan.boundaryInput,0)}</b> Token。纯 P 使用相同输入，实际输出 1 Token。`,'warning');
+  }catch(e){return note(esc(e.message),'warning');}
 }
-const maxStep3Before106=step3;step3=function(){return maxStep3Before106()+(hasMaxSelection106()?maxEnvironment106():'');};
-function maxStrategy106(){let mode=W.mode==='slo',purpose=maxPurpose106(W),plan,issue=firstDraftMaxPlanIssue106();try{plan=maxPlan106(W);}catch(e){issue=e.message;}
- const sample=mode?`<div class="formgrid">${maxField106('W07最少请求数','maxSequenceMinN',8)}${W.searchAxis==='concurrency'?maxField106('W07请求数/并发倍数','maxSequenceFactor',3):maxField106('W07速率扫描并发保护上限','maxSequenceRateCap',8)+maxField106('W07目标采样时长(s)','maxSequenceRateSeconds',120)}</div>`:'';
- let n=plan&&purpose==='probe'?maxProbeLevels106(plan.boundaryInput):[];
- return section('W07 · 最长序列专用策略',`<div class="formgrid">${field('测试目的','maxSequencePurpose','text','长度边界探索只允许固定负载及完整PD/纯P',[['max','最长序列性能测试'],['probe','序列边界探索（仅保存过程）']])}${maxField106('W07 TTFT目标(s)','maxSequenceTTFT',null,'number','先标定；固定SLO完整PD/纯P必须填写，纯D不适用')}${W.selected.some(k=>['D09','D10'].includes(k))?field('最长序列真实KV已就绪','maxSequenceKVConfirmed','text','纯D还需实际隔离参数绑定',[['','未确认'],['confirmed','已确认真实KV及D侧隔离']]):''}</div>${sample}${note(issue?esc(issue):`有效容量 ${fmt(plan.effectiveContext,0)} Token，目标输入 ${fmt(plan.boundaryInput,0)} Token。${purpose==='probe'?'边界探索档位：'+n.map(x=>fmt(x,0)).join(' / ')+'；N=8、C=1、R=0、探索repeat=1，仅保留过程。':mode?'W07独立默认：并发1～8、步长1，N=max(8,3×C)；速率0.05～0.4 req/s，步长0.05，保护并发8。逐评价点可覆盖。':'默认N=8、C=1、R=0、repeat=3；实际可承载容量、稳态和样本量需现场验证。'}`,'warning')}`);
+function maxEnvironment106(){
+ return section('W07 · 最长序列有效容量',`<div class="formgrid">${maxField106('昇腾有效上下文容量(Token)','maxSequenceNativeContext',null,'number','按模型、引擎及实际服务限制核定；不是默认1M')}${maxField106('MA有效上下文容量(Token)','maxSequenceMAContext',null,'number','双路径都选时两项必填；仅单路径时仅绑定适用路径')}${maxField106('模板/特殊Token预留','maxSequenceReserve',1024,'number','若输入已包含全部模板开销可设0')}${field('最长序列比较口径','maxSequenceScope','text','单路径独立容量请分别创建；同序列比较可指定双路径共同长度',[['selected','所选路径共同上限'],['both','双路径共同上限（含单路径测试）']])}${maxField106('容量核验说明','maxSequenceCapacityEvidence','','text','可填写实际配置来源/测试报告，不自动证明容量')}</div><div data-max-capacity>${maxCapacityNote106()}</div>`);
 }
-function plannedCount106(){let base=expandedUnified();if(hasMaxSelection106()&&maxPurpose106(W)==='probe'){try{let plan=maxPlan106(W);return base.filter(c=>c.wl==='W07').length*maxProbeLevels106(plan.boundaryInput).length;}catch(e){return '待绑定';}}return base.length;}
-const maxStep4Before106=step4;step4=function(){let h=maxStep4Before106();if(!hasMaxSelection106())return h;return maxStrategy106()+h;};
+const maxStep3Before106=step3;step3=function(){return maxStep3Before106()+(hasMaxSelection106()?maxEnvironment106()+longestDecodeFields():'');};
+function plannedCount106(){return expandedUnified().length;}
+
+function longestDecodeSelected(){
+  return hasMaxSelection106() && expandedUnified().some(c=>c.wl==='W07' && c.phase==='纯D');
+}
+function longestDecodeFields(){
+  if(!longestDecodeSelected()) return '';
+  return section('纯 D · 执行条件','<div class="formgrid two">'+
+    field('纯D执行机制','dMechanism','text','最长序列需要真实 KV 预热复用',[['','请选择测试方式'],['D-REAL-KV','真实KV预热复用']])+
+    field('最长序列真实KV已就绪','maxSequenceKVConfirmed','text','更改路径或容量后须重新核对',[['','未确认'],['confirmed','已确认真实KV及D侧隔离']])+'</div>');
+}
+function previewMaximum(){
+  try {return fmt(maxPlan106(W).boundaryInput,0)+' Token';}
+  catch(e){return e.message;}
+}
 function maxConfigErrors106(p,cases){let err=[];if(!cases.length)return err;try{maxPlan106(p);}catch(e){err.push(e.message);}
- let purpose=maxPurpose106(p);if(!['max','probe'].includes(purpose))err.push('W07测试目的非法');
- if(purpose==='probe'&&(p.mode!=='fixed'||cases.some(c=>c.phase==='纯D')||p.suite!=='Unified'||p.selected?.some(k=>!isMaxCase106(k))))err.push('长度边界探索仅允许W07完整PD/纯P、固定负载；请单独建立探索套');
- let tt=p.maxSequenceTTFT;if(tt!==null&&tt!==undefined&&(!finite(tt)||tt<=0))err.push('W07 TTFT目标必须为正数或空');
- if(p.mode==='slo'&&cases.some(c=>c.phase!=='纯D')&&(!finite(tt)||tt<=0))err.push('W07固定SLO须先标定并填写TTFT目标(s)');
+ if(maxPurpose106(p)!=='max')err.push('历史探索配置仅供追溯，请新建最长序列性能测试');
  if(cases.some(c=>c.phase==='纯D')&&(p.dMechanism!=='D-REAL-KV'||p.maxSequenceKVConfirmed!=='confirmed'))err.push('W07纯D须选择真实KV预热复用并确认最长序列KV就绪及D隔离');
- if(p.mode==='slo')for(let [k,v] of [['最低请求数',maxDefault106(p,'maxSequenceMinN',8)],['并发倍数',maxDefault106(p,'maxSequenceFactor',3)],['速率保护并发',maxDefault106(p,'maxSequenceRateCap',8)],['速率采样时长',maxDefault106(p,'maxSequenceRateSeconds',120)]])if(!Number.isSafeInteger(v)||v<=0)err.push('W07 '+k+'须为正整数');
+ if(p.mode==='slo')for(let [k,v] of [['最低请求数',maxDefault106(p,'maxSequenceMinN',8)],
+   ...(p.searchAxis==='concurrency' ? [['并发倍数',maxDefault106(p,'maxSequenceFactor',3)]] :
+     [['速率保护并发',maxDefault106(p,'maxSequenceRateCap',8)],['速率采样时长',maxDefault106(p,'maxSequenceRateSeconds',120)]])])if(!Number.isSafeInteger(v)||v<=0)err.push('W07 '+k+'须为正整数');
  return err;
 }
 // Add values only to W07 rows. Normal W01–W06 rows and old frozen snapshots unchanged.
-const mkrowBefore106=mkrow;mkrow=function(c){let r=mkrowBefore106(c);if(c.wl!=='W07')return r;let meta=maxPlan106(W);return {...r,workloadId:'W07',input_len:meta.boundaryInput,data_num:8,concurrency:1,request_rate:0,repeat:meta.purpose==='probe'?1:3,ttft:c.phase==='纯D'?null:W.maxSequenceTTFT??null,maxSequence:{...meta,targetInput:meta.boundaryInput},origin:'W07 动态最长序列；有效容量、模板开销与现场授权待核验'};};
-const makeBefore106=makeRows;makeRows=function(){let base=expandedUnified().filter(c=>c.wl==='W07'),err=maxConfigErrors106(W,base);if(err.length){W.rows=[];toast(err[0]);return;}makeBefore106();if(base.length&&maxPurpose106(W)==='probe'){let out=[];W.counter=0;for(let r of W.rows){for(let il of maxProbeLevels106(r.maxSequence.boundaryInput)){let uid=++W.counter;out.push({...clone(r),uid,name:`PL_${r.case_id}_LEN_${il}_${uid}`,input_len:il,derived:il!==r.maxSequence.boundaryInput,maxSequence:{...r.maxSequence,targetInput:il},origin:'W07 序列边界探索；仅保存过程',repeat:1});}}W.rows=out;invalidateDraftConfirmation();}};
+const mkrowBefore106=mkrow;
+mkrow=function(c){
+  const row=mkrowBefore106(c);
+  if(c.wl!=='W07')return row;
+  const plan=maxPlan106(W), defaults=longestDefaults();
+  return {...row,input_len:plan.boundaryInput,repeat:3,ttft:c.phase==='纯D'?null:defaults.ttft,
+    defaultRevision:defaults.revision,maxSequence:{...plan,targetInput:plan.boundaryInput},
+    origin:'动态最长序列 · 默认值修订 '+defaults.revision+' · 输入长度按环境容量计算'};
+};
+const makeBefore106=makeRows;
+makeRows=function(){
+  if(maxPurpose106(W)==='probe'){
+    toast('旧探索套仅供历史追溯，请另建测试套');return;
+  }
+  const base=expandedUnified().filter(c=>c.wl==='W07');
+  const errors=maxConfigErrors106(W,base);
+  if(errors.length){W.rows=[];toast(errors[0]);return;}
+  delete W.maxSequenceTTFT;
+  makeBefore106();
+};
 const checkBefore106=checkScanDesign;checkScanDesign=function(msg=false){let err=hasMaxSelection106()?maxConfigErrors106(W,expandedUnified().filter(c=>c.wl==='W07')):[];if(err.length){if(msg)toast(err[0]);return false;}return checkBefore106(msg);};
 function frozenMaxPlanIssue106(profile,plan){
  if(!plan)return 'W07动态容量未解析，请确认后重新生成';
@@ -38,6 +69,7 @@ function frozenMaxPlanIssue106(profile,plan){
  if(selected.some(path=>!plan.paths.includes(path))||(profile.route&&!plan.paths.includes(profile.route))){
   return '新增路径不属于冻结最长序列计划，请绑定容量并确认重新生成共同长度';
  }
+ if(profile===W&&profile.maxSequenceScope!=='both'&&plan.paths.length!==selected.length)return '所选路径与冻结最长序列计划不同，请确认重新生成';
  if(profile.maxSequenceScope==='both'&&plan.paths.length!==2)return '双路径共同口径已改变，请确认重新生成';
  const frozen=Object.fromEntries(Object.keys(current).map(key=>[key,plan[key]]));
  if(JSON.stringify(canonical105(current))!==JSON.stringify(canonical105(frozen))){
@@ -65,20 +97,26 @@ validateRows=function(rows,profile=W){
  let out=r.phase==='纯P'?1:1024;if(r.output_len!==out||r.input_len+1024+m.reserve>m.effectiveContext)push(v.errors,'输出目标或模板预留超出最长序列预算');
  if(r.phase!=='纯D'&&(r.dataset_type!=='normal'||r.prefix_ratio!==0||r.prefix_num!==0||r.prefix_test!==false))push(v.errors,'W07 完整 PD / 纯 P 须使用公共前缀比例 0');
  if(r.phase==='纯D'&&(profile.dMechanism!=='D-REAL-KV'||profile.maxSequenceKVConfirmed!=='confirmed'))push(v.pending,'最长序列真实KV就绪/隔离机制未确认');
- if(profile.mode==='slo'&&r.phase!=='纯D'&&(!finite(r.ttft)||r.ttft<=0))push(v.errors,'W07固定SLO须填写已标定TTFT');
+ if(!r.sloSource&&profile.mode==='slo'&&r.phase!=='纯D'&&(!finite(r.ttft)||r.ttft<=0))push(v.errors,'W07固定SLO须填写已标定TTFT');
  if(m.purpose==='probe'&&(profile.mode!=='fixed'||r.phase==='纯D'||r.concurrency!==1||r.request_rate!==0||r.data_num!==8||r.repeat!==1||!maxProbeLevels106(m.boundaryInput).includes(r.input_len)))push(v.errors,'边界探索仅固定负载、C=1、N=8、R=0、repeat=1及计划长度档位');
  if(!['max','probe'].includes(m.purpose))push(v.errors,'未知最长序列用途');
  if(r.phase!=='纯D'&&!finite(r.ttft))push(v.warnings,'TTFT待标定，不授予完整SLO资格');
  push(v.warnings,'最长序列为设计计算值；需实际长度、截断、稳态、显存及执行授权证据；样本量低时仅供探索，正式评价需补充样本');
  }return v;};
 // Configuration metadata is exported as companion files; 14-column CONF remains untouched.
-const maxProfileBefore106=profileExport;profileExport=function(s){let p=maxProfileBefore106(s),m=s.rows.filter(isMaxRow106).map(c=>c.maxSequence).filter(Boolean);if(m.length)p.max_sequence={plans:[...new Map(m.map(x=>[JSON.stringify(x),x])).values()],capacity_evidence:s.profile.maxSequenceCapacityEvidence||null,ttft_design_s:s.profile.maxSequenceTTFT??null,kv_confirmed:s.profile.maxSequenceKVConfirmed==='confirmed',scope:s.profile.maxSequenceScope||'selected',status:'DESIGN_ONLY_NOT_EXECUTED'};return p;};
+function projectedTTFT(s) {
+  const rows=s.rows.filter(r=>r.maxSequence && r.phase!=='纯D');
+  if(!s.rows.some(r=>r.sloSource))return s.profile.maxSequenceTTFT??null;
+  const value=rows[0]?.ttft;
+  return finite(value)&&value>0&&rows.every(r=>r.ttft===value)?value:null;
+}
+const maxProfileBefore106=profileExport;profileExport=function(s){let p=maxProfileBefore106(s),m=s.rows.filter(isMaxRow106).map(c=>c.maxSequence).filter(Boolean);if(m.length)p.max_sequence={plans:[...new Map(m.map(x=>[JSON.stringify(x),x])).values()],capacity_evidence:s.profile.maxSequenceCapacityEvidence||null,ttft_design_s:projectedTTFT(s),kv_confirmed:s.profile.maxSequenceKVConfirmed==='confirmed',scope:s.profile.maxSequenceScope||'selected',status:'DESIGN_ONLY_NOT_EXECUTED'};return p;};
 const maxPolicyBefore106=policyFor;policyFor=function(s){let p=maxPolicyBefore106(s);if(s.rows.some(isMaxRow106))p.cases=p.cases.map((x,i)=>{let c=s.rows[i];return c.maxSequence?{...x,max_sequence:c.maxSequence,sampling:{data_num:c.data_num,concurrency:c.concurrency,request_rate:c.request_rate,repeat:c.repeat},length_evidence_required_for_final:true}:x;});return p;};
-const maxMappingBefore106=mappingFor;mappingFor=function(s){let any=s.rows.some(isMaxRow106);return maxMappingBefore106(s).map((x,i)=>{let m=s.rows[i].maxSequence;return any?{...x,workload_id:m?'W07':s.rows[i].workloadId||'',max_sequence_purpose:m?.purpose??'',effective_context:m?.effectiveContext??'',template_reserve:m?.reserve??'',resolved_input:m?.targetInput??''}:x;});};
+const maxMappingBefore106=mappingFor;mappingFor=function(s){let any=s.rows.some(isMaxRow106);return maxMappingBefore106(s).map((x,i)=>{let m=s.rows[i].maxSequence;return any?{...x,workload_id:m?'W07':s.rows[i].workloadId||'',max_sequence_purpose:m?.purpose??'',...(s.rows[i].sloSource?{default_revision:s.rows[i].defaultRevision??''}:{}),effective_context:m?.effectiveContext??'',template_reserve:m?.reserve??'',resolved_input:m?.targetInput??''}:x;});};
 function addMaxColumns106(s,m){if(!s.rows.some(isMaxRow106))return m;let h=['最长序列用途','有效上下文容量(Token)','模板预留(Token)','逐请求截断核验','长度核验证据','序列执行状态'];m.headers.push(...h);m.notes.push('W07 max=性能测试；probe=长度探索','冻结的共同有效容量，非实测能力证明','冻结模板预留；不重复计算已包含的开销','未核验/未截断/有截断；均值一致不证明每请求未截断','填写逐请求Token统计、截断/拒绝日志或报告来源；正式自主摸高须核验','未核验/成功/拒绝/OOM/超时/失败；失败需提供证据且仅保存过程');m.rows.forEach((r,i)=>{let c=s.rows[i].maxSequence;r.push(...(c?[c.purpose,c.effectiveContext,c.reserve,'未核验','','未核验']:[null,null,null,null,null,null]));});return m;}
 function maxImportCheck106(s,a,raws){for(let [i,r] of a.entries()){let c=r.baselineBinding||s.rows.find(x=>x.name===r.name);if(!c?.maxSequence)continue;let raw=raws[i]||r.raw||{},m=c.maxSequence;for(let [fields,target] of [[['最长序列用途','max_sequence_purpose'],m.purpose],[['有效上下文容量(Token)','effective_context'],m.effectiveContext],[['模板预留(Token)','template_reserve'],m.reserve]]){let val=lcField(raw,fields);if(val!=null&&val!==''&&String(val)!==String(target))r.errors.push(fields[0]+'与冻结W07配置不一致');}
  let failure=String(lcField(raw,['序列执行状态','max_sequence_execution'])||'').trim(),proof=String(lcField(raw,['长度核验证据','max_sequence_evidence'])||'').trim();if(!r.baselineBinding&&['拒绝','OOM','超时','失败','rejected','oom','timeout','failed'].includes(failure)&&proof){r.errors=r.errors.filter(e=>e!=='没有可识别的性能指标');r.warnings.push('明确失败状态及证据：仅登记失败观察，不填造性能值');}
- let a=maxResult106(s,c,r);r.warnings.push('W07 '+a.status,...a.bad,...a.missing);if(!a.verified)r.warnings.push('仅平均长度核对，逐请求截断状态不能自动推断');if(!a.publishable)r.warnings.push('W07仅保存测试结果，不具备基线发布资格');r.slo+=' · '+a.status+(c.phase!=='纯D'&&!finite(c.ttft??c.ref_ttft)?' · TTFT待标定':'');r.valid=r.errors.length===0&&!r.duplicate;
+ let a=maxResult106(s,c,r);r.warnings.push('W07 '+a.status,...a.bad,...a.missing);if(!a.verified)r.warnings.push('仅平均长度核对，逐请求截断状态不能自动推断');if(!a.publishable)r.warnings.push('W07仅保存测试结果，不具备基线发布资格');r.slo+=' · '+a.status+(c.phase!=='纯D'&&!finite(executionTarget(c,'ttft'))?' · TTFT待标定':'');r.valid=r.errors.length===0&&!r.duplicate;
  }return a;}
 const maxValidateImportBefore106=validateImport;validateImport=function(s,rows,file,hash){return maxImportCheck106(s,maxValidateImportBefore106(s,rows,file,hash),rows);};
 const maxExistingBefore106=lcExistingValidate;lcExistingValidate=function(s,rows,file,hash){return maxImportCheck106(s,maxExistingBefore106(s,rows,file,hash),rows);};

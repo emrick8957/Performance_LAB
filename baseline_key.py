@@ -94,7 +94,7 @@ def make_key(profile, row, route, prefix, *, existing=False, strategy=None):
                 continue
             value = row.get(field)
             ref = "ref_" + field
-            if value is None:
+            if value is None and not row.get('sloSource'):
                 value = row.get(ref)
             # An explicit null in a historical single-target binding is different from absent evidence.
             if value is None and existing and field in row and ref in row:

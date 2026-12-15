@@ -57,12 +57,212 @@ BUILTIN_WORKLOADS = {f"W{n:02d}" for n in range(1, 8)}
 BUILTIN_CASE_LIMIT = {"C":14, "P":7, "D":10}
 
 
+def validate_dynamic_defaults(catalog):
+    history = catalog.get("dynamicDefaults", [])
+    if not isinstance(history, list):
+        raise InvalidWorkspace("动态负载默认值列表无效")
+    fields = {"id", "revision", "source_type", "name", "conditions", "ttft"}
+    for index, item in enumerate(history, 1):
+        if (not isinstance(item, dict) or set(item) != fields or item["id"] != "W07"
+                or type(item["revision"]) is not int or item["revision"] != index
+                or item["source_type"] != "USER_INPUT"
+                or not isinstance(item["name"], str) or not item["name"].strip() or len(item["name"]) > 80
+                or not isinstance(item["conditions"], str) or len(item["conditions"]) > 500
+                or item["ttft"] is not None and not valid_target(item["ttft"], 1000)):
+            raise InvalidWorkspace("W07 默认值或修订无效")
+
+
+def guard_dynamic_change(previous, submitted, admin):
+    old = previous.get("workloadCatalog", {}).get("dynamicDefaults", [])
+    catalog = submitted.get("workloadCatalog", {})
+    new = catalog.get("dynamicDefaults", [])
+    if old == new:
+        return
+    if not admin:
+        raise ForbiddenChange("动态负载默认值仅限管理员维护")
+    if len(new) != len(old)+1 or new[:-1] != old or "W07" in catalog.get("disabled", []):
+        raise InvalidWorkspace("仅可为已启用的 W07 追加一条默认值修订")
+    if old and all(old[-1][k] == new[-1][k] for k in ("name", "conditions", "ttft")):
+        raise InvalidWorkspace("动态负载默认值未变更")
+    events = [event for event in submitted.get("audit", [])[len(previous.get("audit", [])):]
+              if event.get("action") == "修改动态负载默认值" and event.get("ids") == ["W07"]]
+    if len(events) != 1:
+        raise InvalidWorkspace("W07 变更缺少差异审计")
+    events[0].update(actor="本机管理员", at=datetime.now(timezone.utc).isoformat(),
+                     before=old[-1] if old else {"id": "W07", "revision": 0, "ttft": None},
+                     after=new[-1])
+
+
+def pressure_initial(key):
+    return (8, 1, 0) if key == "W07" else (128, 32, 0)
+
+
+def valid_target(value, scale=1):
+    return type(value) in (float, int) and 0 < value <= 1.7976931348623157e308 / scale
+
+
+def safe_integer(value, minimum=1):
+    return type(value) is int and minimum <= value <= 2**53 - 1
+
+
+MAX_CASES = {"C13": "完整PD", "C14": "完整PD", "P07": "纯P", "D09": "纯D", "D10": "纯D"}
+
+
+def check_longest_plan(suite, row):
+    p, m = suite["profile"], row.get("maxSequence")
+    phase = row.get("phase")
+    if (not isinstance(m, dict) or m.get("purpose") != "max" or m.get("workloadId") != "W07"
+            or p.get("maxSequencePurpose", "max") != "max" or row.get("workloadId") != "W07"
+            or phase != MAX_CASES.get(row.get("case_id")) or phase is None):
+        raise InvalidWorkspace("最长序列配置无效，历史探索套只保留原用途")
+    paths = m.get("paths")
+    if (not isinstance(paths, list) or not paths or any(path not in ROUTES for path in paths)
+            or suite["route"] not in paths or len(set(paths)) != len(paths)
+            or p.get("maxSequenceScope") == "both" and set(paths) != ROUTES
+            or not set(p.get("paths") or [suite["route"]]).issubset(paths)):
+        raise InvalidWorkspace("最长序列路径不符合冻结计划")
+    limits = {path: p.get("maxSequenceMAContext" if path == "MA_SERVICE" else "maxSequenceNativeContext")
+              for path in paths}
+    context, reserve = p.get("context"), p.get("maxSequenceReserve", 1024)
+    if not all(safe_integer(x) for x in [context, *limits.values()]) or not safe_integer(reserve, 0):
+        raise InvalidWorkspace("最长序列缺少有效容量或预留")
+    effective = min(context, *limits.values())
+    length = effective - 1024 - reserve
+    expected = dict(routeLimits=limits, configuredContext=context, effectiveContext=effective,
+                    reserve=reserve, outputBudget=1024, boundaryInput=length, targetInput=length)
+    if (length <= 0 or any(m.get(k) != v for k, v in expected.items())
+            or row.get("input_len") != length or row.get("output_len") != (1 if phase == "纯P" else 1024)):
+        raise InvalidWorkspace("最长序列长度与冻结预算不一致")
+    if phase == "纯D":
+        if (p.get("dMechanism") != "D-REAL-KV" or p.get("maxSequenceKVConfirmed") != "confirmed"
+                or row.get("prefix_ratio") is not None):
+            raise InvalidWorkspace("最长序列纯 D 需确认真实 KV 隔离")
+    elif (row.get("prefix_ratio") != 0 or row.get("prefix_num") != 0
+          or row.get("prefix_test") is not False or row.get("dataset_type") != "normal"):
+        raise InvalidWorkspace("最长序列 PD / P 必须使用零公共前缀")
+
+
+def grid_levels(plan, axis):
+    values = [plan.get(k) for k in ("min", "max", "step")] if isinstance(plan, dict) else []
+    if (len(values) != 3 or axis not in ("concurrency", "request_rate")
+            or not all((safe_integer if axis == "concurrency" else valid_target)(x) for x in values)):
+        raise InvalidWorkspace("扫描范围或步长无效")
+    lo, hi, step = values
+    if hi < lo or (hi-lo)/step >= 200:
+        raise InvalidWorkspace("每组扫描最多 200 档")
+    levels = [round(lo+i*step, 8) for i in range(math.floor((hi-lo)/step+1e-8)+1)]
+    if levels[-1] < hi-1e-8:
+        levels.append(hi)
+    if len(levels) > 200 or len(set(levels)) != len(levels) or levels[0] <= 0:
+        raise InvalidWorkspace("扫描档位超限或重复")
+    return set(levels)
+
+
+def check_followup(suite, row, previous, levels):
+    source = row.get("pressureSource") or {}
+    parent = previous.get(suite.get("copyOf"))
+    kind = row.get("scanKind")
+    level = row.get(row["scanAxis"])
+    if (not parent or not row.get("inheritSignature") or row["inheritGroup"] != row["searchGroup"]
+            or kind not in ("confirm", "refine") or level not in levels
+            or kind == "confirm" and len(levels) != 1):
+        raise InvalidWorkspace("同组补测或复测缺少有效父组及档位")
+    if source and (source.get("suiteId") != parent["id"] or source.get("version") != parent["version"]
+                   or source.get("kind") != ("retest" if kind == "confirm" else "followup")):
+        raise InvalidWorkspace("同组补测或复测与父套版本不符")
+    group = governance.scan_group(suite, row)
+    if not any(governance.scan_group(parent, c) == group
+               and (not source or c["name"] == source.get("runName"))
+               and (kind != "confirm" or level == c.get(row["scanAxis"]))
+               for c in parent["rows"]):
+        raise InvalidWorkspace("不允许改变父组目标或跨组补档")
+
+
+def check_frozen_design(suite, workspace, previous):
+    """Check new Unified configurations only. Never normalize or rewrite old snapshots."""
+    p = suite["profile"]
+    groups, seen, names = {}, set(), set()
+    plans = p.get("scanRequirements") or {}
+    if not isinstance(plans, dict) or not suite["rows"] or p.get("mode") not in ("fixed", "slo"):
+        raise InvalidWorkspace("冻结测试套缺少执行模式或用例")
+    for row in suite["rows"]:
+        phase, source = row.get("phase"), row.get("sloSource")
+        name = row.get("name")
+        if not isinstance(name, str) or not name or name in names:
+            raise InvalidWorkspace("执行用例名缺失或重复")
+        names.add(name)
+        if ("defaultRevision" in row or plans) and not source:
+            raise InvalidWorkspace("新设计用例缺少实际目标来源")
+        if phase not in ("完整PD", "纯P", "纯D"):
+            raise InvalidWorkspace("测试阶段无效")
+        for key, excluded in (("ttft", "纯D"), ("tpot", "纯P")):
+            val = row.get(key)
+            if (phase == excluded and val is not None or
+                    phase != excluded and (p["mode"] == "slo" or val is not None or row.get("ref_"+key) is not None)
+                    and not valid_target(val, 1000 if key == "ttft" else 1)):
+                raise InvalidWorkspace("用例实际 SLO 缺失或不适用于本阶段")
+        if (not all(safe_integer(row.get(k)) for k in ("input_len","output_len","data_num","concurrency","dp","repeat"))
+                or row["concurrency"] > row["data_num"]
+                or not safe_integer(row.get("seed"), 0) or not safe_integer(row.get("prefix_num"), 0)
+                or row.get("dataset_type") not in ("normal", "prefix_cache")
+                or type(row.get("prefix_test")) is not bool or type(row.get("enable_think")) is not bool
+                or type(row.get("request_rate")) not in (int,float) or row["request_rate"] < 0
+                or not math.isfinite(row["request_rate"]) or row["prefix_num"] > row["data_num"]):
+            raise InvalidWorkspace("正式生成前须补齐合法执行参数")
+        if source is not None:
+            if (not isinstance(source, dict) or source.get("version") != 1
+                    or not isinstance(source.get("initial"), dict) or not isinstance(source.get("manualFields"), list)
+                    or any(k not in ("ttft","tpot") for k in source["manualFields"])):
+                raise InvalidWorkspace("目标来源无效")
+            for k in ("ttft", "tpot"):
+                if k not in source["manualFields"] and source["initial"].get(k) != row.get(k):
+                    raise InvalidWorkspace("实际目标缺少修改记录")
+        if row.get("case_id") in MAX_CASES or row.get("maxSequence") or row.get("workloadId") == "W07":
+            check_longest_plan(suite,row)
+            catalog = workspace.get("workloadCatalog", {})
+            if "W07" in catalog.get("disabled", []) and not row.get("inheritGroup"):
+                raise InvalidWorkspace("W07 已停用")
+            if source is not None:
+                rev = row.get("defaultRevision")
+                history = catalog.get("dynamicDefaults", [])
+                if not safe_integer(rev, 0) or rev > len(history):
+                    raise InvalidWorkspace("W07 默认值修订不存在")
+                expected = history[rev-1]["ttft"] if rev and phase != "纯D" else None
+                if source["initial"].get("ttft") != expected:
+                    raise InvalidWorkspace("W07 TTFT 初值与修订不一致")
+                if p["mode"] == "fixed" and (row.get("pressureSource") or {}).get("kind") not in ("copy","workloadDefault"):
+                    raise InvalidWorkspace("W07 固定压力来源无效")
+        if p["mode"] != "slo":
+            continue
+        axis, key, plan = row.get("scanAxis"), row.get("scanKey"), row.get("scanPlan")
+        if not key or axis != p.get("searchAxis") or not row.get("searchGroup"):
+            raise InvalidWorkspace("摸高用例缺少组或档位")
+        if row.get("inheritGroup"):
+            check_followup(suite, row, previous, grid_levels(plan, axis))
+            continue
+        if plans and plans.get(key) != {"id":row.get("case_id"),"plan":plan}:
+            raise InvalidWorkspace("扫描计划不一致")
+        seen.add(key)
+        sig = json_text([key, governance.scan_group(suite, row)])
+        if sig not in groups:
+            groups[sig] = (plan, grid_levels(plan,axis), set())
+        config, expected, actual = groups[sig]
+        level = row.get(axis)
+        if (config != plan or level not in expected or level in actual
+                or axis == "concurrency" and row["request_rate"] != 0):
+            raise InvalidWorkspace("摸高档位越界、重复或混用计划")
+        actual.add(level)
+    if (plans and set(plans) != seen) or any(expected != actual for _,expected,actual in groups.values()):
+        raise InvalidWorkspace("不同目标须分别覆盖完整扫描档位")
+
+
 def validate_workload_catalog(catalog):
     """Validate the optional schema-6 workload catalog and its stable references."""
     if (not isinstance(catalog, dict) or type(catalog.get("version")) is not int
             or catalog["version"] != 1 or not isinstance(catalog.get("definitions"), list)
             or not isinstance(catalog.get("disabled"), list)):
         raise InvalidWorkspace("基础负载目录格式无效")
+    validate_dynamic_defaults(catalog)
     revisions = dict.fromkeys(BUILTIN_WORKLOADS, 1)
     case_ids = {f"{prefix}{n:02d}" for prefix, limit in BUILTIN_CASE_LIMIT.items()
                 for n in range(1, limit + 1)}
@@ -126,7 +326,7 @@ def pressure_versions(workspace):
         if not isinstance(change, dict) or set(change) != fields:
             raise InvalidWorkspace("默认压力字段不完整")
         key, revision = change["workloadId"], change["revision"]
-        if not isinstance(key, str) or key not in known or key == "W07":
+        if not isinstance(key, str) or key not in known:
             raise InvalidWorkspace("不支持该负载的普通默认压力")
         history = versions.setdefault(key, [])
         if type(revision) is not int or revision != len(history) + 1:
@@ -155,10 +355,11 @@ def validate_pressure_sources(workspace):
             if source["kind"] != "workloadDefault":
                 continue
             key, rev = source.get("workloadId"), source.get("pressureRevision")
-            if (not isinstance(key, str) or key == "W07" or key != row.get("workloadId")
+            if (not isinstance(key, str) or key not in BUILTIN_WORKLOADS and key not in versions and not any(d["id"] == key for d in workspace.get("workloadCatalog", {}).get("definitions", []))
+                    or key != row.get("workloadId")
                     or type(rev) is not int or not 0 <= rev <= len(versions.get(key, []))):
                 raise InvalidWorkspace("负载压力修订不存在")
-            expected = versions[key][rev-1] if rev else (128, 32, 0)
+            expected = versions[key][rev-1] if rev else pressure_initial(key)
             for field, value in zip(PRESSURE_FIELDS, expected):
                 initial = source["initial"][field]
                 if (type(initial) not in (int, float) or initial != value
@@ -181,7 +382,7 @@ def guard_pressure_change(previous, submitted, admin):
         raise InvalidWorkspace("停用的负载不可修改默认压力")
     values = {k: change["default_" + k] for k in PRESSURE_FIELDS}
     history = pressure_versions(previous).get(key)
-    old_values = dict(zip(PRESSURE_FIELDS, history[-1] if history else (128, 32, 0)))
+    old_values = dict(zip(PRESSURE_FIELDS, history[-1] if history else pressure_initial(key)))
     if values == old_values:
         raise InvalidWorkspace("默认压力未发生变更")
     events = submitted.get("audit", [])[len(previous.get("audit", [])):]
@@ -289,6 +490,8 @@ def compatible_frozen(suite):
     if profile.get("mode") == "fixed":
         for row in rows:
             for metric in ("ttft", "tpot"):
+                if row.get("sloSource"):
+                    continue
                 value = row.get("ref_" + metric)
                 if row.get(metric) is None and value not in (None, ""):
                     try:
@@ -590,7 +793,21 @@ class WorkspaceStore:
                 submitted[PRESSURE_CATALOG] = previous[PRESSURE_CATALOG]
             validate_workspace(submitted)
             if not (seed or restore):
+                guard_dynamic_change(previous, submitted, admin)
                 guard_pressure_change(previous, submitted, admin)
+                before = records(previous, "suites")
+                restored = {e["payload"]["suite"]["id"]: e["payload"]["suite"]
+                            for e in previous.get("trash", []) if admin and e.get("type") == "suite"
+                            and not e.get("restoredAt") and e.get("payload", {}).get("suite")}
+                for suite in submitted["suites"]:
+                    prior = before.get(suite["id"])
+                    if not prior and restored.get(suite["id"]) == suite:
+                        continue
+                    if prior and all(suite.get(k) == prior.get(k) for k in ("profile","rows","route","standard","version")):
+                        continue
+                    if (suite.get("standard") == "Unified" or any(r.get("sloSource") or r.get("maxSequence")
+                            or r.get("case_id") in MAX_CASES for r in suite["rows"])):
+                        check_frozen_design(suite, submitted, before)
             elif not admin and PRESSURE_CATALOG in submitted:
                 raise ForbiddenChange("默认压力仅可从管理员入口导入")
             if admin or publisher:

@@ -98,7 +98,7 @@ const LAB_SHARED = (() => {
   if(!same(outgoing,stored)||Object.keys(bindings).length){
    server=request('PUT',{revision:server.revision,workspace:outgoing,bindings});
    // Keep the authoritative timestamp and actor across subsequent admin saves.
-   if(mode==='admin' && server.workspace.fixedPressureCatalog)state.audit=copy(server.workspace.audit);
+   if(mode==='admin' && (server.workspace.fixedPressureCatalog || server.workspace.workloadCatalog?.dynamicDefaults))state.audit=copy(server.workspace.audit);
   }
   observe(state);
   saveDraft(state.draft);

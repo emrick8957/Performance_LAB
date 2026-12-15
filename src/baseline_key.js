@@ -48,7 +48,7 @@ const BASELINE_KEY = (() => {
     if (mode === 'slo') {
       limits = [['ttft', '纯D'], ['tpot', '纯P']].map(([name, excluded]) => {
         if (phase === excluded) return NA;
-        const ref = 'ref_' + name, value = row[name] ?? row[ref];
+        const ref = 'ref_' + name, value = row.sloSource ? row[name] : row[name] ?? row[ref];
         if (value == null && existing && Object.hasOwn(row, name) && Object.hasOwn(row, ref)) return NO_TARGET;
         const result = number(name, value);
         if (result === '0') missing.push(name);

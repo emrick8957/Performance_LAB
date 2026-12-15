@@ -11,6 +11,24 @@ function workloadCatalog() {
   return DB.workloadCatalog || emptyWorkloadCatalog;
 }
 
+// Runtime defaults are versioned separately, without replacing standard Cases.
+function longestDefaults(catalog = workloadCatalog()) {
+  const w = D.workloads.find(x => x['基础负载ID'] === 'W07');
+  return catalog.dynamicDefaults?.at(-1) || {
+    revision:0, name:w['名称'], conditions:w['适用条件'] || '', ttft:null
+  };
+}
+
+function checkLongestDefault(item, revision) {
+  if (!item || item.id !== 'W07' || item.revision !== revision || item.source_type !== 'USER_INPUT' ||
+      Object.keys(item).sort().join(',') !== 'conditions,id,name,revision,source_type,ttft' ||
+      typeof item.name !== 'string' || !item.name.trim() || item.name.length > 80 ||
+      typeof item.conditions !== 'string' || item.conditions.length > 500)
+    throw Error('动态负载名称、适用条件或修订无效');
+  if (item.ttft !== null && (!Number.isFinite(item.ttft) || item.ttft <= 0 || !Number.isFinite(item.ttft * 1000)))
+    throw Error('默认 TTFT 须为正数或留空');
+}
+
 function numberSuffix(id) {
   return Number(id.slice(1));
 }
@@ -78,6 +96,9 @@ function workloadCatalogView() {
     workload['基础负载ID'], {...workload, prefix_ratio:legacyPrefixPercent(percent)},
   ]));
   const byWorkload = new Map(originalWorkloads);
+  const defaults = longestDefaults(state);
+  byWorkload.set('W07', {...originalWorkloads.get('W07'), '名称':defaults.name,
+    '适用条件':defaults.conditions, 'TTFT上限(s)':defaults.ttft});
   const latest = new Map(state.definitions.map(definition => [definition.id, definition]));
   for (const definition of latest.values()) byWorkload.set(definition.id, catalogWorkload(definition));
   const cases = new Map(D.cases.map(({['目标缓存条件(%)']:unused, ...c}) => [
@@ -194,6 +215,10 @@ function validateWorkloadCatalog(state) {
   if (state === undefined) return;
   if (state?.version !== 1 || !Array.isArray(state.definitions) || !Array.isArray(state.disabled))
     throw Error('基础负载目录格式无效');
+  if (state.dynamicDefaults !== undefined) {
+    if (!Array.isArray(state.dynamicDefaults)) throw Error('动态负载修订列表无效');
+    state.dynamicDefaults.forEach((item,i) => checkLongestDefault(item,i+1));
+  }
   const workloads = new Set(D.workloads.map(w => w['基础负载ID']));
   const caseIds = new Set(Object.keys(caseBy));
   const revisions = new Map();
@@ -250,13 +275,13 @@ function renderWorkloadAdmin() {
       const id = w['基础负载ID'];
       const stopped = disabled.has(id);
       const ids = activeCases.filter(c => c['基础负载ID'] === id).map(c => c['Case ID']).join('、');
-      const edit = id === 'W07' ? '' : '<button data-workload="edit" data-key="'+id+'">编辑</button>';
+      const edit = id === 'W07' && stopped ? '' : '<button data-workload="edit" data-key="'+id+'">编辑</button>';
       return '<tr><td>'+id+'</td><td>'+esc(w['名称'] || '—')+'</td><td>'
         +(w['动态负载'] ? '动态最长' : fmt(w['输入Token'],0))+' / '+fmt(w['输出Token'],0)+'</td>'
         +'<td>'+showPrefixRatio(w.prefix_ratio)+'</td><td>'+(w['TTFT上限(s)'] == null ? '待标定' : fmt(w['TTFT上限(s)']))+'</td>'
-        +'<td>'+(id === 'W07' ? '8 / 1 / 0 · 最长序列' : pressureText(pressureDefaults(id,pressures)))+'</td>'
-        +'<td>'+String(w.workloadRevision || 1)+'</td><td>'+(stopped ? '已停用' : esc(ids))+'</td>'
-        +'<td><div class="row">'+edit+'<button data-workload="copy" data-key="'+id+'">复制</button>'
+        +'<td>'+pressureText(pressureDefaults(id,pressures))+'</td>'
+        +'<td>'+(id === 'W07' ? '默认值 '+longestDefaults().revision+' / 压力 '+(pressures.get(id)?.revision || 0) : String(w.workloadRevision || 1))+'</td><td>'+(stopped ? '已停用' : esc(ids))+'</td>'
+        +'<td><div class="row">'+edit+'<button data-workload="copy" data-key="'+id+'">'+(id === 'W07' ? '复制为固定负载' : '复制')+'</button>'
         +'<button data-workload="'+(stopped ? 'enable' : 'disable')+'" data-key="'+id+'">'+(stopped ? '启用' : '停用')+'</button></div></td></tr>';
     }).join('')+'</tbody></table></div>');
 }
@@ -270,7 +295,21 @@ function openWorkloadEditor(id, copyFrom, previous = null, pressure = null) {
   const values = previous || catalogEditableValues(id || copyFrom);
   const name = !previous && copyFrom && values.name ? (values.name.slice(0,77)+' 副本') : values.name;
   const input = !previous && copyFrom === 'W07' ? null : values.input;
-  const title = id ? '编辑 '+id : '新增基础负载';
+  if (id === 'W07') {
+    if (workloadCatalogView().disabled.has(id)) throw Error('请先启用负载');
+    openDrawer('编辑 W07 · 动态最长','默认值只影响新建或确认重新生成的用例',
+      '<form id="wl-editor" data-key="W07">'+
+      note('输入长度在 Step 03 按容量计算。完整 PD 和纯 D 输出 1024 Token，纯 P 输出 1 Token。公共前缀为 0，纯 D 不适用。')+
+      '<div class="formgrid two">'+workloadInput('name','名称',values.name,'text','maxlength="80"')+
+      workloadInput('ttft','默认 TTFT (s) · 纯 D 不适用',values.ttft,'number','step="any" placeholder="待标定"')+
+      '</div><div class="field"><label for="wl-conditions">适用条件说明</label>'+
+      '<textarea id="wl-conditions" name="conditions" maxlength="500">'+esc(values.conditions)+'</textarea></div>'+
+      pressureForm(id,pressure)+note('TPOT 沿用评价点 20 / 50 ms。模板预留初值 1024 Token，固定负载重复次数初值 3。摸高按策略独立采样。')+
+      '<div id="wl-error" role="alert"></div></form>',
+      b6('取消','close6')+'<button class="primary" data-workload="preview">预览变更</button>');
+    return;
+  }
+  const title = id ? '编辑 '+id : copyFrom === 'W07' ? '复制为固定负载 · 请填写固定输入长度' : '新增基础负载';
   openDrawer(title,'设置基础负载并预览生成的标准用例',
     '<form id="wl-editor" data-key="'+(id || '')+'"><div class="formgrid">'
       +workloadInput('name','名称',name,'text','maxlength="80"')
@@ -300,8 +339,14 @@ function previewWorkload() {
   const id = editor.dataset.key;
   try {
     const old = id ? catalogEditableValues(id) : null;
-    const changed = !old || Object.keys(values).some(key => JSON.stringify(values[key]) !== JSON.stringify(old[key]));
-    const definition = changed ? proposeWorkload(id,values) : null;
+    if (editor.querySelector(':invalid')) throw Error('请核对输入值的格式和范围');
+    const dynamic = id === 'W07';
+    const keys = dynamic ? ['name','conditions','ttft'] : Object.keys(values);
+    const changed = !old || keys.some(key => JSON.stringify(values[key]) !== JSON.stringify(old[key]));
+    const definition = changed && !dynamic ? proposeWorkload(id,values) : null;
+    const defaults = dynamic && changed ? {id, revision:longestDefaults().revision+1,
+      name:values.name, conditions:values.conditions, ttft:values.ttft, source_type:'USER_INPUT'} : null;
+    if (defaults) checkLongestDefault(defaults, defaults.revision);
     const workloadId = id || definition.id;
     const index = pressureIndex(DB);
     const before = pressureDefaults(workloadId,index);
@@ -312,14 +357,16 @@ function previewWorkload() {
     const change = pressureKeys.some(k => pressure[k] !== before[k]) ? {
       workloadId, revision:(index.get(workloadId)?.revision || 0)+1, ...fields
     } : null;
-    if (!definition && !change) throw Error('没有需要保存的变更');
-    pendingWorkload = {definition, values, id, catalog:workloadCatalog(), pressure, change,
+    if (!definition && !defaults && !change) throw Error('没有需要保存的变更');
+    pendingWorkload = {definition, defaults, values, id, catalog:workloadCatalog(), pressure, change,
       before, pressureCatalog:DB.fixedPressureCatalog};
     const format = (v, unit) => v == null ? '待标定' : fmt(v)+unit;
     const summary = [['输入 / 输出 Token',v => fmt(v.input,0)+' / '+fmt(v.output,0)],
       [PREFIX_LABEL,v => showPrefixRatio(v.prefix_ratio)],['TTFT',v => format(v.ttft,' s')]];
-    const comparison = definition ? kv(summary.map(([label, display]) => [label, (old ? display(old)+' → ' : '')+display(definition)])) : '';
-    const revision = definition ? '修订 '+definition.revision : '仅调整默认压力';
+    const comparison = defaults ? kv([['名称',old.name+' → '+defaults.name],
+      ['适用条件',old.conditions+' → '+defaults.conditions],
+      ['默认 TTFT',format(old.ttft,' s')+' → '+format(defaults.ttft,' s')]]) : definition ? kv(summary.map(([label, display]) => [label, (old ? display(old)+' → ' : '')+display(definition)])) : '';
+    const revision = defaults ? '默认值修订 '+defaults.revision : definition ? '修订 '+definition.revision : '仅调整默认压力';
     const cases = definition ? kv(workloadSlots(definition.phases).map((slot,i) => [definition.caseIds[i],slot.phase+(slot.tpot ? ' · TPOT '+slot.tpot+' ms' : '')])) : '';
     openDrawer('确认 '+workloadId+' · '+revision,'保存后供新建或重新生成用例使用',
       comparison + kv([['默认 N / C / R',(change ? pressureText(before)+' → ' : '') + pressureText(pressure)]])
@@ -332,10 +379,17 @@ function previewWorkload() {
 
 function saveWorkload() {
   if (!pendingWorkload || !$('drawerfoot').querySelector('[data-workload="save"]')) return;
-  const {definition, catalog, pressureCatalog, before, pressure, change} = pendingWorkload;
+  const {definition, defaults, catalog, pressureCatalog, before, pressure, change} = pendingWorkload;
   lcTransaction(() => {
     if (workloadCatalog() !== catalog || DB.fixedPressureCatalog !== pressureCatalog)
       throw Error('基础负载目录已更新，请重新预览');
+    if (defaults) {
+      const updated = {...catalog,dynamicDefaults:[...(catalog.dynamicDefaults || []),defaults]};
+      validateWorkloadCatalog(updated);
+      DB.workloadCatalog = updated;
+      lcAudit('修改动态负载默认值',['W07'],'默认值修订 '+defaults.revision,
+        {before:longestDefaults(catalog),after:defaults});
+    }
     if (definition) {
       const updated = {...catalog, definitions:[...catalog.definitions, definition]};
       validateWorkloadCatalog(updated);
@@ -379,7 +433,7 @@ document.addEventListener('click', event => {
   const {workload:action,key:id} = target.dataset;
   try {
     if (action === 'new') openWorkloadEditor();
-    if (action === 'edit' && id !== 'W07') openWorkloadEditor(id);
+    if (action === 'edit') openWorkloadEditor(id);
     if (action === 'copy') openWorkloadEditor('',id);
     if (action === 'preview') previewWorkload();
     if (action === 'back' && pendingWorkload) openWorkloadEditor(pendingWorkload.id,'',pendingWorkload.values,pendingWorkload.pressure);
