@@ -169,7 +169,7 @@ def test_offline(browser, fixture):
             assert before['suites'] and before['results'] and before['baseline']
         go(page,'cases')
         expected=[f'C{n:02}' for n in range(1,15)]+[f'P{n:02}' for n in range(1,8)]+[f'D{n:02}' for n in range(1,11)]
-        case_cells=page.locator('#content table tbody tr td:first-child')
+        case_cells=page.locator('#case-points table tbody tr td:first-child')
         assert case_cells.all_inner_texts() == expected
         with page.expect_download() as download:
             page.get_by_role('button',name='导出31个评价点').click()
@@ -235,7 +235,7 @@ def test_shared(browser):
             assert updated['workspace']['workloadCatalog']['definitions'] == [saved]
             ordinary.reload()
             go(ordinary,'cases')
-            ordinary.get_by_text('W08 · QA shared 8K',exact=True).wait_for()
+            ordinary.get_by_text('QA shared 8K',exact=True).wait_for()
             assert ordinary.locator('button[data-workload]').count()==0
             public_state=store.get(admin=False)
             public_state['workspace']['workloadCatalog']['disabled'].append('W08')

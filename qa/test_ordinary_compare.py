@@ -9,7 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from test_baseline_query_fields import (
     COMPARE, ROOT, STORAGE, chart_label, chart_png, fixture_pair, old_fixture,
-    pick, select_metric, tip_fields,
+    pick, select_metric, chart_fields,
 )
 from test_workload_catalog import QuietFiles, running
 
@@ -72,9 +72,10 @@ def verify_charts(page):
             expect(metric_table(page,key).locator('.b7better')).to_have_text(str(b))
             label=chart_label(page,key,keys[1])
             label.hover()
-            assert tip_fields(page)[name]==f'{b:,} ms'
+            expect(page.locator('.b7-point-tooltip')).to_have_count(0)
             label.focus()
             label.press("Enter")
+            assert chart_fields(page)[name]==f'{b:,} ms'
             expect(page.locator("#drawerbody")).to_contain_text(f'{b:,} ms')
             page.keyboard.press("Escape")
             label.click()

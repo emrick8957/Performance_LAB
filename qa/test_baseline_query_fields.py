@@ -169,8 +169,8 @@ def filter_load(page, key, *, state="", lower=None, upper=None):
 
 
 
-def tip_fields(page):
-    return page.locator(f"{TIP} dl").evaluate("""list=>Object.fromEntries(Array.from(list.children,
+def chart_fields(page):
+    return page.locator("#drawerbody .b7-point-fields").evaluate("""list=>Object.fromEntries(Array.from(list.children,
         field=>[field.querySelector('dt').textContent, field.querySelector('dd').textContent]))""")
 
 
@@ -192,11 +192,13 @@ def pick(page, run):
     page.locator(f'{COMPARE} tr[data-t108-row="{run}"] input[data-b7check="pick"]').check()
 
 
-def assert_tip_load(page, run, metric):
+def assert_drawer_load(page, run, metric):
     label = chart_label(page, metric, run)
     label.hover()
-    expect(page.locator(TIP)).to_be_visible()
-    fields = tip_fields(page)
+    expect(page.locator(TIP)).to_have_count(0)
+    label.click()
+    fields = chart_fields(page)
+    page.keyboard.press("Escape")
     for tip_field, table_column in (("请求数 / 最大并发", "requestConcurrency"), (RATE, "rate"),
                                     (COUNT, "prefixCount"), ("公共前缀比例(0-1)", "prefixRatio")):
         assert fields[tip_field] == read_column(page, COMPARE, table_column, run), (run, fields)
@@ -223,17 +225,17 @@ def verify_chart_states(page):
         "MISSING-N": ("0", "1", "未知 / 0"),
     }
     for key, values in expected.items():
-        fields = assert_tip_load(page, key, "qps")
+        fields = assert_drawer_load(page, key, "qps")
         assert (fields[RATE], fields[COUNT], fields["请求数 / 最大并发"]) == values, (key, fields)
     pick(page, "DIFFER")
     expect(page.locator('[data-compare-notice]')).to_contain_text("测试方法不同")
     assert page.locator("svg[data-b7-detail-chart]").count()
-    assert assert_tip_load(page, "DIFFER", "qps")[RATE] == "1.8 · 证据冲突"
+    assert assert_drawer_load(page, "DIFFER", "qps")[RATE] == "1.8 · 证据冲突"
     page.locator('button[data-b7="cmp-clear"]').click()
     for key in ("BOUND", "DIFFER"):
         pick(page, key)
-    assert assert_tip_load(page, "DIFFER", "qps")[RATE] == "1.8 · 证据冲突"
-    assert assert_tip_load(page, "BOUND", "qps")[RATE] == "2.5"
+    assert assert_drawer_load(page, "DIFFER", "qps")[RATE] == "1.8 · 证据冲突"
+    assert assert_drawer_load(page, "BOUND", "qps")[RATE] == "2.5"
     assert not page.locator("#chart-cmp-qps title").count()
 
 
@@ -289,58 +291,59 @@ def verify_chart_interactions(page, previous_png):
     assert tip.is_hidden()
     assert bars.nth(2).get_attribute("height") == "0"
     bars.first.hover()
-    expect(tip).to_contain_text("700 / 70")
-    bar_text = tip.inner_text()
-    first = chart_label(page, "ttft", "BASE-00")
-    first.hover()
-    assert tip.inner_text() == bar_text
-    fields = tip_fields(page)
+    expect(tip).to_have_count(0)
+    expect(bars.first).not_to_have_css("filter","none")
+    expect(page.locator("#overlay")).to_be_hidden()
+    bars.first.click()
+    fields = chart_fields(page)
+    assert fields["请求数 / 最大并发"]=="700 / 70"
     assert fields["TTFT平均"] == "2,126.1 ms" and fields[RATE] == fields[COUNT] == "0"
-    assert chart_png(page, "cmp-ttft") == baseline_png
-    assert page.locator(TIP).count() == 1
+    first = chart_label(page, "ttft", "BASE-00")
+    page.keyboard.press("Escape")
+    expect(first).to_be_focused()
+    first.hover()
+    expect(tip).to_have_count(0)
+    first.click()
+    assert chart_fields(page)==fields
+    page.keyboard.press("Escape")
+    assert chart_png(page,"cmp-ttft")==baseline_png
     assert first.get_attribute("aria-label").endswith("TTFT平均 2,126.1 ms")
-    page.mouse.move(0, 0)
-    expect(tip).to_be_hidden()
+    page.mouse.move(0,0)
     first.press("Shift+Tab")
     page.keyboard.press("Tab")
     expect(first).to_be_focused()
-    expect(tip).to_contain_text("700 / 70")
-    assert chart_png(page, "cmp-ttft") == baseline_png
+    expect(tip).to_have_count(0)
+    assert chart_png(page,"cmp-ttft")==baseline_png
     page.keyboard.press("Tab")
-    long_label = chart_label(page, "ttft", "BASE-02")
+    long_label = chart_label(page,"ttft","BASE-02")
     expect(long_label).to_be_focused()
-    expect(tip).to_contain_text('<span data-qa="unsafe">')
-    assert not tip.locator("[data-qa]").count()
-    page.keyboard.press("Tab")
-    zero = chart_label(page, "ttft", "BASE-60")
-    expect(zero).to_be_focused()
-    assert tip_fields(page)["TTFT平均"] == "0 ms"
-    first.hover()
-    expect(tip).to_contain_text("700 / 70")
-    page.mouse.move(0, 0)
-    expect(tip).to_contain_text("0 ms")
+    long_label.press("Space")
+    expect(page.locator("#drawerbody")).to_contain_text('<span data-qa="unsafe">')
+    assert not page.locator("#drawerbody [data-qa]").count()
     page.keyboard.press("Escape")
-    expect(tip).to_be_hidden()
+    page.keyboard.press("Tab")
+    zero = chart_label(page,"ttft","BASE-60")
     expect(zero).to_be_focused()
+    expect(tip).to_have_count(0)
     page.keyboard.press("Enter")
     expect(page.locator("#overlay")).to_have_class("overlay open")
-    expect(page.locator("#drawerbody")).to_contain_text("0 ms")
+    assert chart_fields(page)["TTFT平均"]=="0 ms"
     page.keyboard.press("Escape")
     expect(page.locator("#overlay")).to_be_hidden()
     expect(zero).to_be_focused()
     for axis in ("x", "y"):
         first.hover()
-        expect(tip).to_be_visible()
+        expect(tip).to_have_count(0)
         slider = page.locator(f'input[data-chart="cmp-ttft"][data-b7zoom="{axis}"]')
         cleared = slider.evaluate("""input=>{
             const chart = document.querySelector('#chart-cmp-ttft svg');
             input.value='130';
             input.dispatchEvent(new Event('input',{bubbles:true}));
-            return !chart.isConnected && document.querySelector('.b7-point-tooltip').hidden;
+            return !chart.isConnected && !document.querySelector('.b7-point-tooltip');
         }""")
         assert cleared
         first.hover()
-        expect(tip).to_contain_text("700 / 70")
+        expect(tip).to_have_count(0)
     assert chart_png(page, "cmp-ttft") != baseline_png
     page.locator('button[data-b7="zoom-reset"][data-key="cmp-ttft"]').click()
     assert chart_png(page, "cmp-ttft") == baseline_png
@@ -348,21 +351,20 @@ def verify_chart_interactions(page, previous_png):
     for size in ((390, 844), (520, 240)):
         page.set_viewport_size({"width": size[0], "height": size[1]})
         first.hover()
-        expect(tip).to_contain_text("700 / 70")
-        expect(tip).to_be_visible()
-        rect = tip.bounding_box()
-        assert rect["x"] >= 0 and rect["y"] >= 0
-        assert rect["x"] + rect["width"] <= size[0] and rect["y"] + rect["height"] <= size[1]
-    page.set_viewport_size({"width": 520, "height": 150})
+        expect(tip).to_have_count(0)
+        expect(tip).to_have_count(0)
+        first.click()
+        drawer=page.locator("#drawerbody")
+        expect(drawer).to_be_visible()
+        assert drawer.evaluate("node=>node.scrollHeight>=node.clientHeight && node.clientHeight>0")
+        assert chart_fields(page)["TTFT平均"]=="2,126.1 ms"
+        page.keyboard.press("Escape")
     long_label.hover()
-    expect(tip).to_have_text("点击坐标标签或按 Enter 查看完整详情")
+    expect(tip).to_have_count(0)
     long_label.click()
-    expect(page.locator("#drawerhead")).to_contain_text("基线对比详情")
-    drawer = page.locator("#drawerbody")
-    expect(drawer).to_contain_text('<span data-qa="unsafe">')
     expect(drawer).to_contain_text("前缀数量")
-    assert drawer.evaluate("node=>node.scrollHeight>node.clientHeight && node.clientHeight>0")
-    drawer.get_by_text("3,196.6 ms", exact=True).scroll_into_view_if_needed()
+    expect(drawer).to_contain_text("3,196.6 ms")
+    drawer.locator("summary").last.scroll_into_view_if_needed()
     assert drawer.evaluate("node=>node.scrollTop>0")
     page.keyboard.press("Escape")
     expect(page.locator("#overlay")).to_be_hidden()
@@ -373,16 +375,18 @@ def verify_chart_interactions(page, previous_png):
         select_metric(page, metric)
         label = chart_label(page, metric, "BASE-00")
         label.hover()
-        expect(tip).to_contain_text("700 / 70")
+        expect(tip).to_have_count(0)
         name, unit, value = page.evaluate("""metric=>{
           const def=B7.chartDefs['cmp-'+metric];
           return [def.title,def.unit,def.data[0].value];
         }""", metric)
-        assert tip_fields(page)[name] == f"{value:,.2f}".rstrip("0").rstrip(".") + " " + unit
+        label.click()
+        assert chart_fields(page)[name] == f"{value:,.2f}".rstrip("0").rstrip(".") + " " + unit
+        page.keyboard.press("Escape")
     page.locator('button[data-b7="compare-reset"]').evaluate("button=>button.click()")
     expect(tip).to_be_hidden()
     expect(page.locator("svg[data-b7-detail-chart]")).to_have_count(0)
-    print("PASS chart hover, filtered identities, all metrics, keyboard, positioning, zoom and unchanged PNG", flush=True)
+    print("PASS hover highlight without tooltip, click details, filtered identities, all metrics, keyboard, positioning, zoom and unchanged PNG", flush=True)
 
 
 def verify_shared_chart(page, base):
@@ -390,8 +394,8 @@ def verify_shared_chart(page, base):
     for key in ("SHARED-ALT", "SHARED"):
         pick(page, key)
     select_metric(page, "qps")
-    assert assert_tip_load(page, "SHARED", "qps")[COUNT] == "1"
-    assert assert_tip_load(page, "SHARED-ALT", "qps")[COUNT] == "0"
+    assert assert_drawer_load(page, "SHARED", "qps")[COUNT] == "1"
+    assert assert_drawer_load(page, "SHARED-ALT", "qps")[COUNT] == "0"
     assert chart_png(page, "cmp-qps").startswith(bytes.fromhex("89504e470d0a1a0a"))
     page.locator('button[data-b7="case-compare"]').evaluate("button=>button.click()")
     expect(page.locator(TIP)).to_be_hidden()

@@ -106,9 +106,13 @@ def check_page(page, base, view, screens):
     assert rows.first.locator(".rc-load").inner_text().replace("\n","")=="80/20"
     rows.first.hover()
     tip = page.locator(".b7-point-tooltip")
-    expect(tip).to_contain_text("REPORT-QA-01")
-    expect(tip).to_contain_text("QA DP4 / DP16")
-    rows.first.click()
+    expect(tip).to_have_count(0)
+    expect(page.locator('#overlay')).to_be_hidden()
+    expect(rows.first.locator('.rc-bar')).not_to_have_css('filter','none')
+    rows.first.locator('.rc-bar').click()
+    expect(page.locator('#drawerbody')).to_contain_text("REPORT-QA-01")
+    expect(page.locator('#drawerbody')).to_contain_text("QA DP4 / DP16")
+    expect(page.locator('#drawerbody .run-comparison tbody tr')).to_have_count(7)
     expect(page.locator("#drawerbody")).to_contain_text("24.7")
     expect(page.locator("#drawerbody")).to_contain_text("80 / 20")
     if screens:

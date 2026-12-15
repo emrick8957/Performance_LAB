@@ -12,14 +12,21 @@ function maxCapacityNote106(){
 function maxEnvironment106(){
  return section('W07 · 最长序列有效容量',`<div class="formgrid">${maxField106('昇腾有效上下文容量(Token)','maxSequenceNativeContext',null,'number','按模型、引擎及实际服务限制核定；不是默认1M')}${maxField106('MA有效上下文容量(Token)','maxSequenceMAContext',null,'number','双路径都选时两项必填；仅单路径时仅绑定适用路径')}${maxField106('模板/特殊Token预留','maxSequenceReserve',1024,'number','若输入已包含全部模板开销可设0')}${field('最长序列比较口径','maxSequenceScope','text','单路径独立容量请分别创建；同序列比较可指定双路径共同长度',[['selected','所选路径共同上限'],['both','双路径共同上限（含单路径测试）']])}${maxField106('容量核验说明','maxSequenceCapacityEvidence','','text','可填写实际配置来源/测试报告，不自动证明容量')}</div><div data-max-capacity>${maxCapacityNote106()}</div>`);
 }
-const maxStep3Before106=step3;step3=function(){return maxStep3Before106()+(hasMaxSelection106()?maxEnvironment106()+longestDecodeFields():'');};
+const maxStep3Before106=step3;step3=function(){return maxStep3Before106()+(hasMaxSelection106()?maxEnvironment106():'')+decodeEnvironmentFields();};
 function plannedCount106(){return expandedUnified().length;}
 
 function longestDecodeSelected(){
   return hasMaxSelection106() && expandedUnified().some(c=>c.wl==='W07' && c.phase==='纯D');
 }
-function longestDecodeFields(){
-  if(!longestDecodeSelected()) return '';
+function decodeEnvironmentFields(){
+  if(W.suite!=='Unified'||!expandedUnified().some(c=>c.phase==='纯D'))return '';
+  if(!longestDecodeSelected()){
+    return section('纯 D · 执行条件',field('纯 D 执行机制','dMechanism','text',
+      '摸高评价需确认隔离方式。完整 PD 中的观测不能用于纯 D 隔离评价。',[
+        ['','请选择测试方式'],['D-REAL-KV','真实 KV 预热复用'],['D-SYN-KV','模拟 KV 隔离'],
+        ['D-PD-OBS','完整 PD 中的 D 侧观测']
+      ]));
+  }
   return section('纯 D · 执行条件','<div class="formgrid two">'+
     field('纯D执行机制','dMechanism','text','最长序列需要真实 KV 预热复用',[['','请选择测试方式'],['D-REAL-KV','真实KV预热复用']])+
     field('最长序列真实KV已就绪','maxSequenceKVConfirmed','text','更改路径或容量后须重新核对',[['','未确认'],['confirmed','已确认真实KV及D侧隔离']])+'</div>');
@@ -123,7 +130,16 @@ const maxExistingBefore106=lcExistingValidate;lcExistingValidate=function(s,rows
 const maxKindBefore106=lcKind;lcKind=function(r){let s=suiteOf(r?.suiteId),c=s&&resultCase102(s,r);if(c?.maxSequence?.purpose==='probe')return '序列边界探索';return maxKindBefore106(r);};
 const maxPubLabelBefore106=lcPubLabel;lcPubLabel=function(r){let s=suiteOf(r?.suiteId),c=s&&resultCase102(s,r);if(c?.maxSequence){let a=maxResult106(s,c,r);if(c.maxSequence.purpose==='probe')return '已保存 · 序列边界探索（不入基线）';if(!a.publishable)return '已保存 · 长度条件待核（不入基线）';}return maxPubLabelBefore106(r);};
 const maxDetailBefore106=renderResultDetail;renderResultDetail=function(){let h=maxDetailBefore106(),s=suiteOf(selectedSuite);if(!s?.rows.some(isMaxRow106))return h;let probe=s.rows.every(c=>c.maxSequence?.purpose==='probe'),msg=note(probe?'W07序列边界探索：结果仅保存。各档长度可查询、导出；不认定最大支持能力或发布基线。':'W07最长序列：实际平均输入/输出须符合冻结目标且无已报告截断，方可发布已有/固定负载基线。均值一致仅初筛；自主摸高最终点还需要逐请求截断证据。','warning');if(probe)h=h.replaceAll('发布测试结果','保存探索结果').replaceAll('发布选中 / 全部有效结果','探索结果仅保存').replace('未选择时发布本套全部可发布Run。','探索过程不发布。');return h.replace('<div class="scope">',msg+'<div class="scope">');};
-const maxShowRunBefore106=showRun;showRun=function(id){maxShowRunBefore106(id);let r=DB.results.find(x=>x.id===id),s=suiteOf(r?.suiteId),c=s&&resultCase102(s,r),m=c?.maxSequence;if(m){let a=maxResult106(s,c,r);$('drawerbody').insertAdjacentHTML('afterbegin',section('W07 · 长度核验',kv([['测试目的',m.purpose],['有效上下文容量',m.effectiveContext],['模板预留',m.reserve],['计划输入',m.targetInput],['实际输入',r.values.actual_input],['长度核验',a.status],['逐请求核验证据',a.evidence||'未提供'],['基线资格',a.publishable?'可归集，仍需SLO及现场证据':'仅保存过程或待核']])));}};
+function maxRunVerification(s,c,r){
+  const m=c?.maxSequence;
+  if(!s||!m)return '';
+  const a=maxResult106(s,c,r);
+  return `<details class="run-deployment"><summary>W07 · 长度核验 · ${esc(a.status)}</summary>${kv([
+    ['测试目的',m.purpose],['有效上下文容量',m.effectiveContext],['模板预留',m.reserve],
+    ['计划输入',m.targetInput],['实际输入',r.values.actual_input],['长度核验',a.status],
+    ['逐请求核验证据',a.evidence||'未提供'],['基线资格',a.publishable?'可归集，仍需SLO及现场证据':'仅保存过程或待核']
+  ])}</details>`;
+}
 // Use frozen length and token-accounting basis in compare; prevent cross-group mismatched-length rankings too.
 const maxFactBefore106=v7fact;v7fact=function(h){let f=maxFactBefore106(h),r=lcSourceRun(h),s=suiteOf(r?.suiteId),c=s&&resultCase102(s,r);if(c?.maxSequence){f.maxSequencePurpose=c.maxSequence.purpose;f.maxSequenceContext=c.maxSequence.effectiveContext;f.maxSequenceReserve=c.maxSequence.reserve;f.maxSequenceLengthStatus=maxResult106(s,c,r).status;f.baselineEvidence=(f.baselineEvidence||'')+' / '+f.maxSequenceLengthStatus;}return f;};
 V7FIELDS.push(['maxSequenceContext','W07有效上下文(Token)'],['maxSequenceReserve','W07模板预留(Token)'],['maxSequenceLengthStatus','W07长度核验']);

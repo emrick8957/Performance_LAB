@@ -28,6 +28,10 @@ CREATE_FIXTURE = """([kind,id,n])=>{
   const saved=W;
   W=defaultDraft();
   W.paths=['ASCEND_NATIVE'];
+  if(kind==='fixed'){
+    W.nativeUrl='https://native.invalid/infer';
+    W.maCredential='QA_MA_CREDENTIAL_REF';
+  }
   W.mode=kind==='slo'?'slo':'fixed';
   W.selected=kind==='max'?['C13']:['C03','C04','C11','C12'];
   W.maxSequenceNativeContext=524288;
@@ -194,8 +198,7 @@ def run_fixed(page, base, history, receipt):
     assert snapshot(page)["rows"]==edited["rows"]
     receipt.pass_("AT05",{"firstN":903,"paths":snapshot(page)["paths"]})
     jump(page,4)
-    fill(page,"nativeUrl","https://native.invalid/infer")
-    fill(page,"maCredential","QA_MA_CREDENTIAL_REF")
+    assert not page.locator('#w-nativeUrl,#w-maUrl,#w-maCredential,#w-nativeCredential,#w-cacheMethod').count()
     jump(page,2)
     page.locator("#w-model").select_option("DeepSeek-V4-Flash")
     page.locator("#w-quant").select_option("W8A8")
@@ -219,7 +222,8 @@ def run_fixed(page, base, history, receipt):
     wizard(page,"next")
     assert snapshot(page)["confirmed"]
     jump(page,4)
-    fill(page,"maUrl","https://ma.invalid/infer")
+    select_path(page,MA,False)
+    select_path(page,MA,True)
     assert not snapshot(page)["confirmed"] and snapshot(page)["rows"]==edited["rows"]
     wizard(page,"next")
     pair=confirm_suite(page)

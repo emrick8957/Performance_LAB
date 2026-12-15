@@ -101,7 +101,6 @@ const reportCharts = (() => {
   }
 
   function draw(state, keepPosition=false) {
-    v7hideChartTip();
     const {frame,data,old,counts,order,label,unit} = state;
     const top = frame.scrollTop, box = frame.closest('.rc-box');
     const visible = data.map((item,index) => index)
@@ -229,7 +228,6 @@ const reportCharts = (() => {
     const state = charts.get(grip.closest('.rc-box').dataset.reportId);
     if (!state?.widths) return;
     e.preventDefault();
-    v7hideChartTip();
     grip.setPointerCapture(e.pointerId);
     drag = {state,grip,id:e.pointerId,index:+grip.dataset.column,start:e.clientX,
       initial:state.widths,rule:spec(state)};
