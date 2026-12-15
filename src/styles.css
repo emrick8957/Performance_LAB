@@ -250,3 +250,15 @@ body[data-shared-lab="public"] :is(button[data-v6="publish"], button[data-v6="pu
  .run-comparison :is(th,td){padding:7px 4px;font-size:12px}
  .run-comparison th:first-child {white-space:normal;min-width:76px}
 }
+
+.plan-note{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:14px;padding:8px 12px;color:#365879;background:#f1f7fc;border:1px solid #ccdfed;border-radius:7px}
+.plan-note button{min-height:28px;padding:3px 9px}
+.plan-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0}
+.plan-counts span{background:#f3f7fa;padding:10px 14px;border-radius:7px;color:#526981;font-size:13px}
+.plan-counts b{display:block;font-size:21px;color:#17364b;font-variant-numeric:tabular-nums}
+.plan-counts span:last-child{background:#e5f5f6}
+.plan-counts span:last-child b,.plan-details summary{color:#007682}
+.plan-details summary{margin:16px 0 10px;cursor:pointer;font-weight:600}
+.plan-details .tablewrap{max-height:46vh}
+.plan-details td{font-size:13px;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:540px){.plan-counts{grid-template-columns:repeat(2,minmax(0,1fr))}}

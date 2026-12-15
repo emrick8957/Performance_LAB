@@ -151,6 +151,11 @@ def check_pressure_defaults(page, admin):
     assert page.evaluate(generate,dict(mode='fixed',paths=paths)) == [
         ['C03',256,16,1.5,'workloadDefault',1], ['C11',128,32,0,'workloadDefault',0]]
     assert page.evaluate(generate,dict(mode='slo',paths=paths)) == scans
+    go(page, 'cases')
+    directory = page.locator('#load-directory')
+    assert '默认 N / C / R' in directory.locator('th').all_inner_texts()
+    for key, value in [('W01', '128 / 32 / 0'), ('W02', '256 / 16 / 1.5'), ('W07', '8 / 1 / 0')]:
+        assert directory.locator(f'[data-load-pressure="{key}"]').inner_text() == value
     print('PASS fixed pressure, route isolation, independent pressure revisions, SLO samples',flush=True)
 
 
@@ -191,6 +196,7 @@ def test_offline(browser, fixture):
         assert original_projection(page) == before
         go(page,'cases')
         page.get_by_role('button',name='导出38个评价点').wait_for()
+        assert page.locator('[data-load-pressure="W08"]').inner_text() == '128 / 32 / 0'
         assert page.evaluate("catalogMatrix().filter(r=>r['Case ID']==='C15').every(r=>r['人工确认测试数']===0)")
         chosen=[eight['caseIds'][0],thirty_two['caseIds'][0]]
         frozen=frozen_catalog_suites(page,chosen,[8192,32768],'fixed')

@@ -261,25 +261,30 @@ def run_regeneration(page,base,history,receipt,dialogs):
     jump(page,1)
     source = page.locator('input[data-v6c="source"][data-key="C03"]')
     assert source.is_checked()
-    dialogs.append(False)
     source.click()
+    assert not source.is_checked() and snapshot(page)["rows"]==initial["rows"]
+    wizard(page,"undo-plan")
     assert source.is_checked() and snapshot(page)["rows"]==initial["rows"]
     jump(page,4)
-    dialogs.append(False)
     wizard(page,"choose-mode","slo")
+    wizard(page,"next")
+    page.locator('#drawerfoot [data-v6=close6]').click()
     assert page.evaluate("W.mode")== "fixed" and snapshot(page)["rows"]==initial["rows"]
     wizard(page,"choose-mode","slo")
-    assert page.evaluate("W.mode==='slo'&&W.rows.length===0")
+    assert page.evaluate("W.mode==='slo' && W.pendingPlan!=null") and snapshot(page)["rows"]==initial["rows"]
     wizard(page,"next")
+    page.locator('#drawerfoot [data-v6=regen-now]').click()
     with_scan=snapshot(page)
     assert with_scan["step"]==5 and with_scan["rows"] and all(row["scanAxis"]=="concurrency" for row in with_scan["rows"])
     jump(page,4)
-    dialogs.append(False)
     page.locator("#w-searchAxis").select_option("request_rate")
+    wizard(page,"next")
+    page.keyboard.press('Escape')
     assert page.evaluate("W.searchAxis")== "concurrency" and snapshot(page)["rows"]==with_scan["rows"]
     jump(page,5)
     wizard(page,"row-all")
     wizard(page,"row-delete")
+    page.locator('#drawerfoot [data-v6=commit-plan]').click()
     wizard(page,"next")
     assert snapshot(page)["step"]==5 and not snapshot(page)["rows"]
     page.goto(base+"/index.html?view=design")
@@ -332,10 +337,14 @@ def run_slo_and_max(stack,browser,errors,base,history,receipt):
     fill(page,"maxSequenceMAContext",262144)
     jump(page,4)
     wizard(page,"next")
-    assert snapshot(page)["step"]==4 and snapshot(page)["rows"]==original and "冻结最长序列计划" in page.locator("#toast").inner_text()
-    wizard(page,"regen")
+    assert snapshot(page)["step"]==4 and snapshot(page)["rows"]==original
+    assert "局部更新" in page.locator("#drawerbody").inner_text()
     page.locator('#drawerfoot button[data-v6="close6"]').click()
-    assert snapshot(page)["rows"]==original
+    assert snapshot(page)["rows"]==original and snapshot(page)["paths"]==[NATIVE]
+    jump(page,3)
+    fill(page,"maxSequenceMAContext",262144)
+    jump(page,4)
+    select_path(page,MA,True)
     wizard(page,"regen")
     page.locator('#drawerfoot button[data-v6="regen-now"]').click()
     wizard(page,"next")

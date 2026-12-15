@@ -122,6 +122,7 @@ def check_design(p,out):
         if key!='C03':
             go(p,'design')
             wizard(p,'new-draft')
+            p.locator('#drawerfoot [data-v6=commit-plan]').click()
         wizard(p,'pick-none')
         p.locator(f'[data-v6c="source"][data-key="{key}"]').check()
         wizard(p,'next')

@@ -155,6 +155,8 @@ def exercise(browser, public, admin, store=None):
         assert a.evaluate('longestDefaults().revision') == 1
         assert a.evaluate("D.cases.filter(c=>c['基础负载ID']==='W07')") == original
         p.goto(public)
+        go(p, 'cases')
+        assert p.locator('[data-load-pressure="W07"]').inner_text() == '24 / 2 / 0.5'
         rows = design(p, ['C13','P07'], 'fixed')
         assert len(rows) == 2
         assert all([r['input_len'],r['data_num'],r['concurrency'],r['request_rate'],r['ttft'],

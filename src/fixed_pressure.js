@@ -74,15 +74,6 @@ function pressureLabel(row) {
   return '<span class="muted" title="'+esc(title)+'">'+esc(manual ? '手调 '+manual : label)+'</span>';
 }
 
-function pressureRegenMessage() {
-  const overwritten = W.rows.filter(r => r.pressureSource?.manualFields?.length ||
-    r.pressureSource?.kind === 'copy' || W.caseListState === 'inherited').length;
-  const scope = W.rows.length ? '将覆盖当前 '+W.rows.length+' 行'+(overwritten ? '，其中 '+overwritten+' 行已手调或继承' : '')+'。' : '';
-  const rule = W.mode === 'slo' ? '按当前摸高策略重新采样。'
-    : W.suite === 'Unified' ? '重新生成将使用现行负载默认压力和目标初值。' : '重新生成将使用原标准执行配置。';
-  return scope+rule;
-}
-
 function pressureForm(id, previous) {
   const values = previous || pressureDefaults(id, pressureIndex(DB));
   const disabled = workloadCatalogView().disabled.has(id) ? ' disabled' : '';

@@ -89,22 +89,34 @@ function catalogWorkload(definition) {
   };
 }
 
+// Presentation defaults only. Neither source records nor administrator revisions are rewritten.
+const builtInWorkloadNames = {
+  W01:'短输入长生成', W02:'中等上下文交互', W03:'长上下文分析',
+  W04:'超长上下文分析', W05:'长上下文复用', W06:'超长上下文复用',
+};
+
 function workloadCatalogView() {
   const state = workloadCatalog();
   if (workloadViewCache?.state === state) return workloadViewCache;
   const originalWorkloads = new Map(D.workloads.map(({['目标复用率(%)']:percent, ...workload}) => [
-    workload['基础负载ID'], {...workload, prefix_ratio:legacyPrefixPercent(percent)},
+    workload['基础负载ID'], {...workload, '名称':workload['名称'] || builtInWorkloadNames[workload['基础负载ID']], prefix_ratio:legacyPrefixPercent(percent)},
   ]));
   const byWorkload = new Map(originalWorkloads);
   const defaults = longestDefaults(state);
   byWorkload.set('W07', {...originalWorkloads.get('W07'), '名称':defaults.name,
     '适用条件':defaults.conditions, 'TTFT上限(s)':defaults.ttft});
   const latest = new Map(state.definitions.map(definition => [definition.id, definition]));
-  for (const definition of latest.values()) byWorkload.set(definition.id, catalogWorkload(definition));
+  for (const definition of latest.values()) {
+    const workload = catalogWorkload(definition);
+    workload['名称'] ||= builtInWorkloadNames[definition.id] || '';
+    byWorkload.set(definition.id, workload);
+  }
   const cases = new Map(D.cases.map(({['目标缓存条件(%)']:unused, ...c}) => [
-    c['Case ID'], {...c, prefix_ratio:c['测试方式'] === '纯D' ? null : originalWorkloads.get(c['基础负载ID'])?.prefix_ratio ?? null},
+    c['Case ID'], {...c,
+      ...(c['基础负载ID']==='W07' ? {'TTFT上限(s)':c['测试方式']==='纯D' ? null : defaults.ttft} : {}),
+      prefix_ratio:c['测试方式'] === '纯D' ? null : originalWorkloads.get(c['基础负载ID'])?.prefix_ratio ?? null},
   ]));
-  const workloadByCase = new Map(D.cases.map(c => [c['Case ID'], originalWorkloads.get(c['基础负载ID'])]));
+  const workloadByCase = new Map(D.cases.map(c => [c['Case ID'], c['基础负载ID']==='W07' ? byWorkload.get('W07') : originalWorkloads.get(c['基础负载ID'])]));
   for (const definition of state.definitions) {
     const workload = catalogWorkload(definition);
     workloadSlots(definition.phases).forEach((slot, index) => {
@@ -153,6 +165,7 @@ function catalogMatrix(all = false) {
   const byId = new Map(cases.map(c => [c['Case ID'],c]));
   const rows = D.matrix.filter(row => byId.has(row['Case ID'])).map(({['缓存目标(%)']:unused,...row}) => ({
     ...row,[PREFIX_LABEL]:byId.get(row['Case ID']).prefix_ratio,
+    ...(byId.get(row['Case ID'])['基础负载ID']==='W07'?{'TTFT(s)':byId.get(row['Case ID'])['TTFT上限(s)']}:{}),
   }));
   const models = [...new Set(D.matrix.map(row => row['模型']))];
   for (const c of cases.filter(c => c.workloadRevision)) {
@@ -182,7 +195,7 @@ function catalogEditableValues(id) {
   const view = workloadCatalogView();
   if (view.latest.has(id)) {
     const definition = view.latest.get(id);
-    return {...definition, prefix_ratio:catalogDefinitionPrefix(definition)};
+    return {...definition, name:definition.name || builtInWorkloadNames[id] || '', prefix_ratio:catalogDefinitionPrefix(definition)};
   }
   const w = view.allWorkloads.find(w => w['基础负载ID'] === id);
   if (!w) return {name:'', input:null, output:1024, prefix_ratio:0, ttft:null, phases:['完整PD'], conditions:''};
@@ -469,16 +482,18 @@ function filterLoadDirectory(input){
 }
 
 function renderLoadDirectory(workloads,cases){
+  const pressures=pressureIndex(DB);
   const totals=[['基础负载',workloads.length],...['完整PD','纯P','纯D'].map(phase=>
     [phase,cases.filter(c=>c['测试方式']===phase).length]),['标准评价点',cases.length]];
   const rows=workloads.map(w=>{
-    const id=esc(w['基础负载ID']),ttft=w['TTFT上限(s)'];
+    const key=w['基础负载ID'],id=esc(key),ttft=w['TTFT上限(s)'];
     return `<tr data-load-index="${esc(loadDirectoryIndex(w))}">
       <td><button class="action" data-action="workload-filter" data-key="${id}">${id}</button></td>
       <td>${esc(w['名称']||'—')}</td>
       <td>${w['动态负载']?'动态最长':fmt(w['输入Token'],0)} / ${fmt(w['输出Token'],0)}</td>
       <td>${esc(showPrefixRatio(w.prefix_ratio))}</td>
       <td>${ttft==null?'待标定':esc(String(ttft))}</td>
+      <td data-load-pressure="${id}">${esc(pressureText(pressureDefaults(key,pressures)))}</td>
       <td><button class="action" data-action="workload-filter" data-key="${id}" aria-label="查看 ${id} 关联用例">查看 ›</button></td>
     </tr>`;
   }).join('');
@@ -491,8 +506,9 @@ function renderLoadDirectory(workloads,cases){
     </div>
     <div id="load-directory" ${loadFolded?'hidden':''}>
     <table data-t108-static aria-label="启用的基础负载"><thead><tr>
-      <th>负载 ID</th><th>名称</th><th>输入 / 输出 (Token)</th><th>公共前缀比例 (0–1)</th><th>默认 TTFT (s)</th><th>关联用例</th>
-    </tr></thead><tbody>${rows}<tr data-load-empty ${rows?'hidden':''}><td colspan="6" class="empty">没有匹配的基础负载</td></tr></tbody></table>
+      <th>负载 ID</th><th>名称</th><th>输入 / 输出 (Token)</th><th>公共前缀比例 (0–1)</th><th>默认 TTFT (s)</th>
+      <th scope="col" title="固定负载的默认请求数 / 并发数 / 请求速率 (req/s)">默认 N / C / R</th><th>关联用例</th>
+    </tr></thead><tbody>${rows}<tr data-load-empty ${rows?'hidden':''}><td colspan="7" class="empty">没有匹配的基础负载</td></tr></tbody></table>
     </div></section>`;
 }
 

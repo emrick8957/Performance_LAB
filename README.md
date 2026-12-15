@@ -1,5 +1,9 @@
 # Performance LAB
 
+V1.1.16 为标准用例库补充场景名称和默认 N / C / R（固定负载的请求数、最大并发、请求速率）。W07 的完整 PD 和纯 P 显示管理员维护的默认 TTFT，未填写时显示「待标定」。纯 D 不使用 TTFT。
+
+已有运行用例时，在 Step 01 调整范围或在 Step 04 修改策略，原行会保留到你确认更新。在 Step 04 点击「预览更新」或「下一步」，可检查保留、局部更新、替换和新增的行。取消预览可撤销本次计划调整。没有待应用的调整时，「重新生成」会按当前目录和策略重建全部运行用例，覆盖手工值前会再次确认。
+
 V1.1.15 为公网首页和工作区读取开启 zstd、gzip 协商压缩，工作台在路由和各模块准备好后统一首次渲染。HTTPS 仍是正式发布地址。可按[共享运行说明](docs/单人共享版_运行与恢复.md)为同一主机启用额外的 HTTP 入口。HTTP 会明文传输登录口令和工作区数据，建议日常使用 HTTPS。两种协议共用已保存的数据，浏览器草稿相互独立。
 
 V1.1.14 在导入预览和确认时检查同义列。例如“总请求数(个)”与 total_req 都有值时，数值相同可导入，数值不同会列出冲突列和值，仅阻止该行。空白不覆盖有效值，0 是有效值。计划请求数和实测总请求数仍可不同。历史记录保留原始值，详情中冲突项显示“待核”。
@@ -86,6 +90,8 @@ python -X utf8 qa/run109_regression.py
 ```text
 python -X utf8 qa/test_workload_catalog.py --workspace "<本地历史工作区备份>"
 python -X utf8 qa/test_design_usability.py --screens qa/output/design
+python -X utf8 qa/test_draft_updates.py --screens qa/output/draft-updates
+python -X utf8 qa/test_draft_updates.py --shared
 python -X utf8 qa/test_report_aliases.py
 python -X utf8 qa/test_w07_defaults.py
 # 参数为按 deploy/rollback_compat.json 固定的兼容提交构建后的源码目录
