@@ -136,6 +136,7 @@ function checkExecutionTargets(rows,profile,errors){
 
 function formalValidation(rows,profile){
   const v=validateRows(rows,profile);
+  if(profile.pendingPlan)v.errors.unshift('运行计划尚未确认，请先处理草稿中的调整');
   if(rows.some(c=>c.maxSequence?.purpose==='probe')||profile.maxSequencePurpose==='probe')
     v.errors.unshift('历史探索套仅供追溯，不能生成或改写为正式测试套');
   if(profile.suite==='Unified'||rows.some(c=>c.sloSource)){
@@ -157,9 +158,13 @@ function validateRows(rows,profile=W){let errors=[],pending=[],warnings=[];const
  return {errors,pending,warnings};}
 function vstatus(v){return v.errors.length?pill('存在参数错误','red'):v.pending.length?pill('可保存设计，导出 CONF 前请补充参数','amber'):pill('执行参数已填写，请核对现场条件','green')}
 function issueList(v){return `<div class="state-row">${vstatus(v)} <span class="muted">错误 ${v.errors.length} · 待补充 ${v.pending.length} · 执行提醒 ${v.warnings.length}</span></div>${[ ['必须修正',v.errors],['待补充的执行参数',v.pending],['执行提醒',v.warnings]].filter(x=>x[1].length).map(([t,a])=>`<details ${t==='必须修正'?'open':''} style="margin:8px 0"><summary>${t}（${a.length}）</summary><div class="info ${t==='执行提醒'?'':'warning'}" style="margin-top:8px;max-height:160px;overflow:auto">${a.map(esc).join('<br>')}</div></details>`).join('')}`}
-function profileFromDraft(){let p=clone(W);p.product_combination??='';for(let k of ['rows','sel','selected','step','maxStep','confirmed','generated','counter','suiteNames109','catalogSelection','catalogAncestor','catalogKeepHistory','catalogEditing','caseListState','copiedStandardVersion'])delete p[k];return p}
+function profileFromDraft(){let p=clone(W);p.product_combination??='';for(let k of ['rows','sel','selected','step','maxStep','confirmed','generated','counter','suiteNames109','catalogSelection','catalogAncestor','catalogKeepHistory','catalogEditing','caseListState','copiedStandardVersion','editedFields','pendingPlan'])delete p[k];return p}
 const steps6=['标准测试套','被测对象','环境信息','测试策略','生成与编辑用例','确认配置','生成测试套','导出CONF'];
-function renderDesign(){let i=W.step;let body='';if(i===1)body=step1();if(i===2)body=step2();if(i===3)body=step3();if(i===4)body=step4();if(i===5)body=step5();if(i===6)body=step6();if(i===7)body=step7();if(i===8)body=step8();let lock=W.generated.length>0;return head('测试设计工作台','选择标准用例，配置测试策略并生成执行文件。',b6('新建测试套','new-draft')+`<button data-view="suites">历史测试套</button>`)+`<div class="design-steps">${steps6.map((s,j)=>b6(`<b>${String(j+1).padStart(2,'0')}</b>${s}`,'jump',`design-step ${i===j+1?'current':j+1<i?'done':''}`,`data-key="${j+1}" ${j+1>W.maxStep||lock&&j+1<7?'disabled':''}`)).join('')}</div>${storeWarning?note(esc(storeWarning),'warning'):''}<section class="panel">${titlePanel(`Step ${String(i).padStart(2,'0')} · ${steps6[i-1]}`,i===7?'测试套作为后续结果归集的唯一任务入口':'配置本次测试',pill(W.mode==='fixed'?'模式A · 固定负载':'模式B · 固定SLO','blue'))}<div class="wizardbody">${configDraftNotice()}${body}</div><div class="wizardfoot"><div class="row">${b6('上一步','back','',i===1||lock&&i===7?'disabled':'')}${b6('保存草稿','save-draft')}</div><div class="row"><span class="muted">${i} / 8</span>${i<7?b6(i===6?'确认配置并进入生成':'下一步','next','primary'):i===7?lock?b6('进入导出','next','primary'):b6('生成测试套','create-suite','primary'):b6('进入测试结果工作台','goto-results','primary')}</div></div></section>`}
+// Pending settings and the retained execution rows belong to different plans.
+const pendingUpgradeHint='草稿中有新版尚未确认的计划调整。原用例和手工值已保留，请在新版工作台确认或撤销后继续。';
+function renderDesign(){
+  if(W.pendingPlan)return note(pendingUpgradeHint,'warning');
+  let i=W.step;let body='';if(i===1)body=step1();if(i===2)body=step2();if(i===3)body=step3();if(i===4)body=step4();if(i===5)body=step5();if(i===6)body=step6();if(i===7)body=step7();if(i===8)body=step8();let lock=W.generated.length>0;return head('测试设计工作台','选择标准用例，配置测试策略并生成执行文件。',b6('新建测试套','new-draft')+`<button data-view="suites">历史测试套</button>`)+`<div class="design-steps">${steps6.map((s,j)=>b6(`<b>${String(j+1).padStart(2,'0')}</b>${s}`,'jump',`design-step ${i===j+1?'current':j+1<i?'done':''}`,`data-key="${j+1}" ${j+1>W.maxStep||lock&&j+1<7?'disabled':''}`)).join('')}</div>${storeWarning?note(esc(storeWarning),'warning'):''}<section class="panel">${titlePanel(`Step ${String(i).padStart(2,'0')} · ${steps6[i-1]}`,i===7?'测试套作为后续结果归集的唯一任务入口':'配置本次测试',pill(W.mode==='fixed'?'模式A · 固定负载':'模式B · 固定SLO','blue'))}<div class="wizardbody">${configDraftNotice()}${body}</div><div class="wizardfoot"><div class="row">${b6('上一步','back','',i===1||lock&&i===7?'disabled':'')}${b6('保存草稿','save-draft')}</div><div class="row"><span class="muted">${i} / 8</span>${i<7?b6(i===6?'确认配置并进入生成':'下一步','next','primary'):i===7?lock?b6('进入导出','next','primary'):b6('生成测试套','create-suite','primary'):b6('进入测试结果工作台','goto-results','primary')}</div></div></section>`}
 function step1(){let src=designSourceRows(),chosen=new Set(W.selected.filter(id=>src.some(row=>row.id===id)));return `<div class="suitecards">${SUITES.map(([id,n,count,d])=>b6(`<b>${esc(n)} <em>${id==='Unified'?catalogCases().length:count}</em></b><small>${esc(d)}</small>`,'pick-suite','suitepick '+(W.suite===id?'on':''),`data-key="${id}"`)).join('')}</div>${note(W.suite==='Unified'?'固定负载按负载和阶段合并，固定 SLO 按目标生成用例。已有用例保留原配置。':'来源：'+LEG_SRC+'。来源配置 '+LEG.length+' 条。')}<div class="row" style="margin-bottom:10px"><b id="source-count104">选择用例（${chosen.size}/${src.length}）</b><span class="spacer"></span>${b6('全选','pick-all')}${b6('清空','pick-none')}</div><div class="tablewrap short" data-scroll-key="standard-source"><table><thead><tr>${th('选择')}${th('标准用例')}${th('方式 / 基础负载')}${th('输入 / 输出','Token')}${th(PREFIX_LABEL).replace('<th ','<th data-t108-field="designPrefix" ')}${th(W.suite==='Unified'?'TTFT(s) / TPOT(ms)':'N / C / R')}</tr></thead><tbody>${src.map(r=>`<tr><td>${checkBox('','source',r.id,chosen.has(r.id))}</td><td><b>${esc(r.id)}</b>${r.src?`<span class="muted">${esc(r.src)}</span>`:''}</td><td>${esc(r.phase)} ${r.wl?esc(r.wl)+(r.retired?' · 历史':''):''}</td><td>${r.wl==='W07'?'动态最长':fmt(r.il,0)} / ${fmt(r.ol,0)}</td><td>${showPrefixRatio(r.prefix_ratio,r.phase)}</td><td>${W.suite==='Unified'?(r.wl==='W07'&&r.phase!=='纯D'?'待标定':fmt(r.ttft))+' / '+fmt(r.tpot):fmt(r.n)+' / '+fmt(r.c)+' / '+fmt(r.r)}</td></tr>`).join('')}</tbody></table></div>`}
 function step2(){return section('模型信息',`<div class="formgrid">${configDraftField('model')}${configDraftField('quant','请选择数据格式')}${field('模型权重 / revision','weights','text','权重版本或哈希（选填）')}${field('Tokenizer / revision','tokenizer','text','用于输入长度、模板一致性验证')}</div>`)+section('设备与资源',`<div class="formgrid">${configDraftField('device')}${field('总卡数','cards','number')}${field('P卡数','pcards','number')}${field('D卡数','dcards','number')}</div>`)+note('请核对所选模型、设备和量化是否符合本次实际环境。','warning')}
 function step3(){return `<div class="formgrid">${configDraftField('version')}${field('镜像 / build标识','build')}${configDraftField('cann')}${configDraftField('driver')}${configDraftField('firmware')}${field('最大上下文Token','context','number')}${configDraftField('product_combination','按实际物理组合填写')}${configDraftField('deploy')}${field('P实例数','p','number')}${field('D实例数','d','number')}${field('并行策略','parallel','text','P/D独立策略原样登记')}${field('特性开关 / 调度配置','features','text','填写实际启用的特性和参数')}${field('配置备注','notes')}</div>${note('可先保存设计，执行前请核对实际环境。')}`}
@@ -331,6 +336,7 @@ function generateDraftRows(){
 }
 
 function stepMove(n){
+  if(W.pendingPlan){toast(pendingUpgradeHint);return;}
   if(W.generated.length&&n<7)return;
   W.step=n;
   W.maxStep=Math.max(W.maxStep,n);
@@ -340,6 +346,7 @@ function stepMove(n){
 }
 
 function nextStep(){
+  if(W.pendingPlan){toast(pendingUpgradeHint);return;}
   const step=W.step;
   if((step===2||step===3)&&!configReady(step)||[5,6].includes(step)&&!configReady())return;
   if(step===1&&!selectedBase().length){toast('请从当前标准用例库选择至少一个用例');return;}

@@ -902,6 +902,8 @@ class WorkspaceStore:
                         continue
                     if prior and all(suite.get(k) == prior.get(k) for k in ("profile","rows","route","standard","version")):
                         continue
+                    if any(k in (suite.get("profile") or {}) for k in ("pendingPlan", "editedFields")):
+                        raise InvalidWorkspace("运行计划尚未确认，请刷新工作台后核对草稿")
                     if (suite.get("standard") == "Unified" or any(r.get("sloSource") or r.get("maxSequence")
                             or r.get("case_id") in MAX_CASES for r in suite["rows"])):
                         check_frozen_design(suite, submitted, before)
