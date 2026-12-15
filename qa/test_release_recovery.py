@@ -22,7 +22,9 @@ class ReleaseRecoveryTests(unittest.TestCase):
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         fixture.publish(fixture.candidate())
-        root = fixture.root
+        # The release switch records canonical paths. TEMP may contain a Windows
+        # short name, which would make this fixture look like an unrelated job.
+        root = fixture.root.resolve()
         self.ops = fixture.store.root
         self.live = self.ops / "ops.sqlite"
         self.lab = root / "workspace.sqlite"
