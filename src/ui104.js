@@ -5,6 +5,12 @@ function syncSourceSelection104(){
  const rows=designSourceRows(), selected=new Set(W.selected);
  count.textContent=`选择用例（${selected.size}/${rows.length}）`;
  document.querySelectorAll('#content input[data-v6c="source"]').forEach(el=>{el.checked=selected.has(el.dataset.key);});
+ const table=document.querySelector('[data-scroll-key="standard-source"] table');
+ if(table&&W.suite==='Unified'){
+   const inputs=[...table.querySelectorAll('input[data-v6c="source"]')];
+   const hidden=inputs.filter(el=>el.checked&&el.closest('tr').hidden).length;
+   if(inputs.some(el=>el.closest('tr').hidden))count.textContent+=' · 筛选隐藏已选 '+hidden;
+ }
  document.querySelectorAll('#content button[data-v6="jump"]').forEach(el=>{const step=+el.dataset.key;el.disabled=step>W.maxStep||(W.generated.length>0&&step<7);});
 }
 // Existing suite list and result detail use different publication/deletion selection sets.

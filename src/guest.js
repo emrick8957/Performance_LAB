@@ -9,7 +9,7 @@ if (LAB_SHARED.guest) {
       'suite-reset', 'suite-snapshot', 'summary6', 'toggle-cols'],
     b7: ['case-compare', 'goto-compare', 'compare-reset', 'config', 'detail', 'feature', 'jump', 'reset', 'sort', 'unpick'],
   };
-  const readingFields = '[data-load-search],[data-load-toggle],[data-search],[data-filter],[data-suitefilter],[data-suitesearch],'+
+  const readingFields = '[data-load-search],[data-load-tag],[data-load-toggle],[data-search],[data-filter],[data-suitefilter],[data-suitesearch],'+
     '[data-suitefrom],[data-suiteto],[data-b7sel],[data-b7input],[data-b7check],[data-b7zoom],'+
     '[data-b7accordion],[data-b7menu],[data-release-all],[data-t108-clear],[data-t108-widthreset]';
   const controls = 'button,input,select,textarea,a[href]';

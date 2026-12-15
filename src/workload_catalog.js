@@ -253,6 +253,7 @@ function validateWorkloadCatalog(state) {
   }
   if (new Set(state.disabled).size !== state.disabled.length || state.disabled.some(id => !workloads.has(id)))
     throw Error('停用基础负载列表无效');
+  validateWorkloadDisplay(state,workloads);
 }
 
 function proposeWorkload(id, values) {
@@ -278,25 +279,32 @@ function proposeWorkload(id, values) {
 }
 
 function renderWorkloadAdmin() {
-  const {allWorkloads, disabled, activeCases} = workloadCatalogView();
+  const {disabled, activeCases} = workloadCatalogView();
+  const allWorkloads=displayWorkloads(), references=wlReferenceIndex();
+  const rows=allWorkloads.filter(w=>{
+    const id=workloadKey(w);
+    return wlMatches('admin',w,activeCases.filter(c=>workloadKey(c)===id).map(c=>c['Case ID']),wlReferences(references,id));
+  });
   const pressures = pressureIndex(DB);
   const controls = !lcStorageOK ? note('当前工作区不可写，请使用本地 HTTP 管理入口。','warning') : '';
-  return head('基础负载库','维护负载参数和派生评价点。','<button class="primary" data-workload="new">新增基础负载</button>')
-    + controls + section('基础负载', '<div class="tablewrap"><table><thead><tr>'
-    + ['编号','名称','输入 / 输出 (Token)',PREFIX_LABEL,'TTFT (s)','默认 N / C / R','现行修订','派生评价点','操作'].map(label => th(label)).join('')
-    + '</tr></thead><tbody>' + allWorkloads.map(w => {
+  return head('基础负载库','维护负载参数、场景标签和派生评价点。','<button data-workload="order">调整顺序</button> <button class="primary" data-workload="new">新增基础负载</button>')
+    + controls + section('基础负载', wlFiltersBar('admin',allWorkloads)+'<div class="tablewrap"><table class="wl-admin"><thead><tr>'
+    + ['编号','名称','场景标签','输入 / 输出 (Token)',PREFIX_LABEL,'TTFT (s)','默认 N / C / R','现行修订','派生评价点','操作'].map(label => th(label)).join('')
+    + '</tr></thead><tbody>' + rows.map(w => {
       const id = w['基础负载ID'];
       const stopped = disabled.has(id);
       const ids = activeCases.filter(c => c['基础负载ID'] === id).map(c => c['Case ID']).join('、');
       const edit = id === 'W07' && stopped ? '' : '<button data-workload="edit" data-key="'+id+'">编辑</button>';
-      return '<tr><td>'+id+'</td><td>'+esc(w['名称'] || '—')+'</td><td>'
+      const locked=wlBuiltIn(id)||references.has(id);
+      const deletion=`<button data-workload="${locked?'protection':'delete'}" data-key="${id}" class="${locked?'':'wl-remove'}" title="${locked?'查看删除保护原因':'删除未使用的负载'}">${locked?'保护':'删除'}</button>`;
+      return '<tr data-wl-id="'+id+'"><td>'+id+'</td><td>'+esc(w['名称'] || '—')+'</td><td class="wl-tag-cell">'+wlChips(id)+'</td><td>'
         +(w['动态负载'] ? '动态最长' : fmt(w['输入Token'],0))+' / '+fmt(w['输出Token'],0)+'</td>'
         +'<td>'+showPrefixRatio(w.prefix_ratio)+'</td><td>'+(w['TTFT上限(s)'] == null ? '待标定' : fmt(w['TTFT上限(s)']))+'</td>'
         +'<td>'+pressureText(pressureDefaults(id,pressures))+'</td>'
         +'<td>'+(id === 'W07' ? '默认值 '+longestDefaults().revision+' / 压力 '+(pressures.get(id)?.revision || 0) : String(w.workloadRevision || 1))+'</td><td>'+(stopped ? '已停用' : esc(ids))+'</td>'
         +'<td><div class="row">'+edit+'<button data-workload="copy" data-key="'+id+'">'+(id === 'W07' ? '复制为固定负载' : '复制')+'</button>'
-        +'<button data-workload="'+(stopped ? 'enable' : 'disable')+'" data-key="'+id+'">'+(stopped ? '启用' : '停用')+'</button></div></td></tr>';
-    }).join('')+'</tbody></table></div>');
+        +'<button data-workload="'+(stopped ? 'enable' : 'disable')+'" data-key="'+id+'">'+(stopped ? '启用' : '停用')+'</button>'+deletion+'</div></td></tr>';
+    }).join('')+'</tbody></table></div>'+(rows.length?'':'<p class="empty">没有匹配的负载</p>'));
 }
 
 function workloadInput(name, label, value, type, options = '') {
@@ -304,7 +312,9 @@ function workloadInput(name, label, value, type, options = '') {
     +'" value="'+esc(value ?? '')+'" '+options+'></div>';
 }
 
-function openWorkloadEditor(id, copyFrom, previous = null, pressure = null) {
+function openWorkloadEditor(id, copyFrom, previous = null, pressure = null, previousTags = null) {
+  if(workloadCatalog().deletedIds?.includes(id||copyFrom))throw Error('该负载已删除');
+  const tags=workloadTagForm(id||copyFrom,previousTags);
   const values = previous || catalogEditableValues(id || copyFrom);
   const name = !previous && copyFrom && values.name ? (values.name.slice(0,77)+' 副本') : values.name;
   const input = !previous && copyFrom === 'W07' ? null : values.input;
@@ -317,7 +327,7 @@ function openWorkloadEditor(id, copyFrom, previous = null, pressure = null) {
       workloadInput('ttft','默认 TTFT (s) · 纯 D 不适用',values.ttft,'number','step="any" placeholder="待标定"')+
       '</div><div class="field"><label for="wl-conditions">适用条件说明</label>'+
       '<textarea id="wl-conditions" name="conditions" maxlength="500">'+esc(values.conditions)+'</textarea></div>'+
-      pressureForm(id,pressure)+note('TPOT 沿用评价点 20 / 50 ms。模板预留初值 1024 Token，固定负载重复次数初值 3。摸高按策略独立采样。')+
+      tags+pressureForm(id,pressure)+note('TPOT 沿用评价点 20 / 50 ms。模板预留初值 1024 Token，固定负载重复次数初值 3。摸高按策略独立采样。')+
       '<div id="wl-error" role="alert"></div></form>',
       b6('取消','close6')+'<button class="primary" data-workload="preview">预览变更</button>');
     return;
@@ -330,7 +340,7 @@ function openWorkloadEditor(id, copyFrom, previous = null, pressure = null) {
       +workloadInput('output','输出 Token',values.output,'number','min="1" step="1"')
       +workloadInput('prefix_ratio',PREFIX_LABEL,values.prefix_ratio,'number','min="0" max="1" step="any"')
       +workloadInput('ttft','TTFT 目标 (s)',values.ttft,'number','min="0" step="any" placeholder="待标定"')
-      +'</div>'+pressureForm(id,pressure)+'<fieldset><legend>派生方式</legend><div class="row">'
+      +'</div>'+tags+pressureForm(id,pressure)+'<fieldset><legend>派生方式</legend><div class="row">'
       +workloadPhases.map(([phase]) => '<label class="inline-check"><input type="checkbox" name="phases" value="'+phase+'"'
         +(values.phases.includes(phase)?' checked':'')+'>'+phase+'</label>').join('')
       +'</div></fieldset><div class="field"><label for="wl-conditions">适用条件</label><textarea id="wl-conditions" name="conditions" maxlength="500">'
@@ -341,7 +351,7 @@ function openWorkloadEditor(id, copyFrom, previous = null, pressure = null) {
 let pendingWorkload;
 function previewWorkload() {
   const editor = $('wl-editor');
-  if (!editor) return;
+  if (!editor||!commitTagInput()) return;
   const form = new FormData(editor);
   const numeric = key => String(form.get(key)).trim() === '' ? null : Number(form.get(key));
   const values = {
@@ -370,8 +380,9 @@ function previewWorkload() {
     const change = pressureKeys.some(k => pressure[k] !== before[k]) ? {
       workloadId, revision:(index.get(workloadId)?.revision || 0)+1, ...fields
     } : null;
-    if (!definition && !defaults && !change) throw Error('没有需要保存的变更');
-    pendingWorkload = {definition, defaults, values, id, catalog:workloadCatalog(), pressure, change,
+    const tags=[...wlEditing],tagsChanged=JSON.stringify(tags)!==JSON.stringify(workloadTags(workloadId));
+    if (!definition && !defaults && !change && !tagsChanged) throw Error('没有需要保存的变更');
+    pendingWorkload = {definition, defaults, values, id, tags, tagsChanged, catalog:workloadCatalog(), pressure, change,
       before, pressureCatalog:DB.fixedPressureCatalog};
     const format = (v, unit) => v == null ? '待标定' : fmt(v)+unit;
     const summary = [['输入 / 输出 Token',v => fmt(v.input,0)+' / '+fmt(v.output,0)],
@@ -379,10 +390,10 @@ function previewWorkload() {
     const comparison = defaults ? kv([['名称',old.name+' → '+defaults.name],
       ['适用条件',old.conditions+' → '+defaults.conditions],
       ['默认 TTFT',format(old.ttft,' s')+' → '+format(defaults.ttft,' s')]]) : definition ? kv(summary.map(([label, display]) => [label, (old ? display(old)+' → ' : '')+display(definition)])) : '';
-    const revision = defaults ? '默认值修订 '+defaults.revision : definition ? '修订 '+definition.revision : '仅调整默认压力';
+    const revision = defaults ? '默认值修订 '+defaults.revision : definition ? '修订 '+definition.revision : tagsChanged?(change?'标签和默认压力':'仅调整场景标签'):'仅调整默认压力';
     const cases = definition ? kv(workloadSlots(definition.phases).map((slot,i) => [definition.caseIds[i],slot.phase+(slot.tpot ? ' · TPOT '+slot.tpot+' ms' : '')])) : '';
     openDrawer('确认 '+workloadId+' · '+revision,'保存后供新建或重新生成用例使用',
-      comparison + kv([['默认 N / C / R',(change ? pressureText(before)+' → ' : '') + pressureText(pressure)]])
+      comparison + (tagsChanged?kv([['场景标签',(workloadTags(workloadId).join('、')||'无')+' → '+(tags.join('、')||'无')]]):'') + kv([['默认 N / C / R',(change ? pressureText(before)+' → ' : '') + pressureText(pressure)]])
         + cases + (id ? note((definition ? '' : '标准用例编号与负载修订不变。')+'已有测试套和已发布结果继续使用原配置。') : ''),
       '<button data-workload="back">返回编辑</button><button class="primary" data-workload="save">保存基础负载</button>');
   } catch (error) {
@@ -405,12 +416,14 @@ function saveWorkload() {
     }
     if (definition) {
       const updated = {...catalog, definitions:[...catalog.definitions, definition]};
+      if(!pendingWorkload.id&&catalog.displayOrder)updated.displayOrder=[...catalog.displayOrder,definition.id];
       validateWorkloadCatalog(updated);
       DB.workloadCatalog = updated;
       lcAudit('保存基础负载', [definition.id], '修订 '+definition.revision, {
         revision:definition.revision, caseIds:definition.caseIds,
       });
     }
+    saveWorkloadDisplay(pendingWorkload);
     if (change) {
       DB.fixedPressureCatalog = {version:1, changes:[...(pressureCatalog?.changes || []), change]};
       pressureIndex(DB);
@@ -427,7 +440,7 @@ function saveWorkload() {
 
 function changeWorkloadAvailability(id, enabled) {
   const view = workloadCatalogView();
-  if (!view.allWorkloads.some(w => w['基础负载ID'] === id) || view.disabled.has(id) === !enabled) return;
+  if (view.state.deletedIds?.includes(id)||!view.allWorkloads.some(w => w['基础负载ID'] === id) || view.disabled.has(id) === !enabled) return;
   if (!confirm((enabled ? '启用 ' : '停用 ')+id+'？')) return;
   const catalog = workloadCatalog();
   lcTransaction(() => {
@@ -449,9 +462,13 @@ document.addEventListener('click', event => {
     if (action === 'edit') openWorkloadEditor(id);
     if (action === 'copy') openWorkloadEditor('',id);
     if (action === 'preview') previewWorkload();
-    if (action === 'back' && pendingWorkload) openWorkloadEditor(pendingWorkload.id,'',pendingWorkload.values,pendingWorkload.pressure);
+    if (action === 'back' && pendingWorkload) openWorkloadEditor(pendingWorkload.id,'',pendingWorkload.values,pendingWorkload.pressure,pendingWorkload.tags);
+    if(action==='delete'||action==='protection')wlReviewDelete(id);
+    if(action==='delete-confirm')wlDelete(id);
+    if(action==='order')wlOrderPanel();
+    if(action==='order-save'||action==='order-view')wlSaveOrder(action==='order-view');
     if (action === 'save') saveWorkload();
-    if (action === 'enable' || action === 'disable') changeWorkloadAvailability(id,action === 'enable');
+    if (action === 'enable' || action === 'disable') {changeWorkloadAvailability(id,action === 'enable');closeDrawer();}
   } catch(error) {
     toast(error.message);
   }
@@ -464,16 +481,17 @@ try { loadFolded=localStorage.getItem(loadFoldKey)==='1'; } catch {}
 
 function loadDirectoryIndex(w){
   const lengths=[w['输入Token'],w['输出Token']].map(n=>n>0&&n%1024===0?n/1024+'K':n);
-  return [w['基础负载ID'],w['名称'],w['输入Token'],w['输出Token'],lengths.join('/'),
+  return [w['基础负载ID'],w['名称'],...workloadTags(workloadKey(w)),w['输入Token'],w['输出Token'],lengths.join('/'),
     w['输入Token']+'/'+w['输出Token'],w['动态负载']?'动态最长':''].join(' ').toLowerCase();
 }
 
 function filterLoadDirectory(input){
   const table=$('load-directory');
   const query=input.value.toLowerCase().replace(/[\s,，]/g,'');
+  const tag=document.querySelector('[data-load-tag]')?.value;
   let count=0;
   for(const row of table.querySelectorAll('[data-load-index]')){
-    row.hidden=!row.dataset.loadIndex.replace(/[\s,，]/g,'').includes(query);
+    row.hidden=!!(tag&&!workloadTags(row.dataset.loadId).includes(tag))||!row.dataset.loadIndex.replace(/[\s,，]/g,'').includes(query);
     if(!row.hidden)count++;
   }
   table.querySelector('[data-load-empty]').hidden=count>0;
@@ -487,9 +505,9 @@ function renderLoadDirectory(workloads,cases){
     [phase,cases.filter(c=>c['测试方式']===phase).length]),['标准评价点',cases.length]];
   const rows=workloads.map(w=>{
     const key=w['基础负载ID'],id=esc(key),ttft=w['TTFT上限(s)'];
-    return `<tr data-load-index="${esc(loadDirectoryIndex(w))}">
+    return `<tr data-load-id="${id}" data-load-index="${esc(loadDirectoryIndex(w))}">
       <td><button class="action" data-action="workload-filter" data-key="${id}">${id}</button></td>
-      <td>${esc(w['名称']||'—')}</td>
+      <td>${esc(w['名称']||'—')}</td><td class="wl-tag-cell">${wlChips(id)}</td>
       <td>${w['动态负载']?'动态最长':fmt(w['输入Token'],0)} / ${fmt(w['输出Token'],0)}</td>
       <td>${esc(showPrefixRatio(w.prefix_ratio))}</td>
       <td>${ttft==null?'待标定':esc(String(ttft))}</td>
@@ -502,13 +520,14 @@ function renderLoadDirectory(workloads,cases){
     <div class="load-head"><h3>基础负载库</h3>
       <span data-load-summary ${loadFolded?'hidden':''}><span id="load-count">${workloads.length}</span> / ${workloads.length}</span>
       <input data-load-search type="search" class="finput" aria-label="搜索基础负载" placeholder="编号、名称或输入 / 输出长度" ${loadFolded?'hidden':''}>
+      <select data-load-tag aria-label="负载标签" ${loadFolded?'hidden':''}><option value="">全部标签</option>${wlTagsOf(workloads).map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>
       <button data-load-toggle aria-expanded="${!loadFolded}" aria-controls="load-directory">${loadFolded?'展开':'收起'}</button>
     </div>
     <div id="load-directory" ${loadFolded?'hidden':''}>
     <table data-t108-static aria-label="启用的基础负载"><thead><tr>
-      <th>负载 ID</th><th>名称</th><th>输入 / 输出 (Token)</th><th>公共前缀比例 (0–1)</th><th>默认 TTFT (s)</th>
+      <th>负载 ID</th><th>名称</th><th>场景标签</th><th>输入 / 输出 (Token)</th><th>公共前缀比例 (0–1)</th><th>默认 TTFT (s)</th>
       <th scope="col" title="固定负载的默认请求数 / 并发数 / 请求速率 (req/s)">默认 N / C / R</th><th>关联用例</th>
-    </tr></thead><tbody>${rows}<tr data-load-empty ${rows?'hidden':''}><td colspan="7" class="empty">没有匹配的基础负载</td></tr></tbody></table>
+    </tr></thead><tbody>${rows}<tr data-load-empty ${rows?'hidden':''}><td colspan="8" class="empty">没有匹配的基础负载</td></tr></tbody></table>
     </div></section>`;
 }
 
@@ -518,7 +537,7 @@ document.addEventListener('click',event=>{
   loadFolded=!loadFolded;
   button.setAttribute('aria-expanded',String(!loadFolded));
   button.textContent=loadFolded?'展开':'收起';
-  for(const node of button.closest('.load-directory').querySelectorAll('[data-load-search],[data-load-summary],#load-directory'))
+  for(const node of button.closest('.load-directory').querySelectorAll('[data-load-search],[data-load-tag],[data-load-summary],#load-directory'))
     node.hidden=loadFolded;
   try { localStorage.setItem(loadFoldKey,loadFolded?'1':'0'); } catch {}
 });

@@ -262,3 +262,32 @@ body[data-shared-lab="public"] :is(button[data-v6="publish"], button[data-v6="pu
 .plan-details .tablewrap{max-height:46vh}
 .plan-details td{font-size:13px;white-space:normal;overflow-wrap:anywhere}
 @media(max-width:540px){.plan-counts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Catalog metadata and ordering are separate from table preferences. */
+.wl-filters{display:grid;gap:9px;margin:0 0 12px}
+.wl-filters .row,.wl-labels .row{flex-wrap:wrap;gap:6px}
+.wl-filters input[type=search],#wl-tag{width:clamp(200px,28vw,360px);max-width:100%}
+.wl-filters select,.load-head select{width:auto;max-width:220px}
+.wl-filters button,.wl-labels button,.wl-order-row button{font-size:13px;min-height:29px;padding:4px 9px}
+.wl-filter.on,.wl-chip{background:#e8f6f6;color:#066976;border:1px solid #a3d7db}
+.wl-chip{display:inline-block;font-size:12px;line-height:18px;padding:2px 7px;border-radius:5px;margin:1px 0;white-space:normal;overflow-wrap:anywhere}
+.wl-chip:nth-child(even){background:#ecf4fe;color:#215c94;border-color:#d0e4f6}
+#wl-suggest{margin-top:7px;max-height:110px;overflow:auto}
+#wl-chips{display:contents}
+.wl-labels input{flex:1;min-width:180px}
+.wl-tag-cell,#load-directory td.wl-tag-cell{min-width:100px;max-width:238px;white-space:normal}
+.wl-name{font-size:12px;max-width:275px;white-space:normal;overflow-wrap:anywhere}
+.wl-admin :is(th,td):last-child{position:sticky;right:0;background:white;box-shadow:-1px 0 #dbe6ed;min-width:216px}
+.wl-admin th:last-child{z-index:4;background:#f5f7fa}
+.wl-admin .row{gap:4px;flex-wrap:wrap}
+.wl-admin .row button{min-height:30px;padding:4px 7px;font-size:13px}
+.wl-remove{color:#b53231}
+.wl-order-row{display:flex;align-items:center;gap:9px;padding:8px 4px;border-bottom:1px solid #e3ebf0}
+.wl-order-row small{min-width:24px;color:#5e7185}
+.wl-order-name{flex:1;overflow-wrap:anywhere}
+.wl-handle{padding:2px 8px;font-size:20px;cursor:grab;color:#518398;touch-action:none;user-select:none}
+.wl-handle:active{cursor:grabbing}
+.wl-moved{background:#e9f8f9}
+.wl-before{box-shadow:inset 0 2px #067d8a}
+.wl-after{box-shadow:inset 0 -2px #067d8a}
+@media(max-width:760px){.wl-order-row{gap:3px}.wl-order-row button{padding:3px 5px}.wl-admin :is(th,td):last-child{position:static}.wl-handle{padding-inline:3px}}

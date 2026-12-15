@@ -81,7 +81,7 @@ def original_projection(page):
     })""")
 
 
-def frozen_catalog_suites(page, case_ids, lengths, mode):
+def frozen_catalog_suites(page, case_ids, lengths, mode, workloads=('W08','W09')):
     go(page,'design')
     wizard(page,'new-draft')
     wizard(page,'pick-none')
@@ -109,7 +109,7 @@ def frozen_catalog_suites(page, case_ids, lengths, mode):
         assert suite['profile']['mode'] == mode
         assert sorted({row['input_len'] for row in suite['rows']}) == sorted(lengths)
         assert {row['workloadRevision'] for row in suite['rows']} == {1}
-        assert {row['workloadId'] for row in suite['rows']} == {'W08','W09'}
+        assert {row['workloadId'] for row in suite['rows']} == set(workloads)
         conf=page.evaluate('(id)=>confFor(suiteOf(id))',suite['id'])
         lines=[line for line in conf.splitlines() if line and not line.startswith('#')]
         assert len(lines)==len(suite['rows']) and all(len(line.split(','))==14 for line in lines)
@@ -175,12 +175,16 @@ def test_offline(browser, fixture):
         go(page,'cases')
         expected=[f'C{n:02}' for n in range(1,15)]+[f'P{n:02}' for n in range(1,8)]+[f'D{n:02}' for n in range(1,11)]
         case_cells=page.locator('#case-points table tbody tr td:first-child')
-        assert case_cells.all_inner_texts() == expected
+        grouped = [[f'C{2*n-1:02}',f'C{2*n:02}',f'P{n:02}'] for n in range(1,8)]
+        for pair,load in enumerate((1,2,3,4,7)):
+            grouped[load-1].extend([f'D{2*pair+1:02}',f'D{2*pair+2:02}'])
+        assert sorted(case_cells.all_inner_texts()) == sorted(expected)
+        assert case_cells.all_inner_texts() == sum(grouped,[])
         with page.expect_download() as download:
             page.get_by_role('button',name='导出31个评价点').click()
         csv=Path(download.value.path()).read_text(encoding='utf-8-sig')
         assert csv.index('C12') < csv.index('C13') < csv.index('C14') < csv.index('P01')
-        print('PASS ordered screen and CSV: C01–C14, P01–P07, D01–D10',flush=True)
+        print('PASS workload-grouped screen and canonical CSV: C01–C14, P01–P07, D01–D10',flush=True)
 
         admin=context.new_page()
         admin.on('pageerror',lambda error: errors.append(str(error)))

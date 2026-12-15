@@ -1,5 +1,13 @@
 # Performance LAB
 
+V1.1.18 在管理员控制台的「基础负载库」支持多标签、显示顺序和删除保护。
+
+- 新增或编辑时输入场景标签，用回车、逗号或分号分隔。可以选用已有标签。仅修改标签保留当前修订和派生编号。
+- 在「调整顺序」中拖动或使用置顶、上下移动，保存后可直接查看标准用例库。其他已打开的工作台刷新后，负载列表、标准评价点、负载下拉框和统一性能基准 Step 01 同步。单个负载内按完整 PD、纯 P、纯 D 展示。执行与导出顺序保持不变。
+- 管理端和 Step 01 可按任一或全部标签筛选，未打标签单独可选。筛选保留当前选择。统一套的全选和取消只作用于可见用例。标准用例库的负载目录可按标签及关键字缩小范围。
+- 内置负载与有业务引用的自定义负载显示「保护」，点击可查原因。未使用的自定义负载允许删除，保留定义和编号，不支持直接重新启用。需要将来复用时请停用。
+- 共享版草稿存于各自的浏览器。旧草稿遇到失效评价点时先核对并移除失效项，已生成的历史测试套仍使用原配置。
+
 V1.1.17 增加固定 SLO 扫描组完整性检查。如果在 Step 05 删光某组档位，Step 01 仍选中了这组，调整范围或采样策略时可预览恢复缺失组，再确认更新。若确实要移除该组，请取消调整并在 Step 01 取消选择。缺少部分档位时仍须补齐。
 
 从 V1.1.15 升级时，发布台使用 `deploy/rollback_compat.json` 指定的 V1.1.15-compat 作为回退包。回退期间，存在未确认调整的浏览器草稿会暂停编辑。重新升级后可在原浏览器、原站点确认或撤销调整。请勿手动用原版 V1.1.15 覆盖回退包。
@@ -92,6 +100,7 @@ python -X utf8 qa/run109_regression.py
 浏览器专项使用隔离端口和临时工作区。可选的历史备份用于核对冻结配置和已发布结果，测试按原路径只读载入。
 
 ```text
+python -X utf8 qa/test_workload_management.py --screens qa/output/workload-management
 python -X utf8 qa/test_workload_catalog.py --workspace "<本地历史工作区备份>"
 python -X utf8 qa/test_design_usability.py --screens qa/output/design
 python -X utf8 qa/test_draft_updates.py --screens qa/output/draft-updates
