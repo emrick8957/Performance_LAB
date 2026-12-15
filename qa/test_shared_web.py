@@ -19,9 +19,9 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def free_ports():
+def free_ports(count=4):
     with ExitStack() as stack:
-        listeners = [stack.enter_context(socket.socket()) for _ in range(5)]
+        listeners = [stack.enter_context(socket.socket()) for _ in range(count)]
         for listener in listeners:
             listener.bind(("127.0.0.1", 0))
         return [item.getsockname()[1] for item in listeners]
@@ -201,7 +201,7 @@ def test_browser(site, local, credentials, guest_credentials, engine):
 def main():
     caddy = Path(os.environ["LAB_QA_CADDY"])
     engine = os.environ["PLAYWRIGHT_CHROMIUM_EXECUTABLE"]
-    gateway_port, editor_port, admin_port, catalog_port, secondary_port = free_ports()
+    gateway_port, editor_port, admin_port, catalog_port, secondary_port = free_ports(5)
     secondary = f"http://127.0.0.1:{secondary_port}"
     site, local = f"http://127.0.0.1:{gateway_port}", f"http://127.0.0.1:{admin_port}"
     username, password = "lab", "QA-only-shared-gateway-password"
