@@ -152,6 +152,12 @@ def build_rollback(git, tree, data, log):
     return target
 
 
+def test_rollback(interpreter, tree, rollback, env, log):
+    for script, args in (("test_w07_defaults.py", []), ("test_w07_rollback.py", [rollback])):
+        run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree,
+                     tree / "qa" / script, *args], log, cwd=tree, env=env, timeout=300)
+
+
 def run_pipeline(config, git, revision, profile, deploy, log, stage):
     if profile not in PROFILES:
         raise ReleaseError("未知验收范围")
@@ -214,9 +220,7 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                    "LAB_QA_CADDY": str(config.install / "runtime" / "caddy.exe"),
                    "PYTHONPATH": str(tree)}
             if rollback is not None:
-                for script, args in (("test_w07_defaults.py", []), ("test_w07_rollback.py", [rollback])):
-                    run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree,
-                                 tree / "qa" / script, *args], log, cwd=tree, env=env, timeout=300)
+                test_rollback(interpreter, tree, rollback, env, log)
             for script in ("test_shared_web.py", "test_nav_first_render.py", "test_workload_catalog.py", "test_prefix_ratio.py",
                            "test_baseline_query_fields.py", "test_report_charts.py", "test_token_filters.py",
                            "test_ordinary_compare.py", "test_dual_path_compare.py", "test_baseline_browser.py"):

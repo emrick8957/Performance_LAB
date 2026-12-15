@@ -193,6 +193,31 @@ $compatManifest = Join-Path $source 'deploy\rollback_compat.json'
 if ($run.Commit -and (Test-Path -LiteralPath $compatManifest -PathType Leaf)) {
     $pin = Get-Content -LiteralPath $compatManifest -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($run.Commit -eq $pin.previous) {
+        # A console already running before this upgrade cannot pass the new
+        # argument. Accept only an independently tested, commit-bound package.
+        if (-not $RollbackCandidate) {
+            $stage = Join-Path $private "release-console\rollback\$Commit"
+            $receipt = Join-Path $stage 'receipt.json'
+            if (Test-Path -LiteralPath $receipt -PathType Leaf) {
+                $proof = Get-Content -LiteralPath $receipt -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($proof.target -cne $Commit -or $proof.compatible -cne $pin.compatible -or
+                    $proof.previous -cne $run.Commit -or $proof.state -cne 'passed') {
+                    throw 'Rollback acceptance does not match this release.'
+                }
+                $RollbackCandidate = Join-Path $stage 'app'
+                foreach ($file in $previousFiles) {
+                    $key = $file.Replace('\','/')
+                    $digest = (Get-FileHash -LiteralPath (Join-Path $RollbackCandidate $file)).Hash
+                    if ($proof.files.$key -ne $digest) { throw "Rollback file mismatch: $key" }
+                }
+                foreach ($file in $candidateFiles) {
+                    $key = $file.Replace('\','/')
+                    $digest = (Get-FileHash -LiteralPath (Join-Path $source $file)).Hash
+                    if ($proof.candidate.$key -ne $digest) { throw "Candidate file mismatch: $key" }
+                }
+                "已核对本次提交的 W07 专项及四组回退验收 $receipt"
+            }
+        }
         if (-not $RollbackCandidate -or $pin.compatible -cnotmatch '^[a-f0-9]{40}$' -or $previousOps) {
             throw 'The active version needs a tested compatible rollback package.'
         }
