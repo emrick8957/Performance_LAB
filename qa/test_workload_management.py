@@ -10,7 +10,8 @@ from wsgiref.simple_server import make_server
 
 from playwright.sync_api import sync_playwright, expect
 from test_workload_catalog import (ROOT, QuietFiles, QuietWSGI, running, open_admin,
-                                   go, wizard, save_load, frozen_catalog_suites)
+                                   go, wizard, save_load, frozen_catalog_suites, choose_cases,
+                                   column_filter, apply_filter)
 from serve_shared import make_app
 from shared_store import (WorkspaceStore, InvalidWorkspace, WorkspaceConflict,
                           empty_workspace, validate_workspace)
@@ -170,22 +171,36 @@ def check(context, base, admin_url, store, screens):
     editor.reload()
     expect(editor.locator('[data-load-id]').first).to_have_attribute('data-load-id','W08')
     assert editor.locator('#case-points tbody tr td:first-child').all_inner_texts()[:5]==saved['caseIds']
-    assert editor.locator('[data-filter=caseWorkload] option').nth(1).inner_text()=='W08'
+    menu=column_filter(editor,'#case-points','workloadId')
+    assert menu.locator('.t108-options label').first.inner_text().startswith('W08')
+    editor.keyboard.press('Escape')
     assert export()==before
     shot(editor,'02-公网标准用例库')
-    editor.locator('[data-load-tag]').select_option('前缀复用场景')
-    assert editor.locator('#load-count').inner_text()=='2'
-    editor.locator('[data-load-search]').fill('8K/1K')
-    assert editor.locator('#load-count').inner_text()=='1'
+    menu=column_filter(editor,'#load-directory','workloadTags')
+    menu.get_by_role('checkbox',name='前缀复用场景',exact=True).check()
+    apply_filter(menu)
+    assert editor.locator('[data-load-id]:visible').count()==2
+    menu=column_filter(editor,'#load-directory','seq')
+    menu.get_by_role('searchbox').fill('8K/1K')
+    menu.get_by_role('checkbox',name='8K / 1K',exact=True).check()
+    apply_filter(menu)
+    assert editor.locator('[data-load-id]:visible').count()==1
     editor.locator('[data-action=workload-filter][data-key=W08]').first.click()
-    assert editor.locator('#case-points tbody tr td:first-child').all_inner_texts()==saved['caseIds']
+    assert editor.locator('#case-points tbody tr:visible td:first-child').all_inner_texts()==saved['caseIds']
     go(editor,'design')
+    source='[data-scroll-key=standard-source]'
     assert editor.locator('[data-v6c=source]').first.get_attribute('data-key')==saved['caseIds'][0]
+    assert editor.evaluate('W.selected')==[]
+    choose_cases(editor,'C03','C11')
     previous=editor.evaluate('JSON.stringify(W)')
+    menu=column_filter(editor,source,'workloadTags')
     for label in ('基础长度场景','前缀复用场景'):
-        editor.locator(f'[data-wl-filter=tag][data-value="{label}"]').click()
+        menu.get_by_role('checkbox',name=label,exact=True).check()
+    apply_filter(menu)
     assert editor.locator('[data-v6c=source]:visible').count()==20
-    editor.locator('[data-wl-select=match]').select_option('all')
+    menu=column_filter(editor,source,'workloadTags')
+    menu.get_by_label('多标签匹配方式').select_option('all')
+    apply_filter(menu)
     assert editor.locator('[data-v6c=source]:visible').count()==5
     assert editor.evaluate('JSON.stringify(W)')==previous
     wizard(editor,'pick-all')
@@ -193,24 +208,27 @@ def check(context, base, admin_url, store, screens):
     shot(editor,'03-Step01多标签筛选')
     wizard(editor,'pick-none')
     assert set(editor.evaluate('W.selected'))=={'C03','C11'}
-    editor.locator('[data-wl-select=phase]').select_option('完整PD')
-    editor.get_by_role('button',name='筛选 标准用例',exact=True).first.click()
-    menu=editor.locator('.t108-pop')
-    menu.get_by_role('button',name='清空',exact=True).click()
+    menu=column_filter(editor,source,'phase')
+    menu.get_by_role('checkbox',name='完整PD',exact=True).check()
+    apply_filter(menu)
+    menu=column_filter(editor,source,'标准用例')
     menu.get_by_role('checkbox',name='C15',exact=True).check()
-    menu.get_by_role('button',name='应用',exact=True).click()
+    apply_filter(menu)
     assert editor.locator('[data-v6c=source]:visible').count()==1
     wizard(editor,'pick-all')
     assert editor.evaluate('W.selected')==['C03','C11','C15']
     wizard(editor,'pick-none')
     assert editor.evaluate('W.selected')==['C03','C11']
     editor.locator('[data-t108-clear]').first.click()
-    editor.locator('[data-wl-filter=reset]').click()
-    editor.locator('[data-wl-query]').fill('W02')
+    menu=column_filter(editor,source,'workloadId')
+    menu.get_by_role('searchbox').fill('W02')
+    menu.locator('.t108-options input[type=checkbox]').check()
+    apply_filter(menu)
     assert editor.locator('[data-v6c=source]:visible').count()==5
     editor.locator('[data-wl-only]').check()
     assert editor.locator('[data-v6c=source]:visible').count()==1
-    editor.locator('[data-wl-filter=reset]').click()
+    editor.locator('[data-wl-only]').uncheck()
+    editor.locator('[data-t108-clear]').first.click()
     admin.reload()
     assert admin.locator('[data-wl-id]').first.get_attribute('data-wl-id')=='W08'
     for action in ('disable','enable'):

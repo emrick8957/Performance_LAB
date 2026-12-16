@@ -3,6 +3,7 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from functools import partial
 import threading, os, zipfile, json, shutil
 from playwright.sync_api import sync_playwright
+from test_workload_catalog import choose_cases
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'qa'/'output'; OUT.mkdir(parents=True,exist_ok=True)
 server=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=str(ROOT/'dist')))
@@ -16,6 +17,7 @@ try:
   page.goto(url,wait_until='load');assert page.evaluate('PL07.historyCount')==626
   page.locator('.nav[data-view="design"]').click()
   def hit(a):page.locator(f'#content button[data-v6="{a}"]').first.click();page.wait_for_timeout(50)
+  choose_cases(page,'C03','C11')
   for _ in range(2):hit('next')
   page.locator('#w-product_combination').select_option('双机灵衢')
   for _ in range(2):hit('next')

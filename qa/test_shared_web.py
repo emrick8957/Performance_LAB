@@ -16,6 +16,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from playwright.sync_api import sync_playwright
+from test_workload_catalog import choose_cases
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -110,6 +111,7 @@ def test_browser(site, local, credentials, guest_credentials, engine):
 
         nav(operator, "design")
         hit(operator, "new-draft")
+        choose_cases(operator, "C03", "C11")
         hit(operator, "next")
         hit(operator, "next")
         operator.locator("#w-product_combination").select_option("双机灵衢")
@@ -182,11 +184,20 @@ def test_browser(site, local, credentials, guest_credentials, engine):
         assert guest.get_by_text("游客 · 只读", exact=True).is_visible()
         assert guest.locator('.nav[data-view="design"], a[href="admin.html"]').count() == 0
         nav(guest, "cases")
+        guest.locator('#load-directory [data-t108-filter="workloadId"]').click()
+        guest.locator(".t108-pop").get_by_role("checkbox",name="W02 · 中等上下文交互",exact=True).check()
+        guest.locator(".t108-pop").get_by_role("button",name="应用",exact=True).click()
+        assert guest.locator("[data-load-id]:visible").count()==1
+        guest.get_by_role("button",name="查看 W02 关联用例").click()
+        assert guest.locator("#case-points tbody tr:visible").count()==5
         nav(guest, "history")
         nav(guest, "compare")
         nav(guest, "suites")
-        guest.locator("[data-suitesearch]").fill("QA")
-        guest.locator("[data-suitesearch]").press("Enter")
+        guest.locator('[data-t108-filter="suite_name"]').click()
+        guest.locator(".t108-pop").get_by_label("筛选子字段").select_option("sub:suiteSearch")
+        guest.locator(".t108-pop").get_by_label("包含关键词").fill("QA")
+        guest.locator(".t108-pop").get_by_label("包含关键词").press("Enter")
+        assert guest.locator('input[data-lc-select], [data-lc="delete-selected-suite"]').count()==0
         open_suite(guest, suite_id)
         assert guest.evaluate("(id) => selectedSuite===id && resultsFor(suiteOf(id)).length===1", suite_id)
         assert guest.get_by_text("测试套详情", exact=True).first.is_visible()

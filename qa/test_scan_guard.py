@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from wsgiref.simple_server import make_server
 
 from playwright.sync_api import sync_playwright
+from test_workload_catalog import choose_cases
 
 from test_w07_defaults import change
 from test_workload_catalog import ROOT, QuietWSGI, WorkspaceStore, make_app, running, wizard
@@ -38,6 +39,7 @@ def verify(browser, rollback, store):
             hit('next')
 
         page.goto(url + '/?view=design')
+        choose_cases(page,'C03','C11')
         for _ in range(3):
             hit('next')
         hit('choose-mode', 'slo')
@@ -96,6 +98,7 @@ def verify(browser, rollback, store):
         page.on('pageerror', lambda error: errors.append(str(error)))
         get, loc = page.evaluate, page.locator
         page.goto(url + '/?view=design')
+        choose_cases(page,'C03','C11')
         for _ in range(4):
             hit('next')
         change(page, '[data-edit=data_num][data-id="1"]', 197)

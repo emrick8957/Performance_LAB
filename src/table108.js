@@ -2,9 +2,33 @@
 // Core invariants: never mutate a performance fact or config to filter/resize; never
 // include an invisible row in a bulk mutation; raw metrics before pagination/export.
 const T108_KEY=STORAGE+'-table-preferences-v1';
+const T108_POINTS_ID='cases|standard-points';
+const T108_LOADS_ID='cases|load-directory';
+
+function t108CellValue(value){return `data-t108-value="${esc(JSON.stringify(value))}"`;}
+function t108Toolbar(title,actions='',selection=''){
+ return `<div class="t108-bar t108-compact" data-t108-toolbar>
+   <div class="t108-list-summary"><h3>${title}</h3>${selection}<span class="t108-count" role="status"></span><span class="t108-chips"></span></div>
+   <div class="t108-list-actions"><button type="button" data-t108-widthreset hidden>恢复列宽</button>
+     <button type="button" data-t108-clear hidden>清除筛选</button>${actions}</div>
+ </div>`;
+}
 let t108Prefs={filters:{},widths:{}};
 function t108Read(){try{const x=JSON.parse(localStorage.getItem(T108_KEY)||'{}');if(x&&typeof x==='object'){
     const filters=x.filters&&typeof x.filters==='object'?x.filters:{};
+    const widths=x.widths&&typeof x.widths==='object'?x.widths:{};
+    for(const prefs of [filters,widths]){
+      const design=prefs['design|1|Unified|standard-source'];
+      if(!design)continue;
+      delete design['方式 / 基础负载'];
+      for(const [old,next] of [
+        ['输入 / 输出Token','seq'],
+        ['sub:part:输入 / 输出Token:0',T108_SEQ_INPUT],
+        ['sub:part:输入 / 输出Token:1',T108_SEQ_OUTPUT]
+      ]){
+        if(Object.hasOwn(design,old)){design[next]??=design[old];delete design[old];}
+      }
+    }
     for(const [id,rules] of Object.entries(filters)){
       if(!rules||typeof rules!=='object')continue;
       if(id==='baseline-query'||id==='baseline-compare')delete rules.prefix;
@@ -15,7 +39,7 @@ function t108Read(){try{const x=JSON.parse(localStorage.getItem(T108_KEY)||'{}')
         delete rules['公共前缀比例(%)'];
       }
     }
-    return {filters,widths:x.widths&&typeof x.widths==='object'?x.widths:{}};
+    return {filters,widths};
   }}catch(_){}return {filters:{},widths:{}};}
 t108Prefs=t108Read();
 function t108Save(){try{localStorage.setItem(T108_KEY,JSON.stringify(t108Prefs));return true;}catch(_){return false;}}
@@ -23,7 +47,13 @@ const t108Missing=v=>v==null||['','—','-','不适用','待绑定','未采集',
 function t108Num(v){if(t108Missing(v))return null;const x=String(v).trim().replace(/,/g,'').replace(/%$/,'').replace(/\s*卡$/,'');return /^[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?$/i.test(x)&&Number.isFinite(Number(x))?Number(x):null;}
 function t108Date(v){if(t108Missing(v))return null;const m=String(v).match(/^\d{4}-\d{2}-\d{2}/);return m?m[0]:null;}
 function t108Text(v){return t108Missing(v)?'':String(v).trim();}
-function t108Matches(v,f){if(!f)return true;const missing=t108Missing(v);if(f.blank==='empty')return missing;if(f.blank==='nonempty'&&missing)return false;
+function t108Matches(v,f){if(!f)return true;
+ if(f.kind==='tags'){
+   const tags=Array.isArray(v)?v:[];
+   if(f.blank==='empty')return tags.length===0;
+   return f.match==='all'?f.values.every(tag=>tags.includes(tag)):f.values.some(tag=>tags.includes(tag));
+ }
+ const missing=t108Missing(v);if(f.blank==='empty')return missing;if(f.blank==='nonempty'&&missing)return false;
  if(f.kind==='multi')return !Array.isArray(f.values)||f.values.includes(t108Text(v));
  if(f.kind==='text')return !f.q||t108Text(v).toLocaleLowerCase().includes(String(f.q).toLocaleLowerCase());
  if(f.kind==='number'||f.kind==='date'){if(!f.min&&!f.max)return true;if(missing)return false;let n=f.kind==='number'?t108Num(v):t108Date(v);if(n===null)return false;let conv=f.kind==='number'?Number:String;return (!f.min||n>=conv(f.min))&&(!f.max||n<=conv(f.max));}return true;}
@@ -69,34 +99,63 @@ function t108Ident(t,root,ordinal){if(t.dataset.t108Id)return t.dataset.t108Id;l
  // Repeated report tables: include group, model and preceding device heading instead of row position where possible.
  const accordion=t.closest('[data-b7accordion]');if(accordion){const prev=[...accordion.querySelectorAll('.b7subhead')].filter(e=>e.compareDocumentPosition(t)&Node.DOCUMENT_POSITION_FOLLOWING).at(-1);owner+=(accordion.dataset.b7accordion||'')+'|'+(prev?.firstChild?.textContent?.trim()||'');}
  if(ctx==='admin|rules')return ctx+'|'+S.rule+'|'+ordinal;return ctx+'|'+t108Clean(owner)+'|'+ordinal;}
-function t108ColumnKind(field,label,values){if(field==='remark')return 'text';if(/时间|日期/.test(label)&&!/(TTFT|TPOT|E2E|时延|耗时)/i.test(label))return 'date';if(T108_NUM.has(field))return 'number';if(/版本|Case|ID|名称|方式|模式|策略|路径|状态|类型|模型|设备|硬件|场景|数据集|优先级|来源|机制|发布批次/.test(label))return /名称|来源|说明|原因|文件|备注|参数|并行策略/.test(label)?'text':'multi';
+function t108ColumnKind(field,label,values){if(field==='workloadTags')return 'tags';if(field==='remark')return 'text';if(/时间|日期/.test(label)&&!/(TTFT|TPOT|E2E|时延|耗时)/i.test(label))return 'date';if(T108_NUM.has(field))return 'number';if(/版本|Case|ID|名称|方式|模式|策略|路径|状态|类型|模型|设备|硬件|场景|数据集|优先级|来源|机制|发布批次/.test(label))return /名称|来源|说明|原因|文件|备注|参数|并行策略/.test(label)?'text':'multi';
  const a=values.filter(v=>!t108Missing(v));if(a.length&&a.every(v=>t108Num(v)!==null))return 'number';if(/吞吐|并发|请求数|Token|卡数|次数|步长|SLO率|成功率|QPS|TTFT|TPOT|Prefix|复用率|缓存率|Seed|速率/i.test(label)&&!/[\/]/.test(label)&&a.every(v=>t108Num(v)!==null))return 'number';return /备注|说明|原因|参数|文件/.test(label)?'text':'multi';}
-function t108ExtraFields(row,col){const s=t108Suite(row);if(s){let a=suiteState(s);const map={model:s.profile.model,device:s.profile.device,cards:s.profile.cards,covered:a.covered,runs:a.runs,pub:a.pub,name:s.name,id:s.id,version:s.profile.version,created:createdTime9(s.created),mode:s.profile.mode==='fixed'?'固定负载':'固定SLO',remark:s.remark??''};return map[col];}return undefined;}
+function t108ExtraFields(row,col){const s=t108Suite(row);if(s){let a=suiteState(s);const map={model:s.profile.model,device:s.profile.device,cards:s.profile.cards,covered:a.covered,runs:a.runs,pub:a.pub,name:s.name,id:s.id,version:s.profile.version,created:createdTime9(s.created),mode:s.profile.mode==='fixed'?'固定负载':'固定SLO',remark:s.remark??'',suiteSearch:[s.name,s.id,s.profile.model,s.profile.device,s.profile.version,s.remark].join(' ')};return map[col];}return undefined;}
 function t108Record(row){try{return JSON.parse(row.dataset.t108Record||'{}');}catch(_){return {};}}
 function t108Get(info,row,key){if(info.paged||([T108_SEQ_INPUT,T108_SEQ_OUTPUT].includes(key)&&info.t.classList.contains('b7table'))){const r=info.byKey.get(row.dataset.t108Row);if(r)return t108BaseValue(r,key);}if(key.startsWith('sub:')){const k=key.slice(4),s=t108ExtraFields(row,k);if(s!==undefined)return s;const p=info.subs.get(key);if(p){const cell=row.cells[p.index],v=t108Raw(cell);if(p.part!=null)return String(v??'').split(/\s*\/\s*/)[p.part]??null;}const m=k.match(/^part:(.+):(\d+)$/),raw=t108Record(row);if(m&&Object.hasOwn(raw,m[1]))return String(raw[m[1]]??'').split(/\s*\/\s*/)[Number(m[2])]??null;return null;}
  const i=info.fields.findIndex(c=>c.key===key);if(i<0)return t108Record(row)[key];const f=info.fields[i];if(f.key==='remark'){const s=t108Suite(row);return s?.remark??'';}if(row.dataset.t108Row){const r=info.byKey.get(row.dataset.t108Row);if(r&&row.cells[i]?.closest('.b7table'))return t108BaseValue(r,key);}return t108Raw(row.cells[i]);}
 function t108Options(info,key){if(info.controlled)return dualTableOptions(info.controlled,key);if(info.paged)return info.all.map(r=>t108BaseValue(r,key));return info.rows.map(r=>t108Get(info,r,key));}
 function t108Subfields(info){for(const f of info.fields){let arr=[];
- if(info.rows.some(r=>t108Suite(r))){if(f.label==='模型 / 设备')arr=[['model','模型','multi'],['device','设备','multi'],['cards','卡数','number']];if(f.label==='覆盖 / Run / 已发布')arr=[['covered','覆盖','number'],['runs','Run','number'],['pub','已发布','number']];if(f.label==='测试套名称 / ID')arr=[['name','测试套名称','text'],['id','测试套ID','text']];}
- if(f.key==='seq'&&info.t.classList.contains('b7table'))arr=[['part:seq:0','输入长度','number',0],['part:seq:1','输出长度','number',1]];
+ if(info.id.includes('|suite-list')||info.rows.some(r=>t108Suite(r))){if(f.label==='模型 / 设备')arr=[['model','模型','multi'],['device','设备','multi'],['cards','卡数','number']];if(f.label==='覆盖 / Run / 已发布')arr=[['covered','覆盖','number'],['runs','Run','number'],['pub','已发布','number']];if(f.label==='测试套名称 / ID')arr=[['name','测试套名称','text'],['id','测试套ID','text'],['suiteSearch','跨字段（含备注）','text']];}
+ if(f.key==='defaultNCR')arr=[['part:defaultNCR:0','请求数 N','number',0],['part:defaultNCR:1','最大并发 C','number',1],['part:defaultNCR:2','请求速率 R','number',2]];
+ if(f.key==='seq'&&(info.compact||info.t.classList.contains('b7table')))arr=[['part:seq:0','输入长度','number',0],['part:seq:1','输出长度','number',1]];
  if(!arr.length&&!info.paged&&/^(输入\s*\/\s*输出|请求数\s*\/\s*并发|计划请求数\s*\/\s*并发|P\s*\/\s*D卡数|P\s*\/\s*D实例|有效\s*\/\s*异常\s*\/\s*重复|卡TTFT\s*\/\s*卡TPOT)/.test(f.label)){let parts=f.label.split('/');arr=parts.map((s,i)=>['part:'+f.key+':'+i,t108Clean(s),'number',i]);}
  for(const [k,label,kind,part] of arr){let key='sub:'+k;info.subs.set(key,{key,label,kind,index:f.index,part});f.subs.push(key);}
  }}
 function t108Header(th,f,info){if(!info.filterable||f.action||f.select)return;
- const b=document.createElement('button');b.type='button';b.className='t108-filter';b.dataset.t108Filter=f.key;b.title='筛选 '+f.label;b.setAttribute('aria-label','筛选 '+f.label);b.innerHTML='<svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12"><path d="M2 3h12L9.5 8v4l-3 1V8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';th.append(b);}
+ const b=document.createElement('button');b.type='button';b.className='t108-filter';b.dataset.t108Filter=f.key;b.title='筛选 '+f.label;b.setAttribute('aria-label','筛选 '+f.label);b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-expanded','false');b.innerHTML='<svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12"><path d="M2 3h12L9.5 8v4l-3 1V8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';th.append(b);}
 function t108Attach(t,root,ordinal){t108AddRemarks(t);const h=t.tHead.rows[0];let id=t108Ident(t,root,ordinal);const scopeMap=root.id==='drawerbody'?t108DrawerSet:t108TableSet;if(scopeMap.has(id))id+='|'+[...h.cells].map(t108Title).sort().join('|');t.dataset.t108Id=id;let rows=t108Rows(t),paged=id==='baseline-query'||id==='baseline-compare',all=paged?(id==='baseline-query'?t108Q0():t108C0()):[],byKey=new Map((paged?all:t.classList.contains('b7table')?v7rows():[]).map(r=>[r.key,r]));
- const seen=new Map(),fields=[...h.cells].map((th,index)=>{const label=t108Title(th),suiteKeys={'测试套名称 / ID':'suite_name','测试套':'suite_name','测试路径':'route','路径':'route','模型 / 设备':'model_device','软件版本':'engine_version','创建时间 ↓北京时间':'created','创建时间':'created','策略':'strategy','设计用例':'design_count','覆盖 / Run / 已发布':'coverage_counts','状态':'state','备注':'remark','用例':'design_count','Run':'run_count','已发布':'published_count'},base=th.dataset.t108Field||(id.includes('suite-list')?suiteKeys[label]:null)||label,occ=seen.get(base)||0;seen.set(base,occ+1);const key=base+(occ?'#'+occ:''),select=/^(选择|选|治理选择|发布选择)$/.test(label)||!!th.querySelector('input[type=checkbox]'),action=/^(操作|详情|对比|特性开关)$/.test(label)||base==='features';th.dataset.t108Field=key;return {key,label,index,select,action,subs:[],kind:'multi'};});
- const info={t,h,id,fields,rows,paged,all,byKey,subs:new Map(),root,controlled:t.dataset.dualTable,filterable:t108BusinessTable(t,root)};t108Contexts.set(t,info);(root.id==='drawerbody'?t108DrawerSet:t108TableSet).set(id,info);t108Subfields(info);
+ const seen=new Map(),fields=[...h.cells].map((th,index)=>{const label=t108Title(th),suiteKeys={'测试套名称 / ID':'suite_name','测试套':'suite_name','测试路径':'route','路径':'route','模型 / 设备':'model_device','软件版本':'engine_version','创建时间 ↓北京时间':'created','创建时间':'created','策略':'strategy','设计用例':'design_count','覆盖 / Run / 已发布':'coverage_counts','状态':'state','备注':'remark','用例':'design_count','Run':'run_count','已发布':'published_count'},base=th.dataset.t108Field||(id.includes('suite-list')?suiteKeys[label]:null)||label,occ=seen.get(base)||0;seen.set(base,occ+1);const key=base+(occ?'#'+occ:''),select=/^(选择|选|治理选择|发布选择)$/.test(label)||!!th.querySelector('input[type=checkbox]'),action=th.hasAttribute('data-t108-action')||/^(操作|详情|对比|特性开关)$/.test(label)||base==='features';th.dataset.t108Field=key;return {key,label,index,select,action,subs:[],kind:'multi'};});
+ const info={t,h,id,fields,rows,paged,all,byKey,subs:new Map(),root,controlled:t.dataset.dualTable,compact:t.hasAttribute('data-t108-compact'),filterable:t108BusinessTable(t,root)};t108Contexts.set(t,info);(root.id==='drawerbody'?t108DrawerSet:t108TableSet).set(id,info);t108Subfields(info);
  for(const f of fields){f.kind=info.controlled?(h.cells[f.index].dataset.dualKind==='n'?'number':'multi'):t108ColumnKind(f.key,f.label,t108Options(info,f.key));if(!t.dataset.t108Enhanced){let th=h.cells[f.index];t108Header(th,f,info);if(!f.select){const grip=document.createElement('span');grip.className='t108-resize';grip.dataset.t108Resize=f.key;grip.tabIndex=0;grip.setAttribute('role','separator');grip.setAttribute('aria-orientation','vertical');grip.setAttribute('aria-label','调整 '+f.label+' 列宽');grip.title='拖动调整列宽；双击自动适配；方向键微调';th.append(grip);}}}
  for(const row of rows)for(const f of fields){const td=row.cells[f.index];if(!f.select&&!f.action&&td&&!td.title&&!td.querySelector('input,select,textarea'))td.title=String(t108Get(info,row,f.key)??'');}
  t.classList.add('t108-table');t.dataset.t108Enhanced='1';const wrap=t.closest('.tablewrap,.editwrap,.b7scroll,.scroll-x')||t.parentElement;info.wrap=wrap;wrap.classList.add('t108-wrap');
- if(!wrap.previousElementSibling?.classList.contains('t108-bar')||wrap.previousElementSibling?.dataset.t108Bar!==id){let bar=document.createElement('div');bar.className='t108-bar';bar.dataset.t108Bar=id;bar.innerHTML='<span class="t108-count"></span><span class="t108-chips"></span><button type="button" data-t108-clear>清除列筛选</button><button type="button" data-t108-widthreset>恢复列宽</button>';if(!info.filterable)bar.querySelector('[data-t108-clear]').hidden=true;wrap.before(bar);info.bar=bar;}else info.bar=wrap.previousElementSibling;
+ const toolbar=wrap.previousElementSibling;
+ if(toolbar?.hasAttribute('data-t108-toolbar')){
+   toolbar.dataset.t108Bar=id;
+   info.bar=toolbar;
+ }else if(!toolbar?.classList.contains('t108-bar')||toolbar?.dataset.t108Bar!==id){let bar=document.createElement('div');bar.className='t108-bar';bar.dataset.t108Bar=id;bar.innerHTML='<span class="t108-count"></span><span class="t108-chips"></span><button type="button" data-t108-clear>清除列筛选</button><button type="button" data-t108-widthreset>恢复列宽</button>';if(!info.filterable)bar.querySelector('[data-t108-clear]').hidden=true;wrap.before(bar);info.bar=bar;}else info.bar=wrap.previousElementSibling;
  // Widths must survive changes in visible fields; measure original natural layout before applying colgroup.
+ if(id===T108_POINTS_ID)t108MigratePoints(info);
  if(t.getBoundingClientRect().width>0)t108ApplyWidths(info);t108FilterRows(info);
+}
+function t108MigratePoints(info){
+ const legacy='cases|标准评价点 · '+info.rows.length+' / '+info.rows.length+'|0';
+ const aliases={'Case ID':'caseId','基础负载':'workloadId','测试方式':'phase','优先级':'priority','输入Token':'input','输出目标':'output','TTFT(s)':'ttft','TPOT(ms)':'tpot'};
+ let migrated=false;
+ for(const prefs of [t108Prefs.filters,t108Prefs.widths]){
+   if(!Object.hasOwn(prefs,legacy))continue;
+   if(!Object.hasOwn(prefs,info.id)){
+     prefs[info.id]=Object.fromEntries(Object.entries(prefs[legacy]).map(([key,value])=>[aliases[key]||key,value]));
+   }
+   delete prefs[legacy];
+   migrated=true;
+ }
+ if(migrated)t108Save();
+}
+function t108FilterRelatedCases(id){
+ t108Prefs.filters[T108_POINTS_ID]={workloadId:{kind:'multi',values:[id]}};
+ t108Save();
+ render();
+ const wrap=$('case-points')?.querySelector('.tablewrap');
+ if(wrap){wrap.scrollTop=0;wrap.scrollLeft=0;}
+ $('case-points')?.scrollIntoView({block:'nearest'});
 }
 function t108RuleSummary(info,key,f){
   if(t108LengthField(info,key))return t108LengthSummary(f);
   if(f.blank==='na')return '不适用';
+  if(f.kind==='tags')return f.blank==='empty'?'未打标签':f.values.join(f.match==='all'?' + ':'、');
   if(f.blank==='empty')return '空白';
   if(f.blank==='nonempty')return '非空白';
   if(f.kind==='multi'){
@@ -107,7 +166,7 @@ function t108RuleSummary(info,key,f){
   return [f.min||'不限',f.max||'不限'].join('～');
 }
 function t108DataRows(info){return info.paged?(info.id==='baseline-query'?v7queryRows():v7cmpRows()):t108Visible(info.t);}
-function t108FilterRows(info){const filters=info.filterable?t108Rules(info.id):{};if(!info.paged&&!info.controlled){for(const r of info.rows)r.hidden=r.dataset.wlHit==='no'||!Object.entries(filters).every(([k,f])=>{const v=t108Get(info,r,k);if(!info.fields.some(x=>x.key===k)&&!info.subs.has(k)&&!Object.hasOwn(t108Record(r),k)&&!k.startsWith('sub:part:'))return false;return t108Matches(v,f);});let empty=info.t.querySelector('tr.t108-empty');if(info.rows.length&&!t108Visible(info.t).length){if(!empty){empty=document.createElement('tr');empty.className='t108-empty';let td=document.createElement('td');td.colSpan=info.fields.length;td.textContent='列筛选无匹配记录';empty.append(td);info.t.tBodies[0].append(empty);}}else empty?.remove();}
+function t108FilterRows(info){const filters=info.filterable?t108Rules(info.id):{};if(!info.paged&&!info.controlled){for(const r of info.rows)r.hidden=r.dataset.wlHit==='no'||!Object.entries(filters).every(([k,f])=>{const v=t108Get(info,r,k);if(!info.fields.some(x=>x.key===k)&&!info.subs.has(k)&&!Object.hasOwn(t108Record(r),k)&&!k.startsWith('sub:part:'))return false;return t108Matches(v,f);});let empty=info.t.querySelector('tr.t108-empty');if(info.rows.length&&!t108Visible(info.t).length){if(!empty){empty=document.createElement('tr');empty.className='t108-empty';let td=document.createElement('td');td.colSpan=info.fields.length;td.textContent=info.id.endsWith('|standard-source')&&wlOnlySelected&&!W.selected.length?'当前没有已选用例，可取消「仅看已选」后继续选择。':'列筛选无匹配记录';empty.append(td);info.t.tBodies[0].append(empty);}}else empty?.remove();}
  const active=Object.keys(filters);for(const f of info.fields){const b=info.h.cells[f.index].querySelector('.t108-filter');if(b){const on=active.includes(f.key)||f.subs.some(k=>active.includes(k));b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));}}
  const bar=info.bar;if(bar){const total=info.paged?info.all.length:info.rows.length,n=info.paged?t108DataRows(info).length:t108Visible(info.t).length;bar.querySelector('.t108-count').textContent=`显示 ${n} / ${total} 条${info.paged?'（全量）':info.id.startsWith('versions|')||info.id.startsWith('hardware|')?' · 明细筛选，不改变上方图表':''}`;
   bar.querySelector('.t108-chips').replaceChildren(...active.map(k=>{
@@ -118,8 +177,10 @@ function t108FilterRows(info){const filters=info.filterable?t108Rules(info.id):{
     b.title=b.textContent=label+'：'+t108RuleSummary(info,k,filters[k])+' ×';
     return b;
   }));
-  bar.querySelector('[data-t108-clear]').disabled=!active.length;
-  bar.querySelector('[data-t108-widthreset]').disabled=!Object.keys(t108Prefs.widths[info.id]||{}).length;
+  const clear=bar.querySelector('[data-t108-clear]'),width=bar.querySelector('[data-t108-widthreset]');
+  clear.disabled=!active.length;
+  width.disabled=!Object.keys(t108Prefs.widths[info.id]||{}).length;
+  if(info.compact){clear.hidden=clear.disabled;width.hidden=width.disabled;}
   t108LengthEmpty(info,filters,n);
  }
  // Change actual bulk selection targets, not merely the visual rows. Explicit scope is the current visible filtered rows.
@@ -127,12 +188,19 @@ function t108FilterRows(info){const filters=info.filterable?t108Rules(info.id):{
 }
 function t108UpdateSelections(info){const vis=t108Visible(info.t),inputs=(s)=>vis.flatMap(r=>[...r.querySelectorAll(s)]),all=(s)=>info.rows.flatMap(r=>[...r.querySelectorAll(s)]);
  const visLC=new Set(inputs('input[data-lc-select]').map(e=>e.dataset.lcSelect));if(all('input[data-lc-select]').length||info.id.includes('suite-list')){
+  const before=lcSelected.size;
   for(const k of [...lcSelected])if(!visLC.has(k))lcSelected.delete(k);
+  if(info.compact&&info.id.endsWith('|suite-list')){
+    const bar=info.bar,selected=bar.querySelector('[data-suite-selected]'),clear=bar.querySelector('[data-lc="clear-selection"]');
+    if(selected)selected.textContent=`已选 ${lcSelected.size}`;
+    if(clear)clear.disabled=!lcSelected.size;
+    if(before>lcSelected.size)toast(`已取消 ${before-lcSelected.size} 个被筛选隐藏的测试套勾选`);
+  }
   const sec=info.t.closest('section');if(sec){for(const b of sec.querySelectorAll('button[data-lc="select-all"]')){b.dataset.key=[...visLC].join(',');b.disabled=!visLC.size;}for(const b of sec.querySelectorAll('button[data-lc="delete-selected-suite"],button[data-lc="delete-selected-run"],button[data-lc="withdraw-selected"],button[data-lc="deletepub-selected"],button[data-lc="classify-selected"]')){b.textContent=({'delete-selected-suite':'批量删除测试套','delete-selected-run':'批量删除结果','withdraw-selected':'批量撤销发布','deletepub-selected':'批量删除发布','classify-selected':'批量确认为已有基线'})[b.dataset.lc]+`（${lcSelected.size}）`;b.disabled=!lcSelected.size;}for(const s of sec.querySelectorAll('.lc-actions span.muted'))if(s.textContent.startsWith('已选'))s.textContent=`已选 ${lcSelected.size} 条`;}
   all('input[data-lc-select]').forEach(e=>e.checked=lcSelected.has(e.dataset.lcSelect));}
  if(info.t.classList.contains('resulttable')&&S.view==='resultDetail'){const ids=new Set(inputs('input[data-v6c="result"]').map(e=>e.dataset.key));for(const k of [...resultSelected])if(!ids.has(k))resultSelected.delete(k);all('input[data-v6c="result"]').forEach(e=>e.checked=resultSelected.has(e.dataset.key));const master=info.h.querySelector('[data-v6c="result-all"]');if(master){master.checked=ids.size>0&&[...ids].every(k=>resultSelected.has(k));master.disabled=!ids.size;}const footer=info.t.closest('section')?.querySelector('.footerrow span');if(footer&&t108Active(info.id))footer.textContent=`已选 ${resultSelected.size} 条；未选时仅发布当前筛选中可发布的基线。`;if(t108Active(info.id)){for(const b of document.querySelectorAll('#content button[data-v6=publish]'))b.disabled=!ids.size;}}
  if(info.id.includes('|run-editor')){const set=new Set(inputs('input[data-v6c="exec"]').map(e=>Number(e.dataset.key)));if(t108Active(info.id))W.sel=W.sel.filter(k=>set.has(k));all('input[data-v6c="exec"]').forEach(e=>e.checked=W.sel.includes(Number(e.dataset.key)));const bar=info.wrap.previousElementSibling;const count=document.querySelector('#content .wizardbody .row .pill');if(count&&/^已选/.test(count.textContent))count.textContent='已选 '+W.sel.length;for(const b of document.querySelectorAll('#content [data-v6="row-copy"],#content [data-v6="row-delete"],#content [data-v6="bulk"],#content [data-v6="conf109"]'))b.disabled=!W.sel.length;}
- if(info.id.includes('|standard-source')){const selected=new Set(W.selected),hidden=all('input[data-v6c="source"]').filter(e=>e.closest('tr').hidden&&selected.has(e.dataset.key)).length;const c=$('source-count104');if(c&&(t108Active(info.id)||info.rows.some(r=>r.dataset.wlHit==='no')))c.textContent=`选择用例（${selected.size}/${info.rows.length}） · 筛选隐藏已选 ${hidden}`;}
+ if(info.id.endsWith('|standard-source'))syncSourceSelection104();
  if(LC_ADMIN&&lcAdminTab==='matrix'&&info.h.querySelector('[data-action="select-all"]')&&t108Active(info.id)){const ids=new Set(inputs('input[type=checkbox][data-key]').map(e=>e.dataset.key));for(const k of [...S.selected])if(!ids.has(k))S.selected.delete(k);all('input[type=checkbox][data-key]').forEach(e=>e.checked=S.selected.has(e.dataset.key));const master=info.h.querySelector('[data-action="select-all"]');master.checked=ids.size>0&&[...ids].every(k=>S.selected.has(k));master.disabled=!ids.size;}
 }
 function t108FindMain(test){return [...t108TableSet.values()].find(test);}
@@ -141,31 +209,106 @@ const t108Eligible0=lcPublishedEligible;lcPublishedEligible=function(s){const a=
 function t108FilteredResultRows(s){let rows=resultsFor(s);const info=t108FindMain(x=>x.t.classList.contains('resulttable'));if(S.view!=='resultDetail'||!info||!t108Active(info.id)||s.id!==selectedSuite)return rows;const ids=new Set(t108Visible(info.t).map(r=>r.querySelector('button[data-v6="run6"]')?.dataset.key).filter(Boolean));return rows.filter(r=>ids.has(r.id));}
 // Matrix export and default plan use the same filtered rows as the table. Standard export is explicitly full library.
 const t108Matrix0=matrixRows;matrixRows=function(){let rs=t108Matrix0(),i=t108FindMain(x=>x.h.querySelector('[data-action="select-all"]'));if(t108Rendering||!i||!t108Active(i.id)||lcAdminTab!=='matrix')return rs;let ids=new Set(t108Visible(i.t).map(r=>r.querySelector('button[data-action="matrix-detail"]')?.dataset.key));return rs.filter(r=>ids.has(rowKey(r)));};
-function t108CloseMenu(){t108Menu?.resize?.disconnect();t108Menu?.node?.remove();t108Menu=null;}
+function t108CloseMenu(restoreFocus=false){
+ const current=t108Menu;
+ current?.resize?.disconnect();
+ current?.node.remove();
+ current?.button.setAttribute('aria-expanded','false');
+ t108Menu=null;
+ if(restoreFocus===true)current?.button.focus({preventScroll:true});
+}
 function t108Clear(id,renderNow=true){delete t108Prefs.filters[id];t108Save();if(renderNow)render();}
-function t108ApplyRule(info,key,rule){let map=t108Prefs.filters[info.id]||{};if(rule)map[key]=rule;else delete map[key];if(Object.keys(map).length)t108Prefs.filters[info.id]=map;else delete t108Prefs.filters[info.id];if(info.controlled==='work')dual.page=1;if(info.paged){if(info.id==='baseline-query')B7.page=1;else{B7.cmpPage=1;const eligible=new Set(v7cmpRows().map(r=>r.key));for(const k of [...B7.picked])if(!eligible.has(k))B7.picked.delete(k);}}t108Save();t108CloseMenu();if(info.root.id==='drawerbody'){t108FilterRows(info);}else render();}
-function t108MenuOpen(info,f,button){t108CloseMenu();const menu=document.createElement('div');menu.className='t108-pop';menu.setAttribute('role','dialog');menu.setAttribute('aria-label','列筛选 '+f.label);document.body.append(menu);let key=f.key;
+function t108ApplyRule(info,key,rule){const focus=info.compact?t108Menu?.button?.dataset.t108Filter:null;let map=t108Prefs.filters[info.id]||{};if(rule)map[key]=rule;else delete map[key];if(Object.keys(map).length)t108Prefs.filters[info.id]=map;else delete t108Prefs.filters[info.id];if(info.controlled==='work')dual.page=1;if(info.paged){if(info.id==='baseline-query')B7.page=1;else{B7.cmpPage=1;const eligible=new Set(v7cmpRows().map(r=>r.key));for(const k of [...B7.picked])if(!eligible.has(k))B7.picked.delete(k);}}t108Save();t108CloseMenu();if(info.root.id==='drawerbody'){t108FilterRows(info);}else render();
+ if(focus)t108TableSet.get(info.id)?.h.querySelector(`[data-t108-filter="${CSS.escape(focus)}"]`)?.focus({preventScroll:true});
+}
+function t108TagsMenu(info,key,menu,old){
+ const candidates=info.rows.filter(row=>row.dataset.wlHit!=='no'&&Object.entries(t108Rules(info.id)).every(([field,rule])=>
+   field===key||t108Matches(t108Get(info,row,field),rule)));
+ const counts=new Map();
+ let untagged=0;
+ for(const row of candidates){
+   const tags=t108Get(info,row,key)||[];
+   if(!tags.length)untagged++;
+   for(const tag of tags)counts.set(tag,(counts.get(tag)||0)+1);
+ }
+ const options=[...new Set([...t108Options(info,key).flat(),...(old.values||[])])];
+ const selected=new Set(old.values||[]);
+ let blank=old.blank==='empty';
+ const panel=document.createElement('div');
+ panel.className='t108-tag-menu';
+ panel.innerHTML=`<input type="search" aria-label="搜索场景标签" placeholder="搜索场景标签">
+   <label class="t108-tag-mode">多标签匹配
+     <select aria-label="多标签匹配方式"><option value="any">匹配任一</option><option value="all">同时满足</option></select>
+   </label><div class="t108-options"></div>
+   <div class="t108-pop-foot"><button type="button">清除本字段</button><button type="button">取消</button><button type="button" class="primary">应用</button></div>`;
+ const search=panel.querySelector('input'),mode=panel.querySelector('select'),box=panel.querySelector('.t108-options');
+ const [clear,cancel,apply]=panel.querySelectorAll('button');
+ mode.value=old.match==='all'?'all':'any';
+ function paint(){
+   const query=wlFold(search.value.trim());
+   const labels=[null,...options].filter(tag=>wlFold(tag??'未打标签').includes(query));
+   box.replaceChildren(...labels.map((tag,index)=>{
+     const line=document.createElement('label'),check=document.createElement('input'),count=document.createElement('small');
+     check.type='checkbox';check.checked=tag===null?blank:selected.has(tag);
+     check.setAttribute('aria-label',tag??'未打标签');
+     check.onchange=()=>{
+       if(tag===null){blank=check.checked;if(blank)selected.clear();}
+       else if(check.checked){blank=false;selected.add(tag);}
+       else selected.delete(tag);
+       paint();
+       box.querySelectorAll('input')[index]?.focus({preventScroll:true});
+     };
+     count.textContent=tag===null?untagged:(counts.get(tag)||0);
+     count.title='匹配行数';count.className='t108-option-count';
+     line.append(check,tag??'未打标签',count);
+     return line;
+   }));
+   if(!labels.length)box.textContent='没有匹配的标签';
+ }
+ search.oninput=paint;
+ clear.onclick=()=>t108ApplyRule(info,key,null);
+ cancel.onclick=()=>t108CloseMenu(true);
+ apply.onclick=()=>t108ApplyRule(info,key,blank||selected.size?{kind:'tags',blank:blank?'empty':'',match:mode.value,values:[...selected]}:null);
+ menu.append(panel);paint();
+}
+function t108MenuOpen(info,f,button){
+ if(t108Menu?.button===button){t108CloseMenu(true);return;}
+ t108CloseMenu();const menu=document.createElement('div');menu.className='t108-pop';menu.setAttribute('role','dialog');menu.setAttribute('aria-label','列筛选 '+f.label);document.body.append(menu);let key=f.key;
  const sub=f.subs.map(k=>info.subs.get(k)),choices=[{key:f.key,label:f.label,kind:f.kind},...sub];const existing=choices.find(c=>t108Rules(info.id)[c.key]);if(existing)key=existing.key;
- const rect=button.getBoundingClientRect();menu.style.left=Math.max(8,Math.min(rect.left,innerWidth-326))+'px';menu.style.top=Math.max(8,Math.min(rect.bottom+4,innerHeight-365))+'px';t108Menu={node:menu,button,info};
- if(t108LengthField(info,key)||(f.key==='seq'&&info.t.classList.contains('b7table'))){
+ const rect=button.getBoundingClientRect();
+ menu.style.left=Math.max(8,Math.min(rect.left,innerWidth-326))+'px';
+ menu.style.top=Math.max(8,Math.min(rect.bottom+4,innerHeight-365))+'px';
+ t108Menu={node:menu,button,info};
+ button.setAttribute('aria-expanded','true');
+ if(info.compact||t108LengthField(info,key)||(f.key==='seq'&&info.t.classList.contains('b7table'))){
    // A longer value list can replace a short range panel while the menu is open.
    const resize=new ResizeObserver(()=>{
-     menu.style.top=Math.max(8,Math.min(parseFloat(menu.style.top),innerHeight-menu.offsetHeight-8))+'px';
+     const anchored=button.getBoundingClientRect().bottom+4;
+      menu.style.top=Math.max(8,Math.min(info.compact?anchored:parseFloat(menu.style.top),innerHeight-menu.offsetHeight-8))+'px';
    });
    resize.observe(menu);
    t108Menu.resize=resize;
  }
- function body(){let item=choices.find(x=>x.key===key),kind=item.kind,old=t108Rules(info.id)[key]||{},opts=[...new Set(t108Options(info,key).map(t108Text))].sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}));if(kind==='multi'&&opts.length>500){kind='text';}let selected=new Set((info.controlled||old.kind==='multi')&&Array.isArray(old.values)?old.values:opts),blank=old.blank||'',search='';
+ function body(){
+   const item=choices.find(x=>x.key===key),old=t108Rules(info.id)[key]||{};
+   const opts=[...new Set(t108Options(info,key).map(t108Text))];
+   if(key!=='workloadId')opts.sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}));
+   const kind=item.kind==='multi'&&opts.length>500&&key!=='workloadId'?'text':item.kind;
+   const selected=new Set((info.controlled||old.kind==='multi')&&Array.isArray(old.values)?old.values:info.compact?[]:opts);
+   let search='';
  menu.classList.remove('t108-length-pop');menu.replaceChildren();const title=document.createElement('div');title.className='t108-pop-head';title.textContent='筛选 · '+f.label;menu.append(title);
  if(info.controlled){const group=document.createElement('div');group.className='t108-option-actions';for(const [dir,label] of [[1,'升序'],[-1,'降序']]){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>dualSetSort(info.controlled,key,dir);group.append(b);}menu.append(group);}
  if(sub.length){const sel=document.createElement('select');sel.setAttribute('aria-label','筛选子字段');for(const c of choices){const o=document.createElement('option');o.value=c.key;o.textContent=c.label;sel.append(o);}sel.value=key;sel.onchange=()=>{key=sel.value;body();};menu.append(sel);}
-  const blankSel=document.createElement('select');blankSel.setAttribute('aria-label','空值条件');
+  if(kind==='tags'){t108TagsMenu(info,key,menu,old);return;}
+   const blankSel=document.createElement('select');blankSel.setAttribute('aria-label','空值条件');
   const loadField=info.controlled || (info.paged && Object.hasOwn(BASELINE_LOAD_LABELS,key));
   const blankOptions=loadField?[['','全部'],['empty','仅未知'],['nonempty','仅有数值'],['na','仅不适用']]:
     [['','全部（含空值）'],['empty','仅空白'],['nonempty','仅非空白']];
-  for(const [v,l] of blankOptions){const o=document.createElement('option');o.value=v;o.textContent=l;blankSel.append(o);}blankSel.value=blank;menu.append(blankSel);
+  for(const [v,l] of blankOptions){const o=document.createElement('option');o.value=v;o.textContent=l;blankSel.append(o);}blankSel.value=old.blank||'';menu.append(blankSel);
  if(t108LengthField(info,key))return t108LengthMenu(info,key,menu,old,blankSel);
- const optionLabel=v=>key==='seq'&&info.t.classList.contains('b7table')?t108PairLabel(v):v;
+ const workloadNames=key==='workloadId'?new Map(workloadCatalogView().allWorkloads.map(w=>[workloadKey(w),w['名称']])):null;
+  const optionLabel=v=>key==='seq'&&(info.compact||info.t.classList.contains('b7table'))?t108PairLabel(v):
+    workloadNames?.get(v)?v+' · '+workloadNames.get(v):v;
  let q,lo,hi,renderOpts;
  if(kind==='multi'||(info.controlled&&kind==='number')){
   q=document.createElement('input');q.type='search';q.placeholder='搜索筛选值';q.setAttribute('aria-label','搜索筛选值');menu.append(q);
@@ -173,7 +316,8 @@ function t108MenuOpen(info,f,button){t108CloseMenu();const menu=document.createE
   const all=document.createElement('button'),none=document.createElement('button');
   all.textContent='全选';none.textContent='清空';all.type=none.type='button';group.append(all,none);menu.append(group);
   const box=document.createElement('div');box.className='t108-options';menu.append(box);
-  const visibleOptions=()=>opts.filter(v=>(optionLabel(v)||'空白').toLowerCase().includes(search)||v.toLowerCase().includes(search));
+  const searchable=v=>wlFold(key==='seq'?v.replace(/[\s,，]/g,''):v);
+   const visibleOptions=()=>opts.filter(v=>searchable(optionLabel(v)||'空白').includes(search)||searchable(v).includes(search));
   renderOpts=()=>{
     box.replaceChildren();
     for(const v of visibleOptions()){
@@ -183,19 +327,27 @@ function t108MenuOpen(info,f,button){t108CloseMenu();const menu=document.createE
       const sp=document.createElement('span');sp.textContent=optionLabel(v)||'（空白）';sp.title=v;l.append(c,sp);box.append(l);
     }
   };
-  q.oninput=()=>{search=q.value.toLowerCase();renderOpts();};
+  q.oninput=()=>{search=searchable(q.value.trim());renderOpts();};
   all.onclick=()=>{for(const v of visibleOptions())selected.add(v);renderOpts();};
   none.onclick=()=>{selected.clear();renderOpts();};
   renderOpts();
- }else if(kind==='text'){q=document.createElement('input');q.type='search';q.placeholder='包含关键词';q.setAttribute('aria-label','包含关键词');q.value=old.q||'';menu.append(q);}
- if(kind==='number'||kind==='date'){let group=document.createElement('div');group.className='t108-range';lo=document.createElement('input');hi=document.createElement('input');lo.type=hi.type=kind==='date'?'date':'number';if(kind==='number')lo.step=hi.step='any';lo.placeholder='最小值';hi.placeholder='最大值';lo.setAttribute('aria-label','下界');hi.setAttribute('aria-label','上界');lo.value=old.min??'';hi.value=old.max??'';group.append(lo,hi);menu.append(group);}
- const err=document.createElement('div');err.className='t108-error';menu.append(err);const foot=document.createElement('div');foot.className='t108-pop-foot';const clear=document.createElement('button'),cancel=document.createElement('button'),apply=document.createElement('button');clear.type=cancel.type=apply.type='button';clear.textContent='清除本字段';cancel.textContent='取消';apply.textContent='应用';apply.className='primary';foot.append(clear,cancel,apply);menu.append(foot);clear.onclick=()=>t108ApplyRule(info,key,null);cancel.onclick=t108CloseMenu;apply.onclick=()=>{let f={kind,blank:blankSel.value};if(kind==='multi'){f.values=[...selected];if(opts.every(v=>selected.has(v))&&selected.size===opts.length&&!f.blank)f=null;}else if(kind==='text'){f.q=q.value.trim();if(!f.q&&!f.blank)f=null;}else{f.min=lo.value;f.max=hi.value;if((lo.value&&hi.value)&&(kind==='number'?Number(lo.value)>Number(hi.value):lo.value>hi.value)){err.textContent='下界不能大于上界';return;}if(info.controlled&&kind==='number'&&!(opts.every(v=>selected.has(v))&&selected.size===opts.length))f.values=[...selected];if(!lo.value&&!hi.value&&!f.blank&&!f.values)f=null;}t108ApplyRule(info,key,f);};}
- body();}
+ }else if(kind==='text'){q=document.createElement('input');q.type='search';q.placeholder='包含关键词';q.setAttribute('aria-label','包含关键词');
+   if(key==='sub:suiteSearch')q.placeholder='名称、ID、模型、设备、版本、备注';
+   q.value=old.q||'';menu.append(q);}
+ if(kind==='number'||kind==='date'){let group=document.createElement('div');group.className='t108-range';lo=document.createElement('input');hi=document.createElement('input');lo.type=hi.type=kind==='date'?'date':'number';if(kind==='number')lo.step=hi.step='any';lo.placeholder='最小值';hi.placeholder='最大值';lo.setAttribute('aria-label','下界');hi.setAttribute('aria-label','上界');lo.value=old.min??'';hi.value=old.max??'';group.append(lo,hi);menu.append(group);
+   if(kind==='date'&&info.compact){const hint=document.createElement('small');hint.textContent='按北京时间，包含起止日期';menu.append(hint);}
+  }
+ const err=document.createElement('div');err.className='t108-error';menu.append(err);const foot=document.createElement('div');foot.className='t108-pop-foot';const clear=document.createElement('button'),cancel=document.createElement('button'),apply=document.createElement('button');clear.type=cancel.type=apply.type='button';clear.textContent='清除本字段';cancel.textContent='取消';apply.textContent='应用';apply.className='primary';foot.append(clear,cancel,apply);menu.append(foot);clear.onclick=()=>t108ApplyRule(info,key,null);cancel.onclick=t108CloseMenu;apply.onclick=()=>{let f={kind,blank:blankSel.value};if(kind==='multi'){f.values=[...selected];if((info.compact&&!selected.size||opts.every(v=>selected.has(v))&&selected.size===opts.length)&&!f.blank)f=null;}else if(kind==='text'){f.q=q.value.trim();if(!f.q&&!f.blank)f=null;}else{f.min=lo.value;f.max=hi.value;if(!lo.validity.valid||!hi.validity.valid){err.textContent='请输入有效的范围';return;}if((lo.value&&hi.value)&&(kind==='number'?Number(lo.value)>Number(hi.value):lo.value>hi.value)){err.textContent='下界不能大于上界';return;}if(info.controlled&&kind==='number'&&!(opts.every(v=>selected.has(v))&&selected.size===opts.length))f.values=[...selected];if(!lo.value&&!hi.value&&!f.blank&&!f.values)f=null;}t108ApplyRule(info,key,f);};
+  if(kind==='text')q.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();apply.click();}};
+ }
+ body();
+ if(info.compact)menu.querySelector('input:not([type=checkbox]),select')?.focus({preventScroll:true});
+}
 function t108Widths(info){return t108Prefs.widths[info.id]||{};}
 function t108Min(info,f){let th=info.h.cells[f.index];if(f.select)return Math.max(38,Math.ceil(th.scrollWidth));if(f.action){let w=Math.max(90,...info.rows.map(r=>{let b=r.cells[f.index]?.querySelector('.actions104');return b?b.scrollWidth+18:80;}));return Math.min(700,w);}if(info.t.closest('.editwrap'))return 84;return f.key==='remark'?120:70;}
 function t108Measure(info){return info.fields.map(f=>Math.ceil(info.h.cells[f.index].getBoundingClientRect().width)||120);}
 function t108ApplyWidths(info,forced=false){let pref=t108Widths(info);if(!Object.keys(pref).length&&!forced){return;}if(!info.originalWidths)info.originalWidths=t108Measure(info);let cols=info.fields.map((f,i)=>{const min=t108Min(info,f),requested=Number(pref[f.key]);return Number.isFinite(requested)&&requested>0?Math.max(min,Math.min(1200,requested)):Math.max(min,info.originalWidths[i]||120);});let cg=info.t.querySelector(':scope>colgroup.t108-cols');if(!cg){cg=document.createElement('colgroup');cg.className='t108-cols';info.t.insertBefore(cg,info.t.firstChild);}cg.replaceChildren(...cols.map(w=>{const c=document.createElement('col');c.style.width=w+'px';return c;}));info.t.classList.add('t108-sized');info.t.style.setProperty('width',cols.reduce((a,b)=>a+b,0)+'px','important');info.t.style.setProperty('min-width','0','important');info.t.style.setProperty('table-layout','fixed','important');info.fields.forEach((f,i)=>{let th=info.h.cells[i];th.style.setProperty('width',cols[i]+'px','important');th.style.setProperty('min-width','0','important');th.style.setProperty('max-width','none','important');});}
-function t108SetWidth(info,key,w,save=true){const f=info.fields.find(x=>x.key===key);if(!f)return;if(!info.originalWidths)info.originalWidths=t108Measure(info);const val=Math.round(Math.max(t108Min(info,f),Math.min(1200,w)));(t108Prefs.widths[info.id]??={})[key]=val;t108ApplyWidths(info,true);if(save){t108Save();info.bar.querySelector('[data-t108-widthreset]').disabled=false;}}
+function t108SetWidth(info,key,w,save=true){const f=info.fields.find(x=>x.key===key);if(!f)return;if(!info.originalWidths)info.originalWidths=t108Measure(info);const val=Math.round(Math.max(t108Min(info,f),Math.min(1200,w)));(t108Prefs.widths[info.id]??={})[key]=val;t108ApplyWidths(info,true);if(save){t108Save();const reset=info.bar.querySelector('[data-t108-widthreset]');reset.disabled=false;reset.hidden=false;}}
 function t108AutoWidth(info,key){const f=info.fields.find(x=>x.key===key);if(!f)return;const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');ctx.font=getComputedStyle(info.h.cells[f.index]).font||'12px sans-serif';let w=Math.max(ctx.measureText(f.label).width+45,...info.rows.map(r=>{const cell=r.cells[f.index],t=cell.querySelector('.t108-note-edit')?.textContent||t108Raw(cell);return Math.max(...String(t??'').split('\n').map(v=>ctx.measureText(v).width))+26;}));t108SetWidth(info,key,Math.min(680,w));}
 function t108RestoreWidth(info){delete t108Prefs.widths[info.id];t108Save();if(info.root.id==='drawerbody'){// reset current DOM without replacing the active drawer
  info.t.querySelector(':scope>colgroup.t108-cols')?.remove();info.t.classList.remove('t108-sized');info.t.style.removeProperty('width');info.t.style.removeProperty('min-width');info.t.style.removeProperty('table-layout');for(const th of info.h.cells)for(const k of ['width','min-width','max-width'])th.style.removeProperty(k);info.originalWidths=null;info.bar.querySelector('[data-t108-widthreset]').disabled=true;
@@ -220,7 +372,7 @@ document.addEventListener('click',e=>{
  // Reset/jump actions clear column filters so a link or visible top-level reset cannot be silently masked by stale preferences.
  if(b.matches('[data-b7="reset"],[data-b7="jump"],[data-release-all]')){delete t108Prefs.filters['baseline-query'];t108Save();}
  if(b.matches('[data-b7="compare-reset"]')){delete t108Prefs.filters['baseline-compare'];t108Save();}
- if(b.matches('[data-v6="suite-reset"],[data-action="reset-cases"],[data-action="reset-matrix"],[data-lc="admin-reset"]')){for(const i of t108TableSet.values())delete t108Prefs.filters[i.id];t108Save();}
+ if(b.matches('[data-action="reset-matrix"],[data-lc="admin-reset"]')){for(const i of t108TableSet.values())delete t108Prefs.filters[i.id];t108Save();}
  if(b.matches('[data-v6="pick-all"],[data-v6="row-all"]')){const source=b.dataset.v6==='pick-all',i=t108FindMain(x=>x.id.includes(source?'|standard-source':'|run-editor'));if(source&&W.suite==='Unified')return;if(i&&t108Active(i.id)){stop();const keys=t108Visible(i.t).map(r=>r.querySelector(source?'input[data-v6c="source"]':'input[data-v6c="exec"]')?.dataset.key).filter(Boolean);if(source){if(!selectDraftCases(keys))return;}else{W.sel=keys.map(Number);saveDraft();}render();return;}}
 },true);
 document.addEventListener('input',e=>{if(e.target.id==='t108-remark-value'&&$('t108-remark-count'))$('t108-remark-count').textContent=e.target.value.length+'/500';});
@@ -228,10 +380,10 @@ document.addEventListener('change',e=>{let el=e.target;if(el.matches('input[data
 document.addEventListener('change',e=>{if(e.target.matches('input[data-edit],select[data-edit]')){const i=t108Contexts.get(e.target.closest('table'));if(i&&t108Active(i.id))t108FilterRows(i);}if(e.target.matches('input[data-v6c="source"]')){const i=t108Contexts.get(e.target.closest('table'));if(i&&t108Active(i.id))t108UpdateSelections(i);}});
 let t108Drag=null;document.addEventListener('pointerdown',e=>{const grip=e.target.closest('.t108-resize');if(!grip||e.button!==0)return;const info=t108Contexts.get(grip.closest('table'));if(!info)return;e.preventDefault();e.stopPropagation();t108CloseMenu();if(!info.originalWidths)info.originalWidths=t108Measure(info);t108Drag={info,key:grip.dataset.t108Resize,x:e.clientX,w:grip.parentElement.getBoundingClientRect().width,moved:false};document.body.classList.add('t108-dragging');grip.setPointerCapture?.(e.pointerId);});
 document.addEventListener('pointermove',e=>{if(!t108Drag)return;const d=t108Drag;if(Math.abs(e.clientX-d.x)>1){d.moved=true;t108SetWidth(d.info,d.key,d.w+e.clientX-d.x,false);}});
-function t108DragEnd(){if(!t108Drag)return;if(t108Drag.moved){t108Save();t108Drag.info.bar.querySelector('[data-t108-widthreset]').disabled=false;}t108Drag=null;document.body.classList.remove('t108-dragging');}
+function t108DragEnd(){if(!t108Drag)return;if(t108Drag.moved){t108Save();const reset=t108Drag.info.bar.querySelector('[data-t108-widthreset]');reset.disabled=false;reset.hidden=false;}t108Drag=null;document.body.classList.remove('t108-dragging');}
 document.addEventListener('pointerup',t108DragEnd);document.addEventListener('pointercancel',t108DragEnd);
 document.addEventListener('dblclick',e=>{const g=e.target.closest('.t108-resize');if(g){e.preventDefault();e.stopPropagation();const i=t108Contexts.get(g.closest('table'));if(i)t108AutoWidth(i,g.dataset.t108Resize);}});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&t108Menu){e.stopPropagation();t108CloseMenu();}const g=e.target.closest?.('.t108-resize');if(g&&['ArrowLeft','ArrowRight','Enter'].includes(e.key)){e.preventDefault();const i=t108Contexts.get(g.closest('table'));if(i){if(e.key==='Enter')t108AutoWidth(i,g.dataset.t108Resize);else t108SetWidth(i,g.dataset.t108Resize,g.parentElement.getBoundingClientRect().width+(e.key==='ArrowLeft'?-10:10));}}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&t108Menu){e.stopPropagation();t108CloseMenu(true);}const g=e.target.closest?.('.t108-resize');if(g&&['ArrowLeft','ArrowRight','Enter'].includes(e.key)){e.preventDefault();const i=t108Contexts.get(g.closest('table'));if(i){if(e.key==='Enter')t108AutoWidth(i,g.dataset.t108Resize);else t108SetWidth(i,g.dataset.t108Resize,g.parentElement.getBoundingClientRect().width+(e.key==='ArrowLeft'?-10:10));}}});
 document.addEventListener('toggle',e=>{if(e.target.tagName==='DETAILS'&&e.target.open)for(const t of e.target.querySelectorAll('.t108-table')){const i=t108Contexts.get(t);if(i&&t.getBoundingClientRect().width>0)t108ApplyWidths(i);}},true);
 window.addEventListener('resize',t108CloseMenu); // Keep popover open during asynchronous horizontal scroll and option-list scroll.
 window.addEventListener('storage',e=>{if(e.key===T108_KEY){t108Prefs=t108Read();render();}});

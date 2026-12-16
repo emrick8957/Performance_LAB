@@ -149,17 +149,6 @@ function catalogWorkloadForCase(id) {
   return workloadCatalogView().workloadByCase.get(id);
 }
 
-function catalogDefaultSelection(ids) {
-  const active = catalogCases();
-  return ids.map(id => {
-    if (active.some(c => c['Case ID'] === id)) return id;
-    const previous = catalogCase(id);
-    return active.find(c => c['基础负载ID'] === previous?.['基础负载ID']
-      && c['测试方式'] === previous['测试方式']
-      && c['TPOT上限(ms)'] === previous['TPOT上限(ms)'])?.['Case ID'];
-  }).filter(Boolean);
-}
-
 function catalogMatrix(all = false) {
   const cases = catalogCases(all);
   const byId = new Map(cases.map(c => [c['Case ID'],c]));
@@ -479,68 +468,42 @@ const loadFoldKey='performance-lab.case-directory.folded';
 let loadFolded=false;
 try { loadFolded=localStorage.getItem(loadFoldKey)==='1'; } catch {}
 
-function loadDirectoryIndex(w){
-  const lengths=[w['输入Token'],w['输出Token']].map(n=>n>0&&n%1024===0?n/1024+'K':n);
-  return [w['基础负载ID'],w['名称'],...workloadTags(workloadKey(w)),w['输入Token'],w['输出Token'],lengths.join('/'),
-    w['输入Token']+'/'+w['输出Token'],w['动态负载']?'动态最长':''].join(' ').toLowerCase();
-}
-
-function filterLoadDirectory(input){
-  const table=$('load-directory');
-  const query=input.value.toLowerCase().replace(/[\s,，]/g,'');
-  const tag=document.querySelector('[data-load-tag]')?.value;
-  let count=0;
-  for(const row of table.querySelectorAll('[data-load-index]')){
-    row.hidden=!!(tag&&!workloadTags(row.dataset.loadId).includes(tag))||!row.dataset.loadIndex.replace(/[\s,，]/g,'').includes(query);
-    if(!row.hidden)count++;
-  }
-  table.querySelector('[data-load-empty]').hidden=count>0;
-  $('load-count').textContent=count;
-  table.scrollTop=0;
-}
-
 function renderLoadDirectory(workloads,cases){
-  const pressures=pressureIndex(DB);
-  const totals=[['基础负载',workloads.length],...['完整PD','纯P','纯D'].map(phase=>
-    [phase,cases.filter(c=>c['测试方式']===phase).length]),['标准评价点',cases.length]];
-  const rows=workloads.map(w=>{
-    const key=w['基础负载ID'],id=esc(key),ttft=w['TTFT上限(s)'];
-    return `<tr data-load-id="${id}" data-load-index="${esc(loadDirectoryIndex(w))}">
-      <td><button class="action" data-action="workload-filter" data-key="${id}">${id}</button></td>
-      <td>${esc(w['名称']||'—')}</td><td class="wl-tag-cell">${wlChips(id)}</td>
-      <td>${w['动态负载']?'动态最长':fmt(w['输入Token'],0)} / ${fmt(w['输出Token'],0)}</td>
-      <td>${esc(showPrefixRatio(w.prefix_ratio))}</td>
-      <td>${ttft==null?'待标定':esc(String(ttft))}</td>
-      <td data-load-pressure="${id}">${esc(pressureText(pressureDefaults(key,pressures)))}</td>
-      <td><button class="action" data-action="workload-filter" data-key="${id}" aria-label="查看 ${id} 关联用例">查看 ›</button></td>
-    </tr>`;
-  }).join('');
-  return `<section class="panel load-directory">
-    <div class="load-totals">${totals.map(([label,n])=>`<span>${label}<b>${n}</b></span>`).join('')}</div>
-    <div class="load-head"><h3>基础负载库</h3>
-      <span data-load-summary ${loadFolded?'hidden':''}><span id="load-count">${workloads.length}</span> / ${workloads.length}</span>
-      <input data-load-search type="search" class="finput" aria-label="搜索基础负载" placeholder="编号、名称或输入 / 输出长度" ${loadFolded?'hidden':''}>
-      <select data-load-tag aria-label="负载标签" ${loadFolded?'hidden':''}><option value="">全部标签</option>${wlTagsOf(workloads).map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>
-      <button data-load-toggle aria-expanded="${!loadFolded}" aria-controls="load-directory">${loadFolded?'展开':'收起'}</button>
-    </div>
-    <div id="load-directory" ${loadFolded?'hidden':''}>
-    <table data-t108-static aria-label="启用的基础负载"><thead><tr>
-      <th>负载 ID</th><th>名称</th><th>场景标签</th><th>输入 / 输出 (Token)</th><th>公共前缀比例 (0–1)</th><th>默认 TTFT (s)</th>
-      <th scope="col" title="固定负载的默认请求数 / 并发数 / 请求速率 (req/s)">默认 N / C / R</th><th>关联用例</th>
-    </tr></thead><tbody>${rows}<tr data-load-empty ${rows?'hidden':''}><td colspan="8" class="empty">没有匹配的基础负载</td></tr></tbody></table>
-    </div></section>`;
+ const pressures=pressureIndex(DB);
+ const totals=[['基础负载',workloads.length],...['完整PD','纯P','纯D'].map(phase=>
+   [phase,cases.filter(c=>c['测试方式']===phase).length]),['标准评价点',cases.length]];
+ const rows=workloads.map(w=>{
+   const key=workloadKey(w),id=esc(key),ttft=w['TTFT上限(s)'];
+   return `<tr data-load-id="${id}">
+     <td><button class="action" data-action="workload-filter" data-key="${id}">${id}</button></td>
+     <td title="${esc(w['名称']||'')}">${esc(w['名称']||'—')}</td>
+     <td class="wl-tag-cell" ${t108CellValue(workloadTags(key))}>${wlChips(key)}</td>
+     <td>${w['动态负载']?'动态最长':fmt(w['输入Token'],0)} / ${fmt(w['输出Token'],0)}</td>
+     <td>${esc(showPrefixRatio(w.prefix_ratio))}</td>
+     <td>${ttft==null?'待标定':esc(String(ttft))}</td>
+     <td data-load-pressure="${id}">${esc(pressureText(pressureDefaults(key,pressures)))}</td>
+     <td><button class="action" data-action="workload-filter" data-key="${id}" aria-label="查看 ${id} 关联用例">查看 ›</button></td>
+   </tr>`;
+ }).join('');
+ const fold=`<button data-load-toggle aria-expanded="${!loadFolded}" aria-controls="load-directory">${loadFolded?'展开':'收起'}</button>`;
+ return `<section class="panel load-directory">
+   <div class="load-totals">${totals.map(([label,n])=>`<span>${label}<b>${n}</b></span>`).join('')}</div>
+   ${t108Toolbar('基础负载库',fold)}
+   <div id="load-directory" class="tablewrap" ${loadFolded?'hidden':''}>
+     <table data-t108-id="${T108_LOADS_ID}" data-t108-compact aria-label="启用的基础负载"><thead><tr>
+       <th data-t108-field="workloadId">负载 ID</th><th>名称</th><th data-t108-field="workloadTags">场景标签</th>
+       <th data-t108-field="seq">输入 / 输出<small>Token</small></th>
+       <th data-t108-field="designPrefix">公共前缀比例<small>0–1</small></th><th data-t108-field="ttft">默认 TTFT (s)</th>
+       <th data-t108-field="defaultNCR" title="默认请求数 / 最大并发 / 请求速率 (req/s)">默认 N / C / R</th>
+       <th data-t108-action>关联用例</th>
+     </tr></thead><tbody>${rows||'<tr><td colspan="8" class="empty">暂无启用的基础负载</td></tr>'}</tbody></table>
+   </div></section>`;
 }
 
 document.addEventListener('click',event=>{
-  const button=event.target.closest('[data-load-toggle]');
-  if(!button)return;
+  if(!event.target.closest('[data-load-toggle]'))return;
   loadFolded=!loadFolded;
-  button.setAttribute('aria-expanded',String(!loadFolded));
-  button.textContent=loadFolded?'展开':'收起';
-  for(const node of button.closest('.load-directory').querySelectorAll('[data-load-search],[data-load-tag],[data-load-summary],#load-directory'))
-    node.hidden=loadFolded;
   try { localStorage.setItem(loadFoldKey,loadFolded?'1':'0'); } catch {}
-});
-document.addEventListener('input',event=>{
-  if(event.target.matches('[data-load-search]'))filterLoadDirectory(event.target);
+  render();
+  document.querySelector('[data-load-toggle]')?.focus({preventScroll:true});
 });

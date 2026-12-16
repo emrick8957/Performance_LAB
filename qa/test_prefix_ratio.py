@@ -13,7 +13,7 @@ import zipfile
 
 from playwright.sync_api import sync_playwright
 
-from test_workload_catalog import ROOT, QuietFiles, QuietWSGI, go, running, wizard
+from test_workload_catalog import choose_cases, ROOT, QuietFiles, QuietWSGI, go, running, wizard
 from serve_shared import make_app
 from shared_store import WorkspaceStore
 
@@ -50,6 +50,7 @@ def change_prefix(page, field, value):
 def make_dual_suite(page):
     go(page, "design")
     wizard(page, "new-draft")
+    choose_cases(page,"C03","C11")
     wizard(page, "next")
     wizard(page, "next")
     page.locator("#w-product_combination").select_option("双机灵衢")

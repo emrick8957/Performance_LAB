@@ -6,7 +6,7 @@ from wsgiref.simple_server import make_server
 
 from playwright.sync_api import sync_playwright
 from shared_store import REPORT_HEADERS, WorkspaceStore
-from test_workload_catalog import ROOT, QuietWSGI, go, make_app, running, wizard
+from test_workload_catalog import choose_cases, ROOT, QuietWSGI, go, make_app, running, wizard
 from test_prefix_ratio import measurement
 
 
@@ -25,6 +25,7 @@ def run():
             assert page.evaluate('Object.fromEntries(reportHeaders)') == REPORT_HEADERS
             go(page, 'design')
             wizard(page, 'new-draft')
+            choose_cases(page,'C03','C11')
             for _ in range(3):
                 wizard(page, 'next')
             wizard(page, 'choose-mode', 'fixed')

@@ -3,14 +3,14 @@ if (LAB_SHARED.guest) {
     'versions', 'hardware', 'features', 'caseCompare']);
   const readingActions = {
     action: ['case-detail', 'close-drawer', 'compare-row', 'history-detail',
-      'reset-cases', 'summary-query', 'workload-filter'],
+      'summary-query', 'workload-filter'],
     v6: ['all-perf', 'back-results', 'close6', 'goto-results', 'goto-suite', 'h-next',
       'h-prev', 'history-reset', 'import-log', 'open-suite', 'run6', 'scan-open',
-      'suite-reset', 'suite-snapshot', 'summary6', 'toggle-cols'],
+      'suite-snapshot', 'summary6', 'toggle-cols'],
     b7: ['case-compare', 'goto-compare', 'compare-reset', 'config', 'detail', 'feature', 'jump', 'reset', 'sort', 'unpick'],
   };
-  const readingFields = '[data-load-search],[data-load-tag],[data-load-toggle],[data-search],[data-filter],[data-suitefilter],[data-suitesearch],'+
-    '[data-suitefrom],[data-suiteto],[data-b7sel],[data-b7input],[data-b7check],[data-b7zoom],'+
+  const readingFields = '[data-load-toggle],[data-search],[data-filter],'+
+    '[data-b7sel],[data-b7input],[data-b7check],[data-b7zoom],'+
     '[data-b7accordion],[data-b7menu],[data-release-all],[data-t108-clear],[data-t108-widthreset]';
   const controls = 'button,input,select,textarea,a[href]';
 
@@ -20,6 +20,8 @@ if (LAB_SHARED.guest) {
     if (element.closest(".pa-workbench,#drawerbody .pa-read") && element.hasAttribute("data-pa-read")) return true;
     if (element.matches('.rc-box [data-rc],.rc-filter-summary [data-rc-clear]')) return true;
     if (element.matches(readingFields)) return true;
+    if (element.matches('[data-t108-filter]') && element.closest('table[data-t108-compact]')) return true;
+    if (element.matches('[data-t108-remove]') && element.closest('.t108-compact')) return true;
     // Length filters operate on the visible projection only, including the empty-state shortcut.
     if (element.closest('.t108-length-pop,.t108-length-empty')) return true;
     if (element.closest('.b7table') && ['input','output','context','seq'].includes(element.dataset.t108Filter)) return true;

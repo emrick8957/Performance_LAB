@@ -10,7 +10,7 @@ import argparse
 from playwright.sync_api import expect, sync_playwright
 from shared_store import empty_workspace
 from test_baseline_query_fields import fixture_pair, STORAGE
-from test_workload_catalog import ROOT, QuietFiles, go, open_admin, running, save_load, wizard
+from test_workload_catalog import ROOT, QuietFiles, go, open_admin, running, save_load, wizard, column_filter, apply_filter
 
 
 def records():
@@ -92,29 +92,41 @@ def check_catalog(page, admin, base, out):
     directory=page.locator('#load-directory')
     assert directory.evaluate('el=>el.scrollHeight>el.clientHeight && el.clientHeight<240')
     capture(page,out,'02-标准用例库')
-    search=page.locator('[data-load-search]')
-    for query in ('问答','W08','2K/1K','2048/1024'):
-        search.fill(query)
-        assert page.locator('#load-count').inner_text()=='1',query
-    search.fill('not-found')
-    expect(page.locator('[data-load-empty]')).to_be_visible()
-    search.fill('W08')
+    loads='#load-directory'
+    menu=column_filter(page,loads,'名称')
+    menu.get_by_label('包含关键词').fill('问答')
+    apply_filter(menu)
+    assert page.locator('[data-load-id]:visible').count()==1
+    page.locator('.load-directory [data-t108-clear]').click()
+    for query in ('2K/1K','2048/1024'):
+        menu=column_filter(page,loads,'seq')
+        menu.get_by_role('searchbox').fill(query)
+        menu.get_by_role('checkbox',name='2K / 1K',exact=True).check()
+        apply_filter(menu)
+        assert page.locator('[data-load-id]:visible').count()==1
+        page.locator('.load-directory [data-t108-clear]').click()
+    menu=column_filter(page,loads,'名称')
+    menu.get_by_label('包含关键词').fill('not-found')
+    apply_filter(menu)
+    expect(directory.locator('.t108-empty')).to_be_visible()
+    page.locator('.load-directory [data-t108-clear]').click()
     page.locator('button[data-action="workload-filter"][data-key="W08"]').first.click()
-    assert page.locator('#case-points tbody tr td:first-child').all_inner_texts()==load['caseIds']
-    page.locator('[data-action="reset-cases"]').click()
+    assert page.locator('#case-points tbody tr:visible td:first-child').all_inner_texts()==load['caseIds']
+    page.locator('#case-points [data-t108-clear]').click()
     page.locator('[data-load-toggle]').click()
     page.reload()
     expect(directory).to_be_hidden()
     page.locator('[data-load-toggle]').click()
     expect(directory).to_be_visible()
-    assert not page.locator('#load-directory .t108-table').count()
+    expect(page.locator('#load-directory .t108-table')).to_be_visible()
     print("PASS searchable compact catalog, exact W08 association, persisted fold and revision history")
 
 
 def check_design(p,out):
     go(p,'design')
     wizard(p,'new-draft')
-    assert p.evaluate('W.selected')==['C03','C11']
+    assert p.evaluate('W.selected')==[]
+    expect(p.locator('[data-v6=next]')).to_be_disabled()
     assert not p.locator('#content .eyebrow,[data-v6=pick-replay],[data-v6=pick-p0]').count()
     assert '修订' not in p.locator('[data-scroll-key="standard-source"]').inner_text()
     capture(p,out,'03-Step01-用例选择')

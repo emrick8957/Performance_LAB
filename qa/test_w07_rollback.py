@@ -100,7 +100,7 @@ def run(rollback):
                 page.goto(base)
                 go(page, "design")
                 hit(page, "new-draft")
-                hit(page, "pick-none")
+                assert not page.evaluate("W.selected")
                 for key in keys:
                     page.locator(f'input[data-v6c="source"][data-key="{key}"]').check()
                 for _ in range(3):

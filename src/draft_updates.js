@@ -303,7 +303,7 @@ function replacementImpact(rows){
 }
 
 function replaceDraft(draft,action){
-  const apply=()=>{W=draft;saveDraft();closeDrawer();go('design');};
+  const apply=()=>{W=draft;wlOnlySelected=false;saveDraft();closeDrawer();go('design');};
   const hasDraft=!W.generated.length&&(W.rows.length||W.step>1||W.pendingPlan||
     (DB.draft && JSON.stringify(profileFromDraft())!==JSON.stringify(draftProfileDefaults()))||
     W.selected.join('|')!==defaultDraft().selected.join('|'));

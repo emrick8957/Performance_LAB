@@ -3,7 +3,7 @@
 const T108_SEQ_INPUT='sub:part:seq:0', T108_SEQ_OUTPUT='sub:part:seq:1';
 function t108LengthField(info,key){
   if(info.controlled==='work')return key==='input_len'||key==='output_len';
-  return info.t.classList.contains('b7table')&&
+  return (info.compact||info.t.classList.contains('b7table'))&&
     ['input','output','context',T108_SEQ_INPUT,T108_SEQ_OUTPUT].includes(key);
 }
 function t108LengthLabel(value){
@@ -24,7 +24,7 @@ function t108LengthSummary(rule){
   return parts.join(' 且 ')||'非空白';
 }
 function t108ParseLength(input,unit){
-  const text=input.trim();
+  const text=input.normalize('NFKC').replace(/,/g,'').trim();
   if(!text)return '';
   const match=text.match(/^(\d+(?:\.\d+)?|\.\d+)\s*(k|tokens?)?$/i);
   if(!match)throw Error('请输入非负数，可附加 K 或 Token。');
@@ -42,7 +42,7 @@ function t108LengthCandidates(info,key){
   if(info.paged)return info.all.filter(r=>t108BaseMatch(r,info.id,key)).map(r=>t108BaseValue(r,key));
   if(info.controlled==='work')return dual.view.groups.filter(g=>dualWorkMatches(g,key)).map(g=>dualWorkValue(g,key));
   const others=Object.entries(t108Rules(info.id)).filter(([k])=>k!==key);
-  return info.rows.filter(row=>others.every(([k,f])=>t108Matches(t108Get(info,row,k),f)))
+  return info.rows.filter(row=>row.dataset.wlHit!=='no'&&others.every(([k,f])=>t108Matches(t108Get(info,row,k),f)))
     .map(row=>t108Get(info,row,key));
 }
 function t108LengthEmpty(info,filters,count){
@@ -54,7 +54,7 @@ function t108LengthEmpty(info,filters,count){
   block.className='t108-length-empty';
   block.setAttribute('role','status');
   const title=document.createElement('strong');
-  title.textContent=info.controlled?'没有符合条件的工况':'没有符合条件的基线记录';
+  title.textContent=info.controlled?'没有符合条件的工况':info.compact?'没有符合条件的记录':'没有符合条件的基线记录';
   block.append(title);
   for(const key of keys){
     const rule=filters[key],label=info.subs.get(key)?.label||info.fields.find(f=>f.key===key)?.label;

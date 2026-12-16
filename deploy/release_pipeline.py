@@ -232,7 +232,7 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
             if rollback is not None:
                 test_rollback(interpreter, tree, rollback, env, log)
             for script in ("test_shared_web.py", "test_nav_first_render.py", "test_workload_catalog.py", "test_prefix_ratio.py",
-                           "test_report_aliases.py",
+                           "test_report_aliases.py", "test_list_filters.py",
                            "test_baseline_query_fields.py", "test_report_charts.py", "test_token_filters.py",
                            "test_ordinary_compare.py", "test_dual_path_compare.py", "test_baseline_browser.py"):
                 path = tree / "qa" / script

@@ -17,6 +17,7 @@ from playwright.sync_api import sync_playwright
 
 from test_prefix_ratio import download_bytes, measurement, preview
 from test_shared_web import free_ports, ready, stop
+from test_workload_catalog import choose_cases
 from test_workload_catalog import ROOT, QuietFiles, go, running, wizard
 from functools import partial
 from http.server import ThreadingHTTPServer
@@ -134,6 +135,7 @@ def request_ok(context, base, path=WORKSPACE, *, method="GET", data=None, status
 def wizard_to_object(page, base):
     assert page.goto(base + "/?view=design").ok
     wizard(page, "new-draft")
+    choose_cases(page, "C03", "C11")
     wizard(page, "next")
     assert page.evaluate("W.step") == 2
 
@@ -409,6 +411,7 @@ def run_config(args, result, browser, stack, errors):
         before_tables = sql_assets(db)
         viewer.goto(public+"/?view=design")
         wizard(viewer,"new-draft")
+        choose_cases(viewer,"C03","C11")
         wizard(viewer,"next")
         assert viewer.locator("#w-model").input_value() == MODEL
         tool(controller,"field","model").click()
@@ -547,6 +550,7 @@ def run_config(args, result, browser, stack, errors):
         assert request_ok(new,admin)["workspace"] == restored_workspace
         fresh = new.new_page()
         fresh.goto(public+"/?view=design")
+        choose_cases(fresh,"C03","C11")
         wizard(fresh,"next")
         assert MODEL not in fresh.locator("#w-model option").evaluate_all("options=>options.map(option=>option.value)")
         result.pass_("BT14", {"originalPID":process,"restartedPID":restarted,"staleWriteHTTP":409,

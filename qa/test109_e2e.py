@@ -2,6 +2,7 @@
 from pathlib import Path
 import json,os,zipfile,hashlib,csv
 from playwright.sync_api import sync_playwright
+from test_workload_catalog import choose_cases
 R=Path(__file__).resolve().parents[1]; P=R/'private_workspace/Performance_LAB_V1.0.7_工作区备份.json'; ORIGINAL=json.loads(P.read_text(encoding='utf-8')); SHA=hashlib.sha256(P.read_bytes()).hexdigest(); KEY='performance-lab-v06-20261205'; OUT=R/'qa/output/v109';OUT.mkdir(parents=True,exist_ok=True)
 FIELDS=['dataset_type','seed','dp','repeat','prefix_test','enable_think']
 with sync_playwright() as pw:
@@ -11,7 +12,7 @@ with sync_playwright() as pw:
  def hit(p,a,k=None,root='#content'):p.locator(f'{root} button[data-v6="{a}"]'+(f'[data-key="{k}"]' if k is not None else '')).first.click()
  def nav(p,v):p.locator(f'.nav[data-view="{v}"]').click()
  def start(p):
-  nav(p,'design');hit(p,'new-draft');hit(p,'next');hit(p,'next');p.locator('#w-product_combination').select_option('双机灵衢');hit(p,'next');hit(p,'next');assert p.evaluate('W.step')==5
+  nav(p,'design');hit(p,'new-draft');choose_cases(p,'C03','C11');hit(p,'next');hit(p,'next');p.locator('#w-product_combination').select_option('双机灵衢');hit(p,'next');hit(p,'next');assert p.evaluate('W.step')==5
  def row(p,case):return p.evaluate('(c)=>W.rows.find(r=>r.case_id===c)',case)
  def select(p,case):p.locator(f'input[data-v6c="exec"][data-key="{row(p,case)["uid"]}"]').check()
  def conf(p,edits):

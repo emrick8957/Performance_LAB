@@ -77,7 +77,25 @@ function runBindingNotice(r){
   return baselineBinding103(r)?note('来源：'+esc(lcSource(r)||'未登记')+' · 过程未提供/未独立核验。计划档位不受影响。','warning'):'';
 }
 // Data management controls use a separate selection from the existing publish checkbox.
-function lcAddManageControls(){let key=S.view+'|'+(S.view==='resultDetail'?selectedSuite:'');if(key!==lcViewKey){lcSelected.clear();lcViewKey=key;}let content=$('content');if(['suites','results'].includes(S.view)){let table=content.querySelector('.tablewrap table');if(!table)return;let rows=[...table.querySelectorAll('tbody tr')].filter(tr=>tr.querySelector('button[data-v6="open-suite"]'));let selected=rows.map(tr=>tr.querySelector('button[data-v6="open-suite"]').dataset.key);let bar=document.createElement('div');bar.className='row lc-actions';bar.innerHTML=lcButton('批量删除测试套（'+lcSelected.size+'）','delete-selected-suite','danger')+lcButton('全选当前列表','select-all','',selected.join(','))+lcButton('清空选择','clear-selection');table.closest('.tablewrap').before(bar);for(let tr of rows){let id=tr.querySelector('button[data-v6="open-suite"]').dataset.key,td=tr.lastElementChild,protectedRun=resultsFor(suiteOf(id)).some(r=>isBaselinePublished103(r));td.insertAdjacentHTML('beforeend',` <label class="inline-check"><input type="checkbox" data-lc-select="${esc(id)}" ${lcSelected.has(id)?'checked':''}>选择</label> ${lcButton(protectedRun?'删除（发布保护）':'删除','delete-suite','danger',id)}`);}}
+function lcAddManageControls(){
+ const key=S.view+'|'+(S.view==='resultDetail'?selectedSuite:'');
+ if(key!==lcViewKey){lcSelected.clear();lcViewKey=key;}
+ const content=$('content');
+ if(['suites','results'].includes(S.view)){
+   const table=content.querySelector('.suite-list-wrap table');
+   if(!table||LAB_SHARED.guest)return;
+   const rows=[...table.tBodies[0].rows].filter(row=>row.querySelector('button[data-v6="open-suite"]'));
+   const ids=rows.map(row=>row.querySelector('button[data-v6="open-suite"]').dataset.key);
+   const actions=table.closest('section').querySelector('.t108-list-actions');
+   actions.insertAdjacentHTML('beforeend',
+     lcButton('批量删除测试套（'+lcSelected.size+'）','delete-selected-suite','danger')+
+     lcButton('全选筛选结果','select-all','',ids.join(','))+lcButton('取消选中','clear-selection'));
+   for(const row of rows){
+     const id=row.querySelector('button[data-v6="open-suite"]').dataset.key;
+     const protectedRun=resultsFor(suiteOf(id)).some(r=>isBaselinePublished103(r));
+     row.lastElementChild.insertAdjacentHTML('beforeend',` <label class="inline-check"><input type="checkbox" data-lc-select="${esc(id)}" ${lcSelected.has(id)?'checked':''}>选择</label> ${lcButton(protectedRun?'删除（发布保护）':'删除','delete-suite','danger',id)}`);
+   }
+ }
  if(S.view==='resultDetail'&&scanTab==='detail'){let table=content.querySelector('.resulttable');if(!table)return;let ids=[...table.querySelectorAll('button[data-v6="run6"]')].map(b=>b.dataset.key),bar=document.createElement('div');bar.className='row lc-actions';bar.innerHTML=lcButton('批量删除结果（'+lcSelected.size+'）','delete-selected-run','danger')+lcButton('全选当前结果','select-all','',ids.join(','))+lcButton('清空选择','clear-selection')+lcButton('选中结果确认为已有基线','classify-selected','')+lcButton('删除本测试套','delete-suite','danger',selectedSuite);table.closest('.tablewrap').before(bar);for(let tr of table.querySelectorAll('tbody tr')){let b=tr.querySelector('button[data-v6="run6"]');if(!b)continue;let r=DB.results.find(x=>x.id===b.dataset.key);if(!r)continue;let td=tr.lastElementChild;td.insertAdjacentHTML('beforeend',`<div class="muted">${esc(lcPubLabel(r))}</div><label class="inline-check"><input type="checkbox" data-lc-select="${esc(r.id)}" ${lcSelected.has(r.id)?'checked':''}>选择</label> ${lcButton(isBaselinePublished103(r)?'删除（发布保护）':'删除','delete-run','danger',r.id)} ${lcCanClassify(r)?lcButton('确认为已有基线','classify','',r.id):''}`);}}
 }
 function lcTrashRecords(){return [...DB.trash,...(DB.baselineGovernance?.trash||[])];}

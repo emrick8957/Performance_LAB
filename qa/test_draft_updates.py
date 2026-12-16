@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright, expect
 
 from test_w07_defaults import defaults, change, create, design
 from test_workload_catalog import (ROOT, QuietFiles, QuietWSGI, WorkspaceStore, go,
-                                   make_app, open_admin, running, wizard)
+                                   make_app, open_admin, running, wizard, column_filter, apply_filter)
 
 
 def check(browser, base, screens, admin_base):
@@ -49,10 +49,12 @@ def check(browser, base, screens, admin_base):
     assert get("!D.workloads.some(w=>w['基础负载ID']==='W09')")
     assert loc('[data-load-pressure="W07"]').inner_text()=='16 / 2 / 0.5'
     point_rows = [r.split('\t') for r in loc('#case-points tbody tr').all_inner_texts() if 'W07' in r]
-    assert [r[6] for r in point_rows]==['100','100','100','—','—'],point_rows
-    loc('[data-load-search]').fill('上下文')
-    assert loc('#load-count').inner_text()=='5'
-    loc('[data-load-search]').fill('')
+    assert [r[7] for r in point_rows]==['100','100','100','—','—'],point_rows
+    menu=column_filter(page,'#load-directory','名称')
+    menu.get_by_label('包含关键词').fill('上下文')
+    apply_filter(menu)
+    assert loc('[data-load-id]:visible').count()==5
+    loc('.load-directory [data-t108-clear]').click()
     capture('01-基础负载名称与压力')
     loc('[data-action="workload-filter"][data-key="W07"]').first.click()
     loc('#load-directory').evaluate('el=>el.scrollTop=el.scrollHeight')

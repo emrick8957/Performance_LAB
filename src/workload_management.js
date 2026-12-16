@@ -93,8 +93,9 @@ function saveWorkloadDisplay({definition,id,tags,tagsChanged}){
 
 // The public filter and admin filter are independent and never enter a draft/profile.
 const wlFilters={};
+let wlOnlySelected=false;
 function wlFilter(scope){
-  return wlFilters[scope]??={tags:[],blank:false,all:false,expanded:false,usage:'',state:'',q:'',phase:'',only:false};
+  return wlFilters[scope]??={tags:[],blank:false,all:false,expanded:false,usage:'',state:'',q:''};
 }
 function wlTagHit(filter,id){
   const tags=workloadTags(id);
@@ -102,15 +103,15 @@ function wlTagHit(filter,id){
   return !filter.tags.length||(filter.all?filter.tags.every(t=>tags.includes(t)):filter.tags.some(t=>tags.includes(t)));
 }
 function wlFiltersBar(scope,workloads){
-  const f=wlFilter(scope),admin=scope==='admin';
+  const f=wlFilter(scope);
   const tags=wlTagsOf(workloads);
   f.tags=f.tags.filter(t=>tags.includes(t));
   const pill=(kind,label,on,value='',count='')=>`<button type="button" class="wl-filter${on?' on':''}" aria-pressed="${on}" data-wl-filter="${kind}" data-value="${esc(value)}">${esc(label)} ${count}</button>`;
   const select=(key,options)=>`<select data-wl-select="${key}" aria-label="${options[0][1]}">${options.map(([v,label])=>`<option value="${v}" ${v===f[key]?'selected':''}>${label}</option>`).join('')}</select>`;
   return `<div class="wl-filters" data-wl-scope="${scope}"><div class="row">
     <input type="search" class="finput" aria-label="搜索编号、名称、标签或 Case ID" value="${esc(f.q)}" data-wl-query placeholder="编号、名称、标签或 Case ID">
-    ${admin?select('state',[['','全部状态'],['on','已启用'],['off','已停用']])+select('usage',[['','全部负载'],['free','可删除'],['used','已引用'],['builtin','系统内置'],['custom','自定义']]):
-    select('phase',[['','全部测试方式'],...workloadPhases.map(([name])=>[name,name])])+`<label class="inline-check"><input type="checkbox" data-wl-only ${f.only?'checked':''}>仅看已选</label>`}
+    ${select('state',[['','全部状态'],['on','已启用'],['off','已停用']])}
+    ${select('usage',[['','全部负载'],['free','可删除'],['used','已引用'],['builtin','系统内置'],['custom','自定义']])}
     <button type="button" data-wl-filter="reset">重置筛选</button></div>
     <div class="row"><b>场景标签</b>${pill('all','全部',!f.blank&&!f.tags.length)}
     ${tags.filter((t,i)=>i<6||f.expanded||f.tags.includes(t)).map(t=>pill('tag',t,f.tags.includes(t),t,workloads.filter(w=>workloadTags(workloadKey(w)).includes(t)).length)).join('')}
@@ -126,11 +127,9 @@ function wlMatches(scope,w,cases,usage){
      f.state&&disabled!==(f.state==='off')))return false;
   return wlTagHit(f,id)&&(!q||[id,w['名称'],...workloadTags(id),...cases].some(t=>String(t??'').toLowerCase().includes(q)));
 }
-function wlSourceRow(r){
-  if(W.suite!=='Unified')return '';
-  const f=wlFilter('design'),w=workloadCatalogView().allWorkloads.find(item=>workloadKey(item)===r.wl)||catalogWorkloadForCase(r.id);
-  const hit=w&&!workloadCatalogView().disabled.has(r.wl)&&(!f.phase||f.phase===r.phase)&&(!f.only||W.selected.includes(r.id))&&wlMatches('design',w,[r.id]);
-  return `data-wl-hit="${hit?'yes':'no'}" ${hit?'':'hidden'}`;
+function wlSourceRow(row){
+  const shown=!workloadCatalogView().disabled.has(row.wl)&&(!wlOnlySelected||W.selected.includes(row.id));
+  return `data-wl-hit="${shown?'yes':'no'}" ${shown?'':'hidden'}`;
 }
 function wlUpdateFilter(el){
   const scope=el.closest('[data-wl-scope]').dataset.wlScope,f=wlFilter(scope),v=el.dataset.value;
@@ -144,7 +143,6 @@ function wlUpdateFilter(el){
   if(action==='more')f.expanded=!f.expanded;
   if(el.dataset.wlSelect==='match')f.all=el.value==='all';
   else if(el.dataset.wlSelect)f[el.dataset.wlSelect]=el.value;
-  if(el.hasAttribute('data-wl-only'))f.only=el.checked;
   if(el.hasAttribute('data-wl-query'))f.q=el.value;
   render();
 }
@@ -154,8 +152,12 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
   const el=e.target;
-  if(el.matches('[data-wl-select],[data-wl-only]'))wlUpdateFilter(el);
-  if(el.matches('[data-load-tag]'))filterLoadDirectory(document.querySelector('[data-load-search]'));
+  if(el.matches('[data-wl-select]'))wlUpdateFilter(el);
+  if(el.matches('[data-wl-only]')){
+    wlOnlySelected=el.checked;
+    render();
+    document.querySelector('[data-wl-only]')?.focus({preventScroll:true});
+  }
 });
 function wlSearch(e){
   const el=e.target;

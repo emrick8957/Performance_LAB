@@ -3,6 +3,7 @@ Run against built index/admin. Store shims used only if native HTTP navigation i
 """
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from test_workload_catalog import choose_cases
 import os,json,csv,io,hashlib
 R=Path(__file__).resolve().parents[1]; P=R/'private_workspace/Performance_LAB_V1.0.7_工作区备份.json'; ORIGINAL=json.loads(P.read_text(encoding='utf-8')); SHA=hashlib.sha256(P.read_bytes()).hexdigest();KEY='performance-lab-v06-20261205';PREF=KEY+'-table-preferences-v1';OUT=R/'qa/output/v108';OUT.mkdir(parents=True,exist_ok=True)
 with sync_playwright() as pw:
@@ -37,6 +38,6 @@ with sync_playwright() as pw:
  def vals(p,id):return p.evaluate('(id)=>[...document.querySelectorAll(`table[data-t108-id="${id}"] tbody tr:not([hidden]) input[data-lc-select]`)].map(e=>e.dataset.lcSelect)',id)
  def note_edit(p,id,text):p.locator(f'button[data-t108-remark="{id}"]').click();p.locator('#t108-remark-value').fill(text);p.locator('[data-t108-save-remark]').click()
  def sync(p,q):q.evaluate('''([key,raw])=>{localStorage.setItem(key,raw);window.dispatchEvent(new StorageEvent('storage',{key,newValue:raw}));}''',[KEY,p.evaluate('localStorage.getItem(STORAGE)')])
- p=page();nav(p,'design');hit(p,'next');hit(p,'next');p.locator('#w-product_combination').select_option('双机灵衢');hit(p,'next');hit(p,'next');assert p.evaluate('W.step')==5;id=p.evaluate('PL108.tables.find(t=>t.id.endsWith("|run-editor")).id');print('INITIAL',p.evaluate('W.rows.map(r=>[r.uid,r.case_id])'),flush=True)
+ p=page();nav(p,'design');choose_cases(p,'C03','C11');hit(p,'next');hit(p,'next');p.locator('#w-product_combination').select_option('双机灵衢');hit(p,'next');hit(p,'next');assert p.evaluate('W.step')==5;id=p.evaluate('PL108.tables.find(t=>t.id.endsWith("|run-editor")).id');print('INITIAL',p.evaluate('W.rows.map(r=>[r.uid,r.case_id])'),flush=True)
  m=filt(p,'来源Case');m.get_by_label('包含关键词').fill('C03');m.get_by_role('button',name='应用',exact=True).click();hit(p,'row-all');assert p.evaluate('W.sel.length')==1;assert p.evaluate('W.rows.filter(r=>W.sel.includes(r.uid)).every(r=>r.case_id==="C03")');n=p.evaluate('W.rows.length');hit(p,'row-copy');assert p.evaluate('W.rows.length')==n+1;assert p.evaluate('W.rows.filter(r=>r.case_id==="C11").length')==1;hit(p,'row-all');assert p.evaluate('W.sel.length')==2;hit(p,'row-delete');assert p.evaluate('W.rows.length')==3;p.locator('#drawerfoot [data-v6=commit-plan]').click();assert p.evaluate('W.rows.length')==1;assert p.evaluate('W.rows[0].case_id')=='C11';clear(p);assert vis(p,id)==1;print('PASS C01 filtered Step05 select/copy/delete scope; unrelated execution row remains',flush=True)
  p.close();p=page(ORIGINAL);p.set_viewport_size({'width':1440,'height':900});nav(p,'results');id='results|suite-list';multi(p,'软件版本',['0.32.0.RC1']);assert vis(p,id)==6;assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1');p.screenshot(path=str(OUT/'QA_ONLY_测试套列表_1440.png'));p.close();assert not errors,errors;print('PASS C02 1440 viewport filtered layout, no page overflow',flush=True);b.close()

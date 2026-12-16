@@ -1,5 +1,6 @@
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from test_workload_catalog import choose_cases
 import json,os,io,openpyxl
 root=Path(__file__).resolve().parents[1];out=root/'qa/output/v103';out.mkdir(parents=True,exist_ok=True)
 exe=os.getenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE') or ('/usr/bin/chromium' if Path('/usr/bin/chromium').is_file() else None)
@@ -24,7 +25,7 @@ with sync_playwright() as pw:
   if valid:hit('commit-import')
   else:hit('cancel-import')
  def pub():hit('publish');p.locator('button[data-v6="publish-now"]').click()
- nav('design');hit('next');hit('next');p.locator('#w-product_combination').select_option('双机灵衢');hit('next');p.locator('button[data-v6="choose-mode"][data-key="slo"]').click();hit('next');hit('next');hit('next');hit('create-suite');ss=p.evaluate('W.generated.map(suiteOf)');hit('next');native=next(s for s in ss if s['route']=='ASCEND_NATIVE');ma=next(s for s in ss if s['route']=='MA_SERVICE');sid=native['id'];assert len(native['rows'])==16
+ nav('design');choose_cases(p,'C03','C11');hit('next');hit('next');p.locator('#w-product_combination').select_option('双机灵衢');hit('next');p.locator('button[data-v6="choose-mode"][data-key="slo"]').click();hit('next');hit('next');hit('next');hit('create-suite');ss=p.evaluate('W.generated.map(suiteOf)');hit('next');native=next(s for s in ss if s['route']=='ASCEND_NATIVE');ma=next(s for s in ss if s['route']=='MA_SERVICE');sid=native['id'];assert len(native['rows'])==16
  open_suite(sid);lc('import-mode','existing');
  with p.expect_download() as d:lc('existing-xlsx')
  d.value.save_as(out/'V1.0.3_已有基线空白回填模板.xlsx');w=openpyxl.load_workbook(out/'V1.0.3_已有基线空白回填模板.xlsx');sh=w.worksheets[0];headers=[c.value for c in sh[1]];assert '基线来源说明' in headers and sh.max_row==4

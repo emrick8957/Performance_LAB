@@ -1,15 +1,22 @@
 // V1.0.9: semantic scroll preservation and shared table interaction layout.
 // UI-only state; no persisted data is migrated by this layer.
 function syncSourceSelection104(){
- const count=$('source-count104');if(!count)return;
- const rows=designSourceRows(), selected=new Set(W.selected);
- count.textContent=`选择用例（${selected.size}/${rows.length}）`;
- document.querySelectorAll('#content input[data-v6c="source"]').forEach(el=>{el.checked=selected.has(el.dataset.key);});
- const table=document.querySelector('[data-scroll-key="standard-source"] table');
- if(table&&W.suite==='Unified'){
-   const inputs=[...table.querySelectorAll('input[data-v6c="source"]')];
-   const hidden=inputs.filter(el=>el.checked&&el.closest('tr').hidden).length;
-   if(inputs.some(el=>el.closest('tr').hidden))count.textContent+=' · 筛选隐藏已选 '+hidden;
+ const count=$('source-count104');
+ if(!count)return;
+ const selected=new Set(W.selected);
+ const inputs=[...document.querySelectorAll('#content input[data-v6c="source"]')];
+ for(const input of inputs)input.checked=selected.has(input.dataset.key);
+ const chosen=inputs.filter(input=>input.checked);
+ count.textContent=`选择用例（${chosen.length}/${inputs.length}）`;
+ if(W.suite==='Unified'){
+   const visible=inputs.filter(input=>!input.closest('tr').hidden);
+   const picked=visible.filter(input=>input.checked).length,hidden=chosen.length-picked;
+   count.textContent=`已选 ${chosen.length} / ${inputs.length}${hidden?' · 隐藏已选 '+hidden:''}`;
+   const content=$('content');
+   content.querySelector('[data-v6="pick-all"]').disabled=picked===visible.length;
+   content.querySelector('[data-v6="pick-none"]').disabled=picked===0;
+   content.querySelector('[data-v6="next"]').disabled=chosen.length===0;
+   $('source-required').hidden=chosen.length!==0;
  }
  document.querySelectorAll('#content button[data-v6="jump"]').forEach(el=>{const step=+el.dataset.key;el.disabled=step>W.maxStep||(W.generated.length>0&&step<7);});
 }

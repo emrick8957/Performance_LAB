@@ -1,5 +1,6 @@
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from test_workload_catalog import choose_cases
 import json,zipfile,csv,io,os
 root=Path(__file__).resolve().parents[1];out=root/'qa/output/v103';out.mkdir(parents=True,exist_ok=True)
 exe=os.getenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE') or ('/usr/bin/chromium' if Path('/usr/bin/chromium').exists() else None)
@@ -31,7 +32,7 @@ with sync_playwright() as pw:
  assert get('PL07.visibleCount')==0 and get('PL07.historyCount')==626
  assert get('PL10.levels({min:16,max:130,step:16},"concurrency")')==[16,32,48,64,80,96,112,128,130]
  assert get('PL10.levels({min:.5,max:1.6,step:.5},"request_rate")')==[.5,1,1.5,1.6]
- nav('design');hit('next');hit('next');p.locator('#w-product_combination').select_option('双机灵衢');hit('next');p.locator('button[data-v6="choose-mode"][data-key="slo"]').click()
+ nav('design');choose_cases(p,'C03','C11');hit('next');hit('next');p.locator('#w-product_combination').select_option('双机灵衢');hit('next');p.locator('button[data-v6="choose-mode"][data-key="slo"]').click()
  assert get('scanCount()')==16, get('scanCount()');assert get('W.searchStep')==16
  p.locator('.scan-config').scroll_into_view_if_needed();p.screenshot(path=str(out/'V1.0.3_摸高策略.png'))
  # per-case suggestion override and restore; invalid step rejected
@@ -87,7 +88,7 @@ with sync_playwright() as pw:
  a=ctx.new_page();a.on('pageerror',lambda e:errs.append(str(e)));raw=p.evaluate('localStorage.getItem(STORAGE)');a.evaluate('''raw=>{let d=new Map([['performance-lab-v06-20261205',raw]]);Object.defineProperty(window,'localStorage',{configurable:true,value:{getItem(k){return d.get(k)??null},setItem(k,v){d.set(k,String(v))},removeItem(k){d.delete(k)}}})}''',raw);a.set_content((root/'dist/admin.html').read_text(encoding='utf-8'));a.set_default_timeout(5000);rid=a.evaluate('DB.results.find(r=>r.finalBaseline?.active).id');count=a.evaluate('DB.results.length');a.locator(f'button[data-lc="deletepub"][data-key="{rid}"]').click();a.locator('#lc-reason').fill('QA_ONLY 删除最终基线');a.locator('button[data-lc="confirm-lc"]').click();assert a.evaluate('DB.results.length')==count and a.evaluate('DB.results.filter(r=>r.finalBaseline?.active).length')==0
  a.locator('button[data-lc="admin-tab"][data-key="trash"]').click();a.locator('button[data-lc="restore-trash"]').click();a.locator('#lc-reason').fill('QA_ONLY 恢复原始过程，不恢复正式资格');a.locator('button[data-lc="confirm-lc"]').click();assert a.evaluate('DB.results.filter(r=>r.finalBaseline?.active).length')==0 and a.evaluate(f'DB.results.find(r=>r.id==="{rid}").publicationKind')=='process';assert a.evaluate('!DB.results.find(r=>r.id==="'+rid+'").published&&lcAdminData().length===0&&PL07.visibleCount===0');print('PASS E06: final deletion invalidates confirmation, no automatic replacement, restore only process',flush=True);a.close()
  # Rate axis generation, ensure no mixed C/R search; test missing evidence and nonmonotonic data.
- nav('design');hit('new-draft');hit('next');hit('next');hit('next');p.locator('button[data-v6="choose-mode"][data-key="slo"]').click();p.locator('#w-searchAxis').select_option('request_rate');fill('searchRateMax',1.6);fill('scanRateCap',64);hit('next');assert get('W.rows.length')==8 and all(r['concurrency']==64 and r['request_rate'] in [.5,1,1.5,1.6] for r in get('W.rows'));assert all(r['data_num']>=500 for r in get('W.rows'))
+ nav('design');hit('new-draft');choose_cases(p,'C03','C11');hit('next');hit('next');hit('next');p.locator('button[data-v6="choose-mode"][data-key="slo"]').click();p.locator('#w-searchAxis').select_option('request_rate');fill('searchRateMax',1.6);fill('scanRateCap',64);hit('next');assert get('W.rows.length')==8 and all(r['concurrency']==64 and r['request_rate'] in [.5,1,1.5,1.6] for r in get('W.rows'));assert all(r['data_num']>=500 for r in get('W.rows'))
  print('PASS: rate grid including upper endpoint, fixed cap and sample size',flush=True)
  assert not errs,errs
  fresh=b.new_context().new_page();fresh.set_content((root/'dist/index.html').read_text(encoding='utf-8'));assert fresh.evaluate('PL07.visibleCount')==0 and fresh.evaluate('PL07.sourceCount')==626 and fresh.evaluate('PL06.results.length')==0

@@ -24,7 +24,7 @@ with running(ThreadingHTTPServer(('127.0.0.1',0),partial(QuietFiles,directory=st
  def fill(p,k,v):
   p.locator('#w-'+k).fill(str(v));p.locator('#w-'+k).dispatch_event('change')
  def design(p,ids,native=None,ma=None,reserve=1024):
-  nav(p,'design');hit(p,'new-draft');hit(p,'pick-none');
+  nav(p,'design');hit(p,'new-draft');assert not p.evaluate('W.selected');
   for k in ids:p.locator(f'input[data-v6c="source"][data-key="{k}"]').check()
   hit(p,'next');hit(p,'next');assert p.evaluate('W.step')==3
   if native is not None:fill(p,'maxSequenceNativeContext',native)

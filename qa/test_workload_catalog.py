@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -48,7 +48,28 @@ def go(page, view):
 
 def wizard(page, action, key=None):
     suffix = f'[data-key="{key}"]' if key else ''
-    page.locator(f'#content button[data-v6="{action}"]' + suffix).first.click()
+    control = page.locator(f'#content button[data-v6="{action}"]' + suffix).first
+    if action == 'pick-none' and control.is_disabled():
+        assert page.evaluate("W.selected.length") == 0
+        return
+    control.click()
+
+
+def choose_cases(page, *ids):
+    for case_id in ids:
+        page.locator(f'input[data-v6c="source"][data-key="{case_id}"]').check()
+
+
+def column_filter(page, table, field):
+    page.locator(f'{table} [data-t108-filter="{field}"]').click()
+    menu = page.locator('.t108-pop')
+    expect(menu).to_be_visible()
+    return menu
+
+
+def apply_filter(menu):
+    menu.get_by_role('button', name='应用', exact=True).click()
+    expect(menu).to_be_hidden()
 
 
 def open_admin(page, base):
@@ -84,9 +105,11 @@ def original_projection(page):
 def frozen_catalog_suites(page, case_ids, lengths, mode, workloads=('W08','W09')):
     go(page,'design')
     wizard(page,'new-draft')
-    wizard(page,'pick-none')
-    for case_id in case_ids:
-        page.locator(f'[data-v6c="source"][data-key="{case_id}"]').check()
+    confirmation=page.locator('#overlay.open #drawerfoot [data-v6=commit-plan]')
+    if confirmation.is_visible():
+        confirmation.click()
+    assert page.evaluate('W.selected')==[]
+    choose_cases(page,*case_ids)
     wizard(page,'next')
     wizard(page,'next')
     page.locator('#w-product_combination').select_option('双机灵衢')
