@@ -1,5 +1,9 @@
 # Performance LAB
 
+V1.1.26 在「性能分析 → 分析曲线」的输入长度左侧显示模型，支持按模型筛选、排序和拖动调宽。勾选工况后，四张图共用一份图例。点击图例可突出工况，「峰值明细」显示最高 QPS、对应档位和首次回落。
+
+「同步缩放」默认开启。调整任意一张图的横向或纵向滑杆，其他图一起变化。横向放大后可拖动图面或滚动条，四图对齐查看同一段档位。点击图内「重置」恢复到 100% 和起始位置。关闭同步可独立查看，再开启时跟随最后操作的图。点击图右上角可放大单图。
+
 V1.1.25 修复新建测试套 Step 01 时延显示与筛选不一致的问题。TTFT 和 TPOT 按原数值显示，使用表格中的值即可精确筛选。旧版合并筛选仍按保存时的组合匹配。
 
 V1.1.24 在新建测试套 Step 01 的统一性能基准列表中，分列显示 TTFT（秒）和 TPOT（毫秒）。两列各自按数值筛选，支持拖动列边界调整宽度。已保存的旧版合并筛选会显示为可清除的「旧版时延组合」。
@@ -97,6 +101,11 @@ python -X utf8 qa/test_port_restart.py
 python -X utf8 qa/test_http.py
 python -X utf8 qa/test_token_filters.py
 node qa/test_pa_algorithm.js
+node qa/test_pa_contracts.js
+python -X utf8 qa/test_pa_charts.py --screens qa/output/pa-charts
+python -X utf8 qa/test_pa_grid.py
+python -X utf8 qa/test_pa_browser.py
+python -X utf8 qa/test_pa_intervals.py
 python -X utf8 qa/test_compare_pa_v122.py --screens qa/output/compare-pa
 ```
 

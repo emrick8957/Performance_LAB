@@ -44,7 +44,7 @@ function paNearby(dot) {
 }
 function paTooltip(dot,event) {
   if(!paCurrentView())return;
-  const p=paCache?.points.find(p=>p.id===dot.dataset.paDot), tip=$('pa-tooltip');
+  const p=paCache?.points.find(p=>p.id===dot.dataset.paDot), tip=dot.closest('dialog')?.querySelector('.pa-big-tip')||$('pa-tooltip');
   if(!p||!tip)return;
   const m=dot.dataset.paMetric,r=dot.getBoundingClientRect(),near=paNearby(dot);
   tip.textContent=[p.model+' · '+p.device+' · '+p.version, p.path+' · '+p.runId+' · '+p.source,
@@ -56,7 +56,7 @@ function paTooltip(dot,event) {
   for(const el of document.querySelectorAll('[data-pa-dot]'))el.classList.toggle('pa-highlight',el.dataset.paDot===p.id);
 }
 function paHideTip() {
-  const tip=$('pa-tooltip');if(tip)tip.hidden=true;
+  for(const tip of document.querySelectorAll('#pa-tooltip,.pa-big-tip'))tip.hidden=true;
   for(const el of document.querySelectorAll('.pa-highlight'))el.classList.remove('pa-highlight');
 }
 function paRefreshGroups() {
@@ -107,6 +107,7 @@ document.addEventListener('change',event=>{
   const el=event.target;if(!el.closest('.pa-workbench')||!paCurrentView())return;
   const k=el.dataset.pa;
   if(k==='gain'||k==='delay'){paRule(el,true);return;}
+  if(k==='sync'){paPlots.sync(el.checked);return;}
   if(k==='showOverall'){paState.showOverall=el.checked;paRenderIntervalTable();return;}
   if(el.hasAttribute('data-pa-filter')){
     const field=el.dataset.paFilter,set=paState.filters[field]??=new Set();
@@ -122,7 +123,13 @@ document.addEventListener('change',event=>{
     const p=paPlans[+el.dataset.paPlan];if(!p||p.issue)return;if(el.checked)paState.checks.add(p.key);else paState.checks.delete(p.key);document.querySelector('[data-pa-export=plans]').disabled=!paState.checks.size;return;
   } else if(k==='allRuns'){paState.allRuns=el.checked;paState.curvePage=0;paRenderCharts();return;
   } else if(k==='source'){paState=Object.assign(paInitial(),{source:el.value});paCache=null;render();return;
-  } else if(k==='axis'||k==='strict'||k==='multi'){if(k==='axis')paState.showOverall=false;paState[k]=k==='axis'?el.value:el.checked;paState.chosen.clear();paState.reps.clear();paState.checks.clear();
+  } else if(k==='axis'||k==='strict'||k==='multi'){
+    if(k==='axis'){
+      paState.showOverall=false;
+      paState.plots=paPlotState(paState.plots.sync);
+    }
+    paState[k]=k==='axis'?el.value:el.checked;
+    paState.chosen.clear();paState.reps.clear();paState.checks.clear();
   } else if(k==='target')paState.slo.target=el.value;
   else if(k==='slo')paState.slo.mode=el.value;
   else if(k==='ttarget'||k==='ptarget'){const n=PA.num(el.value);paState.slo[k==='ttarget'?'ttft':'tpot']=n>0?n*(k==='ttarget'?1000:1):null;}
@@ -141,7 +148,14 @@ document.addEventListener('click',event=>{
   if(el.hasAttribute('data-pa-levels')){paLevelDetails(el);return;}
   if(el.dataset.paCalc){paShowCalculation(el);return;}
   const id=el.dataset.paPoint??el.dataset.paDot;
-  if(id){const p=paCache.points.find(r=>r.id===id);if(p){paHideTip();paDetails(p,el.dataset.paDot?paNearby(el):[]);}return;}
+  if(id){
+    const p=paCache.points.find(r=>r.id===id);
+    if(p){
+      const near=el.dataset.paDot?paNearby(el):[];
+      paHideTip();el.closest('dialog')?.close();paDetails(p,near);
+    }
+    return;
+  }
   const k=el.dataset.pa;if(!k)return;
   if(k==='downloadSummary'){paExport('summary');return;}
   if(k==='goPlans'){$('pa-plans')?.scrollIntoView({block:'center'});return;}

@@ -2,7 +2,7 @@
 const paGrid=(()=>{
   const $=id=>document.getElementById(id==='grid'?'pa-groups-v2':'pag-'+id);
 const grades={A:'A级 · 严格可比：满足当前分析的严格可比条件。',B:'B级 · 探索性可比：可用于观察性能趋势，严格比较前需核实测试条件。',C:'C级 · 工况待核：关键测试条件尚未确认，暂不支持可靠的跨档位比较。'};
-const columns=[['check','选择',54],['input','输入长度',108],['output','输出长度',104],['prefix','公共前缀比例',134],['rate','请求速率',104],['version','软件版本',126],['g','前缀数量',102],['nc','N/C',94],['grade','可比性',126],['lv','档位数',92],['count','数据点数',104]];
+const columns=[['check','选择',54],['model','模型',182],['input','输入长度',108],['output','输出长度',104],['prefix','公共前缀比例',134],['rate','请求速率',104],['version','软件版本',126],['g','前缀数量',102],['nc','N/C',94],['grade','可比性',126],['lv','档位数',92],['count','数据点数',104]];
 
 const widths={},colFilters=new Map(),bindings=new Map();
 let rows=[],vis=[],sortKey='',sortDir=1,opener=null,drag=null,seq=0;
@@ -29,7 +29,7 @@ function cmp(k,a,b){
     const [w,x]=frac(a),[y,z]=frac(b);
     return w*z<y*x?-1:w*z>y*x?1:0;
   }
-  return ['version','grade'].includes(k)?String(a).localeCompare(String(b),'zh-CN',{numeric:true}):Number(a)-Number(b);
+  return ['model','version','grade'].includes(k)?String(a).localeCompare(String(b),'zh-CN',{numeric:true}):Number(a)-Number(b);
 }
 function compare(k,a,b){
   const absent=Number(a.some(missing))-Number(b.some(missing));
@@ -56,7 +56,7 @@ function value(p,k){
 const series=(g,k)=>[...new Set(g.points.map(p=>value(p,k)))].sort((a,b)=>cmp(k,a,b));
 function describe(g){
   const values={grade:[g.grade],count:[g.points.length],lv:[g.buckets.size]};
-  for(const k of ['input','output','prefix','rate','version','g','nc'])values[k]=series(g,k);
+  for(const k of ['model','input','output','prefix','rate','version','g','nc'])values[k]=series(g,k);
   const anchor=values.g.length===2 && g.points.every(p=>Number.isFinite(p.prefix)&&p.g===(p.prefix>0?1:0));
   const text=k=>values[k].map(v=>display(k,v)).join('、');
   const qty=g.variedPrefix?values.g.length+' 种':anchor?'0% 时为 0，正比例时为 1':text('g').replace('冲突','待核（冲突）');
@@ -184,8 +184,8 @@ function draw(){
  $('grid').tBodies[0].innerHTML=sorted.map(r=>{
    const id='p'+(++seq);bindings.set(id,r.g.key);
    const on=paState.chosen.has(r.g.key);
-   return '<tr class="'+(on?'pick':'')+'"><td><input aria-label="选择 '+paAttr(r.g.label)+'" type="checkbox" autocomplete="off" data-check="'+id+'"'+paOn(on)+'></td>'+columns.slice(1).map(([k])=>'<td>'+cell(k,r)+'</td>').join('')+'</tr>';
- }).join('')||'<tr><td colspan="11">没有匹配的工况，请调整筛选条件。</td></tr>';
+   return '<tr class="'+(on?'pick':'')+'"><td><input aria-label="选择 '+paAttr(r.g.label)+'" type="checkbox" autocomplete="off" data-check="'+id+'"'+paOn(on)+'></td>'+columns.slice(1).map(([k])=>'<td data-k="'+k+'">'+cell(k,r)+'</td>').join('')+'</tr>';
+ }).join('')||'<tr><td colspan="'+columns.length+'">没有匹配的工况，请调整筛选条件。</td></tr>';
  $('chips').innerHTML=[...colFilters].map(([k,s])=>'<button class="b7plain" data-remove="'+k+'">'+columns.find(c=>c[0]===k)[1]+' · '+esc((s.v.length<4?s.v.map(x=>display(k,x)).join('、')||'未选择':s.v.length+' 项')+(s.lo||s.hi?' ['+(s.lot||'不限')+'～'+(s.hit||'不限')+']':''))+' ×</button>').join('');
  const m=$('master'),n=paActive.length;
  m.checked=!!vis.length&&vis.length===n;m.indeterminate=n>0&&n<vis.length;m.disabled=!vis.length;
@@ -234,7 +234,7 @@ function openPop(k,name,button){
  if(!paCurrentView())return;
  const pop=$('pop');
  if(opener===button){closePop(true);return}closePop();opener=button;button.setAttribute('aria-expanded','true');
- const numerical=!['grade','version'].includes(k),all=[...new Set(rows.flatMap(r=>r.values[k].map(String)))].sort((a,b)=>cmp(k,a,b)),old=colFilters.get(k),selected=new Set(old?old.v:all);
+ const numerical=!['model','grade','version'].includes(k),all=[...new Set(rows.flatMap(r=>r.values[k].map(String)))].sort((a,b)=>cmp(k,a,b)),old=colFilters.get(k),selected=new Set(old?old.v:all);
  const counts=new Map();
  for(const r of rows)if(matches(r,k))for(const x of r.values[k])counts.set(String(x),(counts.get(String(x))||0)+1);
  pop.innerHTML='<div class="pag-bar"><h2>筛选 · '+name+'</h2><button class="pag-close" id="pag-cancel" aria-label="关闭">×</button></div><div class="pag-flex"><button id="pag-asc">↑ 升序</button><button id="pag-desc">↓ 降序</button></div>'+(numerical?'<div class="pag-range"><input aria-label="下限" id="pag-lo" placeholder="下限'+(k==='prefix'?' %':'')+'"><span>至</span><input aria-label="上限" id="pag-hi" placeholder="上限'+(k==='prefix'?' %':'')+'"></div>':'')+(['input','output'].includes(k)?'<small>范围按 Token 数填写</small>':k==='nc'?'<small>支持整数、小数或分数</small>':'')+'<input type="search" id="pag-search" placeholder="查找选项" aria-label="查找选项"><label class="pag-option"><input id="pag-checkopts" type="checkbox">全选当前选项</label><div id="pag-options" class="pag-menuitems"></div><div class="pag-error" role="status" id="pag-msg"></div><div class="pag-bar pag-foot"><button id="pag-clearcol">清除此列</button><button class="pag-primary" id="pag-apply">应用筛选</button></div>';

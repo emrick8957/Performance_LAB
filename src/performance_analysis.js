@@ -2,14 +2,12 @@
 const PA=PerformanceAnalysis;
 const paFilters={model:'模型',device:'设备',version:'软件版本',path:'测试路径',deployment:'部署配置',suite:'测试套来源'};
 const paCharts=[['qps','in','out','total','pertotal'],['ttft90','ttft'],['tpot90','tpot'],['pertotal','in','out','qps','sysc']];
-const paColors=['#007d80','#426aa3','#a45c22','#735793','#4d7946','#9f486c'];
 function paInitial() {
   return {source:'baseline',axis:'c',strict:false,multi:false,filters:{},chosen:new Set(),reps:new Map(),checks:new Set(),scope:null,
     rules:{gain:60,delay:50},slo:{mode:'load',ttft:10000,tpot:20,target:''},metrics:paCharts.map(a=>a[0]),
-    chart:true,guide:true,labels:true,marks:true,rawPage:0,intervalPage:0,curvePage:0,allRuns:false,showOverall:false};
+    plots:paPlotState(),chart:true,guide:true,labels:true,marks:true,rawPage:0,intervalPage:0,curvePage:0,allRuns:false,showOverall:false};
 }
 let paState=paInitial(), paCache=null, paAll=[], paActive=[], paPlans=[], paFocus=null;
-const paColor=i=>paColors[(paActive[i]?.group.colorIndex??i)%paColors.length];
 const paFmt=(x,d=3)=>Number.isFinite(x)?String(+x.toFixed(d)):'—';
 const paRange=z=>z?z.x+'～'+z.y:'未触发';
 const paAttr=x=>esc(String(x??''));
@@ -103,7 +101,6 @@ function paRegroup(updateGroups=true) {
     paAll=PA.groups(filtered,paState.axis,paState.strict).filter(g=>!paState.multi || g.buckets.size>=2);
     paAll.sort((a,b)=>b.buckets.size-a.buckets.size||(a.points[0].input-b.points[0].input)||a.key.localeCompare(b.key));
     paNameGroups(paAll);
-    paAll.forEach((g,i)=>g.colorIndex=i);
   }
   const chosen=paGrid.active();
   paActive=chosen.map(g=>PA.analyze(g,paState.axis,paState.reps,paState.rules,paState.slo));
@@ -148,7 +145,7 @@ function renderPerformanceAnalysis() {
     <details id="pa-help"><summary>规则说明</summary><div id="pa-rule-help"></div><span id="pa-rule-example"></span></details>
     <span id="pa-sensitivity" hidden></span></section>
     <section class="b7card"><div class="pa-head"><h2>02　性能扩展曲线</h2><div class="pa-tools"><small id="pa-plot-count"></small>${paButton('chart','曲线')}${paButton('table','数据表')}
-    ${paCheck('guide','参考线',s.guide)}${paCheck('labels','标注',s.labels)}${paCheck('marks','候选区间',s.marks)}</div></div><div id="pa-plots"></div></section>
+    ${paCheck('sync','同步缩放',s.plots.sync)}${paCheck('guide','参考线',s.guide)}${paCheck('labels','标注',s.labels)}${paCheck('marks','候选区间',s.marks)}</div></div><div id="pa-plots"></div></section>
     <section class="b7card"><h2>03 性能分析结论</h2><div id="pa-insights"></div><div id="pa-summary"></div>
     <details><summary>相邻档位详细分析</summary><div id="pa-interval-tools" class="pa-tools"></div><div id="pa-intervals"></div></details>
     ${caps.export?'<button data-pa-export="summary">导出结论</button> <button data-pa-export="intervals">导出相邻档位</button>':''}</section>
@@ -219,7 +216,7 @@ function paRenderResults(rulesOnly=false) {
   if(plan){const btn=plan.parentElement.querySelector('[data-pa-export=plans]');if(btn)btn.disabled=!paState.checks.size;}
   if(plan)plan.innerHTML=paPlans.length?paTable(['选择','工况','建议最大并发 / 请求数 / 请求速率 / 前缀数量','来源 Run','目的'],paPlans.map((p,i)=>[
     `<input data-pa-plan="${i}" type="checkbox"${p.issue?` disabled aria-label="待核 · ${paAttr(p.issue)}"`:paOn(paState.checks.has(p.key))}>`,esc(paGroupName(p.group)),[p.c,p.n??'待核',p.ref.rate??'待核',p.ref.g??'待核'].map(esc).join(' / '),paPointButton(p.ref),p.issue?esc(p.why+" · 待核："+p.issue):p.why])):(!paActive.length?'请选择分析工况。':paActive.every(a=>a.group.variedPrefix)?'前缀数量变化，请核对各档缓存条件后手动制定补测配置。':axis==='c'?'缺少可比档位或原始配置，暂不能定位拐点。':'当前维度请手动确定补测档位。');
-  if(rulesOnly)paUpdateBands();else paRenderCharts();
+  if(rulesOnly)paPlots.redraw();else paRenderCharts();
 }
 function paRepresentatives() {
   const rows=[];
@@ -230,7 +227,8 @@ function paRepresentatives() {
 }
 function paRenderCharts() {
   const area=$('pa-plots');if(!area)return;
-  const reps=paRepresentatives(), legend=paActive.map((a,i)=>`<span style="color:${paColor(i)}">● ${esc(paGroupName(a.group))}</span>`).join(' ');
+  paPlots.clear();
+  const reps=paRepresentatives();
   if(!paActive.length){area.innerHTML='<p>请勾选分析工况，或点击“选择多档位”查看有多个档位的曲线。</p>';return;}
   if(!paState.chart){
     const presented=paActive.flatMap(a=>paState.allRuns?
@@ -244,78 +242,5 @@ function paRenderCharts() {
     ]);
     return;
   }
-  area.innerHTML=reps+'<div class="pa-legend">'+legend+'</div><div class="pa-grid">'+paState.metrics.map((key,i)=>
-    '<div class="pa-chart">'+paSelect('metric'+i,['吞吐表现','首 Token 时延','后续 Token 时延','吞吐 / 资源效率'][i],paCharts[i].map(k=>[k,PA.metrics[k][0]+' ('+paUnit(k)+')']),key)+paSvg(key)+'</div>').join('')+'</div>';
-}
-function paBands(metric,lo,hi) {
-  const bands=[],labels=[],X=x=>hi===lo?238:54+370*(x-lo)/(hi-lo);
-  if(paState.marks)for(const [i,a] of paActive.entries()){
-    const flag=metric==='qps'?a.yieldAt:metric==='ttft90'?a.delayAt:null;
-    if(!flag)continue;
-    const color=paColor(i),text=paGroupName(a.group)+' · '+(metric==='qps'?'收益递减':'时延劣化')+'候选 '+paRange(flag);
-    bands.push(`<rect data-pa-band="${metric}" x="${X(flag.x)}" y="23" width="${X(flag.y)-X(flag.x)}" height="136" fill="${color}" opacity=".12"><title>${esc(text)}</title></rect>`);
-    if(paState.labels)labels.push(`<span style="color:${color}">▧ ${esc(text)}</span>`);
-  }
-  return {bands:bands.join(''),labels:labels.join(' ')};
-}
-function paUpdateBands(){
-  for(const svg of document.querySelectorAll('#pa-plots svg[data-metric]')){
-    const current=paBands(svg.dataset.metric,Number(svg.dataset.lo),Number(svg.dataset.hi));
-    svg.querySelector('[data-bands]').innerHTML=current.bands;
-    svg.closest('.pa-chart').querySelector('[data-band-labels]').innerHTML=current.labels;
-  }
-}
-function paSvg(metric) {
-  const axis=paState.axis, levels=paActive.flatMap(a=>a.levels), xs=levels.map(l=>l.x);
-  const vals=levels.map(l=>l.rep?.[metric]).filter(Number.isFinite);
-  if(!vals.length)return '<p>所选分析记录没有可用的指标值</p>';
-  const reference=paState.guide && paState.slo.mode!=='off' && ['ttft90','tpot90'].includes(metric);
-  const refs=reference?paActive.flatMap((a,i)=>{
-    const v=a.sharedTarget?.[metric==='ttft90'?'ttft':'tpot'];
-    return v>0?[{v,color:paColor(i),name:paGroupName(a.group)}]:[];
-  }):[];
-  const lo=xs.reduce((n,x)=>Math.min(n,x),Infinity),hi=xs.reduce((n,x)=>Math.max(n,x),-Infinity);
-  const top=vals.concat(refs.map(r=>r.v)).reduce((n,v)=>Math.max(n,v),0)*1.1||1;
-  const X=x=>hi===lo?238:54+370*(x-lo)/(hi-lo),Y=y=>159-133*y/top;
-  const ticks=[...new Set(xs)].sort((a,b)=>a-b);
-  const shown=ticks.length<=6?ticks:[...new Set(Array.from({length:6},(_,i)=>ticks[Math.round((ticks.length-1)*i/5)]))];
-  let svg=`<svg data-metric="${metric}" data-lo="${lo}" data-hi="${hi}" viewBox="0 0 452 198" aria-label="${PA.metrics[metric][0]}"><title>${PA.metrics[metric][0]} (${paUnit(metric)})</title>`;
-  for(let i=0;i<=4;i++){
-    const v=top*i/4,y=Y(v);
-    svg+=`<path d="M54 ${y}H424" stroke="#dce4e8"/><text x="50" y="${y+4}" text-anchor="end">${paFmt(paDisplay(metric,v),2)}</text>`;
-  }
-  for(const x of shown)svg+=`<text x="${X(x)}" y="177" text-anchor="middle">${paAxisValue(x,axis)}</text>`;
-  svg+=`<text x="239" y="193" text-anchor="middle">${esc(PA.axes[axis])}</text><text x="10" y="14">${esc(paUnit(metric))}</text>`;
-  const captions=[];
-  for(const r of refs){
-    const label=r.name+' · '+paFmt(paDisplay(metric,r.v))+' '+paUnit(metric)+' 参考';
-    svg+=`<path d="M54 ${Y(r.v)}H424" stroke="${r.color}" opacity=".65" stroke-dasharray="5 3"><title>${esc(label)}</title></path>`;
-    captions.push(`<span style="color:${r.color}">┄ ${esc(label)}</span>`);
-  }
-  const flags=paBands(metric,lo,hi);
-  svg+='<g data-bands>'+flags.bands+'</g>';
-  const occupied=[];
-  for(const [i,a] of paActive.entries()){
-    const color=paColor(i),name=paGroupName(a.group);
-    if(paState.labels && metric==='qps' && a.peaks.length)captions.push(`<span style="color:${color}">${esc(name)} · 最高 ${paFmt(a.peaks[0].rep.qps,4)} @ ${a.peaks.map(l=>paAxisValue(l.x)).join('、')}${a.drop?' · 首次回落 '+paRange(a.drop):''}</span>`);
-    let path='',previous=null;
-    for(const l of a.levels){
-      const p=l.rep,v=p?.[metric];if(!Number.isFinite(v)){previous=null;continue;}
-      path+=(previous && PA.compatibleMetric(previous,p,metric)?'L':'M')+X(l.x)+' '+Y(v)+' ';previous=p;
-    }
-    svg+=`<path data-pa-series="${metric}" d="${path}" fill="none" stroke="${color}" stroke-width="1.8"/>`;
-    for(const l of a.levels){
-      const p=l.rep,v=p?.[metric];if(!Number.isFinite(v))continue;
-      const x=X(l.x),y=Y(v),peak=metric==='qps'&&a.peaks.includes(l);
-      if(peak&&paState.labels)svg+=`<circle cx="${x}" cy="${y}" r="6" fill="none" stroke="${color}"/>`;
-      svg+=`<circle data-pa-dot="${paAttr(p.id)}" data-pa-metric="${metric}" tabindex="0" role="button" aria-label="${paAttr(p.runId+' '+PA.metrics[metric][0]+' '+paFmt(paDisplay(metric,v))+' '+paUnit(metric))}" cx="${x}" cy="${y}" r="3.6" fill="${p.simulation?'white':color}" stroke="${color}"/>`;
-      if(paState.labels && (peak || l===a.levels.at(-1) || (a.levels.length<=16 && !p.simulation))){
-        const tx=Math.min(401,Math.max(70,x)),ty=Math.max(16,y-8);
-        if(!occupied.some(o=>Math.abs(o[0]-tx)<37&&Math.abs(o[1]-ty)<13)){
-          occupied.push([tx,ty]);svg+=`<text pointer-events="none" x="${tx}" y="${ty}" text-anchor="middle">${paFmt(paDisplay(metric,v),3)}</text>`;
-        }
-      }
-    }
-  }
-  return '<div class="pa-captions"><span data-band-labels>'+flags.labels+'</span>'+captions.join(' ')+'</div>'+svg+'</svg>';
+  paPlots.show(area,reps);
 }

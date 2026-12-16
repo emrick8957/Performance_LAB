@@ -10,7 +10,8 @@ from test_pa_browser import fixture, ROOT, STORAGE, json, running, QuietFiles
 
 def verify(page):
     page.locator('#pa-summary table').wait_for()
-    assert page.locator('#pa-groups-v2 th').count() == 11
+    assert page.locator('#pa-groups-v2 th').count() == 12
+    assert page.locator('#pa-groups-v2 th').evaluate_all('els=>els.slice(0,3).map(e=>e.dataset.k)') == ['check','model','input']
     assert page.evaluate("""() => {
       const seed=paCache.points[0];
       window.setProjection=rows=>{
@@ -30,7 +31,7 @@ def verify(page):
     page.click('[data-pa=all]')
     assert page.evaluate('paRows().length') == 560
     page.click('[data-sort=version]')
-    assert page.locator('#pa-groups-v2 tbody tr:nth-child(2) td:nth-child(6)').inner_text() == '1.2'
+    assert page.locator('#pa-groups-v2 tbody tr:nth-child(2) td[data-k=version]').inner_text() == '1.2'
     page.click('[data-pa-column=input]')
     page.fill('#pag-lo','2048')
     page.click('#pag-apply')

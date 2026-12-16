@@ -49,6 +49,14 @@ def main():
                 assert '档位' in page.locator('.pa-levels').inner_text()
                 page.keyboard.press('Escape')
                 page.click('[data-pa=multiOnly]')
+                assert page.locator('[data-pa-column=model]').is_visible()
+                assert page.is_checked('[data-pa=sync]')
+                page.locator('[data-pa-zoom=x]').first.press('End')
+                assert page.locator('[data-pa-zoom=x][aria-valuetext="1600%"]').count()==4
+                page.locator('[data-pa-reset]').last.click()
+                assert page.locator('[data-pa-zoom=x][aria-valuetext="100%"]').count()==4
+                page.locator('[data-pa-key]').first.click()
+                assert page.locator('[data-pa-key][aria-pressed=true]').count()==1
                 assert page.locator('[data-pa=source] option').count()==(2 if role=='local' else 0)
                 assert bool(page.locator('[data-pa-export]').count())==(role=='local')
                 assert page.locator('.pa-source').count()==int(role=='local')
