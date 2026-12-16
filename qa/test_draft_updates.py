@@ -68,7 +68,8 @@ def check(browser, base, screens, admin_base):
     standard=list(csv.DictReader(io.StringIO(dl.value.path().read_text(encoding='utf-8-sig'))))
     assert [r['TTFT上限(s)'] for r in standard if r['基础负载ID']=='W07']==['100','100','100','','']
     go(page,'design')
-    assert '100 / 20' in loc('[data-v6c=source][data-key=C13]').locator('xpath=ancestor::tr').inner_text()
+    dynamic_case=loc('[data-v6c=source][data-key=C13]').locator('xpath=ancestor::tr')
+    assert dynamic_case.locator('td').all_text_contents()[-2:]==['100','20']
     current=design(page,['C03','C13','C14','P07'],'fixed')
     assert len(current)==3 and [r['ttft'] for r in current]==[4,100,100]
     assert [t['ttft'] for t in current[1]['evaluationTargets']]==[100,100]

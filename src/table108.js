@@ -2,7 +2,10 @@
 // Core invariants: never mutate a performance fact or config to filter/resize; never
 // include an invisible row in a bulk mutation; raw metrics before pagination/export.
 const T108_LEGACY_KEY=STORAGE+'-table-preferences-v1';
-const T108_KEY=STORAGE+'-table-preferences-v2';
+const T108_PREVIOUS_KEY=STORAGE+'-table-preferences-v2';
+const T108_KEY=STORAGE+'-table-preferences-v3';
+const T108_UNIFIED_SOURCE_ID='design|1|Unified|standard-source';
+const T108_SOURCE_TARGET_PAIR='TTFT(s) / TPOT(ms)';
 const T108_POINTS_ID='cases|standard-points';
 const T108_LOADS_ID='cases|load-directory';
 const T108_OLD_POINTS=/^cases\|标准评价点 · (\d+) \/ (\d+)\|0$/;
@@ -59,35 +62,44 @@ function t108MigratePointPrefs(prefs){
  if(Object.keys(columns).length)widths[T108_POINTS_ID]=columns;
 }
 
+function t108MigrateLegacyPrefs(migrated){
+  const {filters,widths}=migrated;
+  for(const prefs of [filters,widths]){
+    const design=prefs[T108_UNIFIED_SOURCE_ID];
+    if(!design)continue;
+    delete design['方式 / 基础负载'];
+    for(const [old,next] of [
+      ['输入 / 输出Token','seq'],
+      ['sub:part:输入 / 输出Token:0',T108_SEQ_INPUT],
+      ['sub:part:输入 / 输出Token:1',T108_SEQ_OUTPUT]
+    ]){
+      if(Object.hasOwn(design,old)){design[next]??=design[old];delete design[old];}
+    }
+  }
+  for(const [id,rules] of Object.entries(filters)){
+    if(!rules||typeof rules!=='object')continue;
+    if(id==='baseline-query'||id==='baseline-compare')delete rules.prefix;
+    if(id.endsWith('|run-table'))delete rules.cache;
+    if(id.startsWith('cases|'))delete rules['缓存目标'];
+    if(id.endsWith('|standard-source')){
+      delete rules['缓存目标(%)'];
+      delete rules['公共前缀比例(%)'];
+    }
+  }
+  t108MigratePointPrefs(migrated);
+}
+
 function t108Read(){
  try{
     const current=localStorage.getItem(T108_KEY);
     if(current!==null)return t108PrefShape(t108ReadJson(current));
-    const migrated=t108PrefShape(t108ReadJson(localStorage.getItem(T108_LEGACY_KEY)));
-    const {filters,widths}=migrated;
-    for(const prefs of [filters,widths]){
-      const design=prefs['design|1|Unified|standard-source'];
-      if(!design)continue;
-      delete design['方式 / 基础负载'];
-      for(const [old,next] of [
-        ['输入 / 输出Token','seq'],
-        ['sub:part:输入 / 输出Token:0',T108_SEQ_INPUT],
-        ['sub:part:输入 / 输出Token:1',T108_SEQ_OUTPUT]
-      ]){
-        if(Object.hasOwn(design,old)){design[next]??=design[old];delete design[old];}
-      }
-    }
-    for(const [id,rules] of Object.entries(filters)){
-      if(!rules||typeof rules!=='object')continue;
-      if(id==='baseline-query'||id==='baseline-compare')delete rules.prefix;
-      if(id.endsWith('|run-table'))delete rules.cache;
-      if(id.startsWith('cases|'))delete rules['缓存目标'];
-      if(id.endsWith('|standard-source')){
-        delete rules['缓存目标(%)'];
-        delete rules['公共前缀比例(%)'];
-      }
-    }
-    t108MigratePointPrefs(migrated);
+    const previous=localStorage.getItem(T108_PREVIOUS_KEY);
+    const migrated=t108PrefShape(t108ReadJson(previous??localStorage.getItem(T108_LEGACY_KEY)));
+    if(previous===null)t108MigrateLegacyPrefs(migrated);
+    // Keep legacy paired filters intact. The old combined width has no matching column.
+    const widths=t108Object(migrated.widths[T108_UNIFIED_SOURCE_ID]);
+    delete widths[T108_SOURCE_TARGET_PAIR];
+    if(!Object.keys(widths).length)delete migrated.widths[T108_UNIFIED_SOURCE_ID];
     // Store even an empty migration. Subsequent writes by an older page stay in its key.
     try{localStorage.setItem(T108_KEY,JSON.stringify(migrated));}catch(_){}
     return migrated;
@@ -246,7 +258,8 @@ function t108FilterRows(info){const filters=info.filterable?t108Rules(info.id):{
  const bar=info.bar;if(bar){const total=info.paged?info.all.length:info.rows.length,n=info.paged?t108DataRows(info).length:t108Visible(info.t).length;bar.querySelector('.t108-count').textContent=`显示 ${n} / ${total} 条${info.paged?'（全量）':info.id.startsWith('versions|')||info.id.startsWith('hardware|')?' · 明细筛选，不改变上方图表':''}`;
   bar.querySelector('.t108-chips').replaceChildren(...active.map(k=>{
     const label=info.fields.find(x=>x.key===k)?.label||info.subs.get(k)?.label||
-      ('隐藏列 '+([...compactCols,...fullCols].find(c=>c[0]===k)?.[1]||k));
+      (info.id===T108_UNIFIED_SOURCE_ID&&k===T108_SOURCE_TARGET_PAIR?'旧版时延组合':
+        '隐藏列 '+([...compactCols,...fullCols].find(c=>c[0]===k)?.[1]||k));
     const b=document.createElement('button');
     b.type='button';b.className='t108-chip';b.dataset.t108Remove=k;
     b.title=b.textContent=label+'：'+t108RuleSummary(info,k,filters[k])+' ×';

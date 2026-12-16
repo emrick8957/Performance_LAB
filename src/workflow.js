@@ -179,7 +179,7 @@ function step1(){
      <table ${unified?'data-t108-compact class="case-pick-table"':''} aria-label="选择用例"><thead><tr>
        ${th('选择')}${th('标准用例')}${methods}${lengths}
        ${th(PREFIX_LABEL).replace('<th ','<th data-t108-field="designPrefix" ')}
-       ${th(unified?'TTFT(s) / TPOT(ms)':'N / C / R')}
+       ${unified?'<th data-t108-field="ttft">TTFT(s)</th><th data-t108-field="tpot">TPOT(ms)</th>':th('N / C / R')}
      </tr></thead><tbody>${rows.map(row=>sourceCaseRow(row,chosen.has(row.id),unified)).join('')}</tbody></table>
    </div>`;
 }
@@ -189,12 +189,23 @@ function sourceCaseRow(row,checked,unified){
  const method=unified?`<td>${esc(phase)}</td><td ${t108CellValue(wl)}>
    <b>${esc(wl)}</b>${retired?' · 历史':''}${load?.['名称']?`<div class="muted wl-name" title="${esc(load['名称'])}">${esc(load['名称'])}</div>`:''}
    </td><td class="wl-tag-cell" ${t108CellValue(workloadTags(wl))}>${wlChips(wl)}</td>`:`<td>${esc(phase)}</td>`;
- const targets=unified?(wl==='W07'&&phase!=='纯D'&&ttft==null?'待标定':fmt(ttft))+' / '+fmt(tpot):fmt(n)+' / '+fmt(c)+' / '+fmt(r);
- return `<tr ${unified?wlSourceRow(row):''}><td><label class="inline-check">
+ let targetCells, legacyFilterValue='';
+ if(unified){
+   const ttftText=wl==='W07'&&phase!=='纯D'&&ttft==null?'待标定':fmt(ttft);
+   const tpotText=fmt(tpot);
+   targetCells=`<td ${t108CellValue(ttft??null)}>${esc(ttftText)}</td><td ${t108CellValue(tpot??null)}>${esc(tpotText)}</td>`;
+   if(Object.hasOwn(t108Rules(T108_UNIFIED_SOURCE_ID),T108_SOURCE_TARGET_PAIR)){
+     const pair={[T108_SOURCE_TARGET_PAIR]:ttftText+' / '+tpotText};
+     legacyFilterValue=` data-t108-record="${esc(JSON.stringify(pair))}"`;
+   }
+ }else{
+   targetCells=`<td>${fmt(n)} / ${fmt(c)} / ${fmt(r)}</td>`;
+ }
+ return `<tr ${unified?wlSourceRow(row):''}${legacyFilterValue}><td><label class="inline-check">
      <input type="checkbox" data-v6c="source" data-key="${esc(id)}" aria-label="选择 ${esc(id)}" ${checked?'checked':''}></label></td>
    <td><b>${esc(id)}</b>${src?`<span class="muted">${esc(src)}</span>`:''}</td>${method}
    <td class="source-length">${wl==='W07'?'动态最长':fmt(il,0)} / ${fmt(ol,0)}</td>
-   <td>${showPrefixRatio(row.prefix_ratio,phase)}</td><td>${targets}</td></tr>`;
+   <td>${showPrefixRatio(row.prefix_ratio,phase)}</td>${targetCells}</tr>`;
 }
 function step2(){return section('模型信息',`<div class="formgrid">${configDraftField('model')}${configDraftField('quant','请选择数据格式')}${field('模型权重 / revision','weights','text','权重版本或哈希（选填）')}${field('Tokenizer / revision','tokenizer','text','用于输入长度、模板一致性验证')}</div>`)+section('设备与资源',`<div class="formgrid">${configDraftField('device')}${field('总卡数','cards','number')}${field('P卡数','pcards','number')}${field('D卡数','dcards','number')}</div>`)+note('请核对所选模型、设备和量化是否符合本次实际环境。','warning')}
 function step3(){return `<div class="formgrid">${configDraftField('version')}${field('镜像 / build标识','build')}${configDraftField('cann')}${configDraftField('driver')}${configDraftField('firmware')}${field('最大上下文Token','context','number')}${configDraftField('product_combination','按实际物理组合填写')}${configDraftField('deploy')}${field('P实例数','p','number')}${field('D实例数','d','number')}${field('并行策略','parallel','text','P/D独立策略原样登记')}${field('特性开关 / 调度配置','features','text','填写实际启用的特性和参数')}${field('配置备注','notes')}</div>${note('可先保存设计，执行前请核对实际环境。')}`}

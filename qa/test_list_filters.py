@@ -17,7 +17,10 @@ from test_workload_catalog import (
 
 STORAGE = "performance-lab-v06-20261205"
 OLD_PREFS = STORAGE + "-table-preferences-v1"
-CURRENT_PREFS = STORAGE + "-table-preferences-v2"
+PREVIOUS_PREFS = STORAGE + "-table-preferences-v2"
+CURRENT_PREFS = STORAGE + "-table-preferences-v3"
+UNIFIED_SOURCE_ID = "design|1|Unified|standard-source"
+TARGET_PAIR = "TTFT(s) / TPOT(ms)"
 SOURCE = '[data-scroll-key="standard-source"]'
 LOADS = '#load-directory'
 POINTS = '#case-points'
@@ -122,6 +125,101 @@ def check_catalog(page, shot):
     print("PASS directory tags, K/Token, folding, column widths, exact related-case scope and identical complete export",flush=True)
 
 
+def visible_source_ids(page):
+    return set(page.locator(SOURCE+' [data-v6c="source"]:visible').evaluate_all(
+        "inputs=>inputs.map(el=>el.dataset.key)"
+    ))
+
+
+def filter_target(page, field, low, high):
+    menu=column_filter(page,SOURCE,field)
+    assert menu.get_by_label("下界").get_attribute("type")=="number"
+    menu.get_by_label("下界").fill(low)
+    menu.get_by_label("上界").fill(high)
+    apply_filter(menu)
+
+
+def target_width(page, field):
+    return page.locator(SOURCE+f' th[data-t108-field="{field}"]').bounding_box()["width"]
+
+
+def drag_target_width(page, field, pixels):
+    grip=page.locator(SOURCE+f' [data-t108-resize="{field}"]')
+    grip.scroll_into_view_if_needed()
+    box=grip.bounding_box()
+    x=box["x"]+box["width"]/2
+    y=box["y"]+box["height"]/2
+    page.mouse.move(x,y)
+    page.mouse.down()
+    page.mouse.move(x+pixels,y,steps=6)
+    page.mouse.up()
+
+
+def check_latency_columns(page, shot):
+    table=page.locator(SOURCE + " table")
+    expect(table.locator('th[data-t108-field="ttft"]')).to_have_text("TTFT(s)")
+    expect(table.locator('th[data-t108-field="tpot"]')).to_have_text("TPOT(ms)")
+    assert table.locator('th').all_text_contents()[-2:]==["TTFT(s)","TPOT(ms)"]
+    for case_id,values,raw in [
+        ("C01",["1","20"],[1,20]), ("C02",["1","50"],[1,50]),
+        ("P01",["1","—"],[1,None]), ("D01",["—","20"],[None,20]),
+        ("C13",["待标定","20"],[None,20]),
+    ]:
+        row=table.locator('tbody tr').filter(has=page.locator(f'[data-v6c="source"][data-key="{case_id}"]'))
+        assert row.locator("td").all_text_contents()[-2:]==values
+        assert row.locator("td").evaluate_all(
+            "cells=>cells.slice(-2).map(td=>JSON.parse(td.dataset.t108Value))"
+        )==raw
+    table.locator('[data-t108-filter="tpot"]').scroll_into_view_if_needed()
+    shot("05-Step01-TTFT-TPOT分列")
+
+    before=page.evaluate("JSON.stringify(W)")
+    filter_target(page,"ttft","0.5","1")
+    assert {"C01","C02","P01"} <= visible_source_ids(page)
+    assert not {"C03","D01","C13"} & visible_source_ids(page)
+    filter_target(page,"tpot","20","20")
+    assert visible_source_ids(page)=={"C01"}
+    menu=column_filter(page,SOURCE,"ttft")
+    expect(menu.get_by_label("下界")).to_have_value("0.5")
+    menu.get_by_role("button",name="清除本字段").click()
+    assert {"C01","D01","C13"} <= visible_source_ids(page)
+    assert not {"C02","P01"} & visible_source_ids(page)
+    filter_target(page,"tpot","0","0")
+    assert not visible_source_ids(page)
+    menu=column_filter(page,SOURCE,"tpot")
+    menu.get_by_label("下界").fill("")
+    menu.get_by_label("上界").fill("")
+    menu.get_by_label("空值条件").select_option("empty")
+    apply_filter(menu)
+    assert {"P01","P07"} <= visible_source_ids(page)
+    assert "D01" not in visible_source_ids(page)
+    page.locator("[data-t108-clear]").click()
+    assert page.evaluate("JSON.stringify(W)")==before
+
+    original_tpot=target_width(page,"tpot")
+    original_ttft=target_width(page,"ttft")
+    drag_target_width(page,"ttft",32)
+    new_ttft=target_width(page,"ttft")
+    assert new_ttft >= original_ttft+29
+    assert abs(target_width(page,"tpot")-original_tpot)<=2
+    drag_target_width(page,"tpot",28)
+    new_tpot=target_width(page,"tpot")
+    assert new_tpot >= original_tpot+25
+    assert abs(target_width(page,"ttft")-new_ttft)<=2
+    filter_target(page,"tpot","50","50")
+    page.reload()
+    go(page,"design")
+    assert "C02" in visible_source_ids(page) and "C01" not in visible_source_ids(page)
+    assert abs(target_width(page,"ttft")-new_ttft)<=2
+    assert abs(target_width(page,"tpot")-new_tpot)<=2
+    page.locator("[data-t108-widthreset]").click()
+    assert UNIFIED_SOURCE_ID not in page.evaluate("PL108.preferences.widths")
+    assert "C02" in visible_source_ids(page) and "C01" not in visible_source_ids(page)
+    page.locator("[data-t108-clear]").click()
+    assert page.evaluate("W.selected")==[]
+    print("PASS separate target values and status, numeric ranges, empty and zero, pointer resize, reload and restore",flush=True)
+
+
 def check_design(page, shot):
     go(page,"design")
     assert page.evaluate("W.selected")==[]
@@ -134,6 +232,7 @@ def check_design(page, shot):
     assert page.evaluate("W.selected.length")>0
     wizard(page,"pick-suite","Unified")
     assert page.evaluate("W.selected")==[]
+    check_latency_columns(page,shot)
     choose_cases(page,"C03","C11")
     before=page.evaluate("JSON.stringify(W)")
     select_menu(page,SOURCE,"workloadTags","前缀复用场景")
@@ -193,7 +292,7 @@ def check_suites(page, shot):
 def check_old_preferences(browser, base):
     points_old="cases|标准评价点 · 26 / 26|0"
     points_scoped="cases|标准评价点 · 5 / 31|0"
-    source="design|1|Unified|standard-source"
+    source=UNIFIED_SOURCE_ID
     prefs=dict(filters={
         points_old: {"基础负载":dict(kind="multi",values=["W02"])},
         points_scoped: {"测试方式":dict(kind="multi",values=["纯P"])},
@@ -230,7 +329,49 @@ def check_old_preferences(browser, base):
     print("PASS isolated preference keys, one-time migration, scoped filter recovery and saved widths",flush=True)
 
 
-def main(screens):
+def check_previous_target_preferences(browser, base, previous):
+    # A pair such as 1/20 or 4/50 is more specific than two independent lists.
+    old_prefs=dict(filters={UNIFIED_SOURCE_ID:{
+        TARGET_PAIR:dict(kind="multi",values=["1 / 20","4 / 50"])
+    }},widths={UNIFIED_SOURCE_ID:{TARGET_PAIR:220,"workloadId":146}})
+    with browser.new_context(viewport={"width":1085,"height":850}) as context:
+        set_prefill(context,{STORAGE:fixture(),PREVIOUS_PREFS:old_prefs})
+        page=context.new_page()
+        page.goto(base+"/?view=design")
+        old_bytes=page.evaluate("key=>localStorage.getItem(key)",PREVIOUS_PREFS)
+        assert visible_source_ids(page)=={"C01","C04"}
+        assert page.evaluate("id=>PL108.preferences.widths[id]",UNIFIED_SOURCE_ID)=={"workloadId":146}
+        legacy_chip=page.locator(f'[data-t108-remove="{TARGET_PAIR}"]')
+        expect(legacy_chip).to_contain_text("旧版时延组合")
+        filter_target(page,"ttft","1","1")
+        assert visible_source_ids(page)=={"C01"}
+        legacy_chip.click()
+        assert {"C01","C02","P01"} <= visible_source_ids(page)
+        assert "C04" not in visible_source_ids(page)
+        page.reload()
+        assert "C02" in visible_source_ids(page)
+        assert page.evaluate("key=>localStorage.getItem(key)",PREVIOUS_PREFS)==old_bytes
+        if previous:
+            older=context.new_page()
+            older.route("**/previous.html*",lambda route:route.fulfill(
+                path=previous/"index.html",content_type="text/html"
+            ))
+            older.goto(base+"/previous.html?view=design")
+            assert visible_source_ids(older)=={"C01","C04"}
+            expect(older.locator(SOURCE+f' [data-t108-filter="{TARGET_PAIR}"]')).to_have_attribute("aria-pressed","true")
+            older.locator(f'[data-t108-remove="{TARGET_PAIR}"]').click()
+            assert len(visible_source_ids(older))>2
+            page.reload()
+            assert "C04" not in visible_source_ids(page)
+            assert "C02" in visible_source_ids(page)
+        page.locator("[data-t108-clear]").click()
+        page.reload()
+        assert legacy_chip.count()==0
+        assert {"C01","C02","C03","C04"} <= visible_source_ids(page)
+    print("PASS exact legacy pairs, independent preference keys, other widths and clearing without resurrection",flush=True)
+
+
+def main(screens, previous=None):
     if screens:
         screens.mkdir(parents=True,exist_ok=True)
     server=ThreadingHTTPServer(("127.0.0.1",0),partial(QuietFiles,directory=str(ROOT/"dist")))
@@ -260,10 +401,13 @@ def main(screens):
                         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),(view,width)
                 assert not issues,issues
             check_old_preferences(browser,base)
+            check_previous_target_preferences(browser,base,previous)
     print("PASS frozen catalog and suites unchanged, four viewport widths, no browser errors",flush=True)
 
 
 if __name__=="__main__":
     args=argparse.ArgumentParser()
     args.add_argument("--screens",type=Path)
-    main(args.parse_args().screens)
+    args.add_argument("--previous",type=Path,help="Directory with the previous HTML build")
+    parsed=args.parse_args()
+    main(parsed.screens,parsed.previous)
