@@ -6,7 +6,7 @@ function renderCases(){
  const rows=displayPoints(cases,workloadKey);
  return head('标准用例库','按基础负载查看不同测试阶段和 SLO 的标准评价点。',button('导出'+cases.length+'个评价点','export-cases'))
   +renderLoadDirectory(workloads,cases)+`<section class="panel" id="case-points">
-   ${t108Toolbar('标准评价点')}<div class="tablewrap point-list-wrap">
+   ${t108Toolbar('标准评价点',t108PointRecoveryButton())}<div class="tablewrap point-list-wrap">
     <table data-t108-id="${T108_POINTS_ID}" data-t108-compact aria-label="标准评价点"><thead><tr>
      <th data-t108-field="caseId">Case ID</th><th data-t108-field="workloadId">基础负载</th>
      <th data-t108-field="phase">测试方式</th><th data-t108-field="priority">优先级</th>

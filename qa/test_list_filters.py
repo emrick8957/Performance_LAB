@@ -16,6 +16,8 @@ from test_workload_catalog import (
 
 
 STORAGE = "performance-lab-v06-20261205"
+OLD_PREFS = STORAGE + "-table-preferences-v1"
+CURRENT_PREFS = STORAGE + "-table-preferences-v2"
 SOURCE = '[data-scroll-key="standard-source"]'
 LOADS = '#load-directory'
 POINTS = '#case-points'
@@ -189,23 +191,43 @@ def check_suites(page, shot):
 
 
 def check_old_preferences(browser, base):
-    points_old="cases|标准评价点 · 31 / 31|0"
+    points_old="cases|标准评价点 · 26 / 26|0"
+    points_scoped="cases|标准评价点 · 5 / 31|0"
     source="design|1|Unified|standard-source"
     prefs=dict(filters={
         points_old: {"基础负载":dict(kind="multi",values=["W02"])},
+        points_scoped: {"测试方式":dict(kind="multi",values=["纯P"])},
         source: {"方式 / 基础负载":dict(kind="text",q="wrong"),"标准用例":dict(kind="multi",values=["C03"])},
-    }, widths={points_old: {"基础负载":121}})
+    }, widths={points_old: {"基础负载":121}, points_scoped: {"基础负载":155,"输入Token":189}})
     with browser.new_context() as context:
-        set_prefill(context,{STORAGE:fixture(),STORAGE+'-table-preferences-v1':prefs})
+        set_prefill(context,{STORAGE:fixture(),OLD_PREFS:prefs})
         page=context.new_page()
         page.goto(base+"/?view=cases")
+        old_bytes=page.evaluate("key=>localStorage.getItem(key)",OLD_PREFS)
+        assert page.evaluate("PL108.key")==CURRENT_PREFS
         assert rows(page,POINTS).count()==5
         assert page.evaluate("PL108.preferences.widths['cases|standard-points'].workloadId")==121
+        assert page.evaluate("PL108.preferences.widths['cases|standard-points'].input")==189
+        page.get_by_role("button",name="恢复旧筛选").click()
+        assert page.get_by_label("基础负载",exact=True).input_value()=="W02"
+        page.get_by_role("button",name="应用旧筛选").click()
+        assert rows(page,POINTS).count()==1
+        assert page.evaluate("PL108.preferences.filters['cases|standard-points'].phase.values")==["纯P"]
         clear_point_filters(page)
+        page.reload()
+        assert rows(page,POINTS).count()==31
         page.goto(base+"/?view=design")
         expect(page.locator('[data-v6c=source]:visible')).to_have_attribute("data-key","C03")
         assert page.evaluate("!Object.hasOwn(PL108.preferences.filters['design|1|Unified|standard-source'],'方式 / 基础负载')")
-    print("PASS old point filter/width migration and removal of only the ambiguous old source column",flush=True)
+        assert page.evaluate("key=>localStorage.getItem(key)",OLD_PREFS)==old_bytes
+        upgrade_state=page.evaluate("key=>localStorage.getItem(key)",CURRENT_PREFS)
+        previous=context.new_page()
+        previous.goto(base+"/?view=cases")
+        previous.evaluate("key=>localStorage.setItem(key,JSON.stringify({filters:{},widths:{}}))",OLD_PREFS)
+        page.reload()
+        expect(page.locator('[data-v6c=source]:visible')).to_have_attribute("data-key","C03")
+        assert page.evaluate("key=>localStorage.getItem(key)",CURRENT_PREFS)==upgrade_state
+    print("PASS isolated preference keys, one-time migration, scoped filter recovery and saved widths",flush=True)
 
 
 def main(screens):

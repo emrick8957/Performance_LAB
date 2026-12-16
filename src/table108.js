@@ -1,9 +1,16 @@
 // V1.0.8 — shared table UI, stable field identifiers and independent view preferences.
 // Core invariants: never mutate a performance fact or config to filter/resize; never
 // include an invisible row in a bulk mutation; raw metrics before pagination/export.
-const T108_KEY=STORAGE+'-table-preferences-v1';
+const T108_LEGACY_KEY=STORAGE+'-table-preferences-v1';
+const T108_KEY=STORAGE+'-table-preferences-v2';
 const T108_POINTS_ID='cases|standard-points';
 const T108_LOADS_ID='cases|load-directory';
+const T108_OLD_POINTS=/^cases\|标准评价点 · (\d+) \/ (\d+)\|0$/;
+const T108_POINT_ALIASES={
+ 'Case ID':'caseId','基础负载':'workloadId','测试方式':'phase','优先级':'priority',
+ '输入Token':'input','输出目标':'output','TTFT(s)':'ttft','TPOT(ms)':'tpot',
+ 'designPrefix':'designPrefix','执行机制':'执行机制','详情':'详情'
+};
 
 function t108CellValue(value){return `data-t108-value="${esc(JSON.stringify(value))}"`;}
 function t108Toolbar(title,actions='',selection=''){
@@ -13,10 +20,51 @@ function t108Toolbar(title,actions='',selection=''){
      <button type="button" data-t108-clear hidden>清除筛选</button>${actions}</div>
  </div>`;
 }
-let t108Prefs={filters:{},widths:{}};
-function t108Read(){try{const x=JSON.parse(localStorage.getItem(T108_KEY)||'{}');if(x&&typeof x==='object'){
-    const filters=x.filters&&typeof x.filters==='object'?x.filters:{};
-    const widths=x.widths&&typeof x.widths==='object'?x.widths:{};
+function t108Object(value){return value&&typeof value==='object'&&!Array.isArray(value)?value:{};}
+function t108ReadJson(raw){
+ try{return t108Object(JSON.parse(raw));}catch(_){return {};}
+}
+function t108PrefShape(value={}){
+ return {filters:t108Object(value.filters),widths:t108Object(value.widths),
+   pointPresets:Array.isArray(value.pointPresets)?value.pointPresets:[]};
+}
+
+function t108MapPointFields(fields){
+ return Object.fromEntries(Object.entries(t108Object(fields))
+   .filter(([key])=>Object.hasOwn(T108_POINT_ALIASES,key))
+   .map(([key,value])=>[T108_POINT_ALIASES[key],value]));
+}
+
+function t108MigratePointPrefs(prefs){
+ const {filters,widths,pointPresets}=prefs;
+ const fullRules={},fullWidths={},scopedWidths={};
+ for(const [key,rules] of Object.entries(filters)){
+   const match=T108_OLD_POINTS.exec(key);
+   if(!match)continue;
+   const [,shown,total]=match,mapped=t108MapPointFields(rules);
+   if(shown===total)Object.assign(fullRules,mapped);
+   else if(Object.keys(mapped).length)pointPresets.push({shown:Number(shown),total:Number(total),rules:mapped});
+   delete filters[key];
+ }
+ for(const [key,columns] of Object.entries(widths)){
+   const match=T108_OLD_POINTS.exec(key);
+   if(!match)continue;
+   const [,shown,total]=match;
+   Object.assign(shown===total?fullWidths:scopedWidths,t108MapPointFields(columns));
+   delete widths[key];
+ }
+ const rules={...fullRules,...filters[T108_POINTS_ID]};
+ const columns={...scopedWidths,...fullWidths,...widths[T108_POINTS_ID]};
+ if(Object.keys(rules).length)filters[T108_POINTS_ID]=rules;
+ if(Object.keys(columns).length)widths[T108_POINTS_ID]=columns;
+}
+
+function t108Read(){
+ try{
+    const current=localStorage.getItem(T108_KEY);
+    if(current!==null)return t108PrefShape(t108ReadJson(current));
+    const migrated=t108PrefShape(t108ReadJson(localStorage.getItem(T108_LEGACY_KEY)));
+    const {filters,widths}=migrated;
     for(const prefs of [filters,widths]){
       const design=prefs['design|1|Unified|standard-source'];
       if(!design)continue;
@@ -39,9 +87,13 @@ function t108Read(){try{const x=JSON.parse(localStorage.getItem(T108_KEY)||'{}')
         delete rules['公共前缀比例(%)'];
       }
     }
-    return {filters,widths};
-  }}catch(_){}return {filters:{},widths:{}};}
-t108Prefs=t108Read();
+    t108MigratePointPrefs(migrated);
+    // Store even an empty migration. Subsequent writes by an older page stay in its key.
+    try{localStorage.setItem(T108_KEY,JSON.stringify(migrated));}catch(_){}
+    return migrated;
+ }catch(_){return t108PrefShape();}
+}
+let t108Prefs=t108Read();
 function t108Save(){try{localStorage.setItem(T108_KEY,JSON.stringify(t108Prefs));return true;}catch(_){return false;}}
 const t108Missing=v=>v==null||['','—','-','不适用','待绑定','未采集','N/A','NA'].includes(String(v).trim());
 function t108Num(v){if(t108Missing(v))return null;const x=String(v).trim().replace(/,/g,'').replace(/%$/,'').replace(/\s*卡$/,'');return /^[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?$/i.test(x)&&Number.isFinite(Number(x))?Number(x):null;}
@@ -127,30 +179,53 @@ function t108Attach(t,root,ordinal){t108AddRemarks(t);const h=t.tHead.rows[0];le
    info.bar=toolbar;
  }else if(!toolbar?.classList.contains('t108-bar')||toolbar?.dataset.t108Bar!==id){let bar=document.createElement('div');bar.className='t108-bar';bar.dataset.t108Bar=id;bar.innerHTML='<span class="t108-count"></span><span class="t108-chips"></span><button type="button" data-t108-clear>清除列筛选</button><button type="button" data-t108-widthreset>恢复列宽</button>';if(!info.filterable)bar.querySelector('[data-t108-clear]').hidden=true;wrap.before(bar);info.bar=bar;}else info.bar=wrap.previousElementSibling;
  // Widths must survive changes in visible fields; measure original natural layout before applying colgroup.
- if(id===T108_POINTS_ID)t108MigratePoints(info);
  if(t.getBoundingClientRect().width>0)t108ApplyWidths(info);t108FilterRows(info);
 }
-function t108MigratePoints(info){
- const legacy='cases|标准评价点 · '+info.rows.length+' / '+info.rows.length+'|0';
- const aliases={'Case ID':'caseId','基础负载':'workloadId','测试方式':'phase','优先级':'priority','输入Token':'input','输出目标':'output','TTFT(s)':'ttft','TPOT(ms)':'tpot'};
- let migrated=false;
- for(const prefs of [t108Prefs.filters,t108Prefs.widths]){
-   if(!Object.hasOwn(prefs,legacy))continue;
-   if(!Object.hasOwn(prefs,info.id)){
-     prefs[info.id]=Object.fromEntries(Object.entries(prefs[legacy]).map(([key,value])=>[aliases[key]||key,value]));
-   }
-   delete prefs[legacy];
-   migrated=true;
- }
- if(migrated)t108Save();
-}
-function t108FilterRelatedCases(id){
- t108Prefs.filters[T108_POINTS_ID]={workloadId:{kind:'multi',values:[id]}};
+function t108SetPointRules(rules){
+ t108Prefs.filters[T108_POINTS_ID]=rules;
  t108Save();
  render();
  const wrap=$('case-points')?.querySelector('.tablewrap');
  if(wrap){wrap.scrollTop=0;wrap.scrollLeft=0;}
  $('case-points')?.scrollIntoView({block:'nearest'});
+}
+function t108FilterRelatedCases(id){
+ t108SetPointRules({workloadId:{kind:'multi',values:[id]}});
+}
+function t108PointRecoveryButton(){
+ return t108Prefs.pointPresets.length?'<button type="button" data-t108-point-recovery>恢复旧筛选</button>':'';
+}
+function t108PointRecovery(){
+ const table=t108TableSet.get(T108_POINTS_ID);
+ const preferred=t108Rules(T108_POINTS_ID).workloadId?.values;
+ const loads=displayWorkloads().filter(w=>!workloadCatalogView().disabled.has(workloadKey(w)));
+ const options=loads.map(w=>{
+   const key=workloadKey(w),selected=preferred?.length===1&&preferred[0]===key;
+   return `<option value="${esc(key)}" ${selected?'selected':''}>${esc(key+' · '+w['名称'])}</option>`;
+ });
+ const presets=t108Prefs.pointPresets.map((preset,index)=>{
+   const label=Object.entries(preset.rules).map(([key,rule])=>{
+     const field=table?.fields.find(f=>f.key===key);
+     return (field?.label||key)+' '+t108RuleSummary(table,key,rule);
+   }).join('，');
+   return `<option value="${index}">${esc(label+'（旧列表 '+preset.shown+' / '+preset.total+'）')}</option>`;
+ });
+ openDrawer('恢复旧筛选','选择本次要应用条件的基础负载。',`
+   <div class="field"><label for="t108-recover-load">基础负载</label>
+     <select id="t108-recover-load"><option value="">请选择</option>${options.join('')}</select></div>
+   <div class="field"><label for="t108-recover-rules">旧版列条件</label>
+     <select id="t108-recover-rules">${presets.join('')}</select></div>`,
+   '<button data-action="close-drawer">取消</button><button class="primary" data-t108-point-apply>应用旧筛选</button>');
+}
+function t108ApplyPointRecovery(){
+ const id=$('t108-recover-load')?.value;
+ const preset=t108Prefs.pointPresets[Number($('t108-recover-rules')?.value)];
+ if(!id||!preset||!catalogCases().some(c=>workloadKey(c)===id)){
+   toast('请选择可用的基础负载与旧版列条件');return;
+ }
+ if(!t108Matches(id,preset.rules.workloadId)){toast('该筛选设有其他负载条件，请核对');return;}
+ closeDrawer();
+ t108SetPointRules({...preset.rules,workloadId:{kind:'multi',values:[id]}});
 }
 function t108RuleSummary(info,key,f){
   if(t108LengthField(info,key))return t108LengthSummary(f);
@@ -364,6 +439,8 @@ function t108SaveRemark(id){const s=suiteOf(id),e=$('t108-remark-value');if(!s||
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b){if(t108Menu&&!t108Menu.node.contains(e.target)&&!e.target.closest('.t108-resize'))t108CloseMenu();return;}
  const stop=()=>{e.preventDefault();e.stopImmediatePropagation();};
+ if(b.hasAttribute('data-t108-point-recovery')){stop();t108PointRecovery();return;}
+ if(b.hasAttribute('data-t108-point-apply')){stop();t108ApplyPointRecovery();return;}
  if(b.dataset.t108Filter!==undefined){stop();const i=t108Contexts.get(b.closest('table')),f=i?.fields.find(x=>x.key===b.dataset.t108Filter);if(i&&f)t108MenuOpen(i,f,b);return;}
  if(b.hasAttribute('data-t108-clear')||b.hasAttribute('data-t108-widthreset')||b.hasAttribute('data-t108-remove')){stop();const i=t108LookupBar(b);if(!i)return;if(b.hasAttribute('data-t108-widthreset'))t108RestoreWidth(i);else if(b.hasAttribute('data-t108-remove'))t108ApplyRule(i,b.dataset.t108Remove,null);else{delete t108Prefs.filters[i.id];t108Save();t108CloseMenu();if(i.root.id==='drawerbody')t108FilterRows(i);else{if(i.controlled==='work')dual.page=1;if(i.id==='baseline-query')B7.page=1;if(i.id==='baseline-compare')B7.cmpPage=1;render();}}return;}
  if(b.dataset.t108Remark){stop();t108EditRemark(b.dataset.t108Remark);return;}

@@ -22,6 +22,7 @@ if (LAB_SHARED.guest) {
     if (element.matches(readingFields)) return true;
     if (element.matches('[data-t108-filter]') && element.closest('table[data-t108-compact]')) return true;
     if (element.matches('[data-t108-remove]') && element.closest('.t108-compact')) return true;
+    if (element.matches('#case-points [data-t108-point-recovery],#t108-recover-load,#t108-recover-rules,[data-t108-point-apply]')) return true;
     // Length filters operate on the visible projection only, including the empty-state shortcut.
     if (element.closest('.t108-length-pop,.t108-length-empty')) return true;
     if (element.closest('.b7table') && ['input','output','context','seq'].includes(element.dataset.t108Filter)) return true;
