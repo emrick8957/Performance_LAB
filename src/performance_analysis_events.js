@@ -47,7 +47,7 @@ function paTooltip(dot,event) {
   const p=paCache?.points.find(p=>p.id===dot.dataset.paDot), tip=dot.closest('dialog')?.querySelector('.pa-big-tip')||$('pa-tooltip');
   if(!p||!tip)return;
   const m=dot.dataset.paMetric,r=dot.getBoundingClientRect(),near=paNearby(dot);
-  tip.textContent=[p.model+' · '+p.device+' · '+p.version, p.path+' · '+p.runId+' · '+p.source,
+  tip.textContent=['工况 '+dot.dataset.paNumber+' · '+p.model+' · '+p.device+' · '+p.version, p.path+' · '+p.runId+' · '+p.source,
     '输入 / 输出 '+p.input+' / '+p.output+' · 前缀 '+showPrefixRatio(p.prefix,p.phase),
     '请求数 / 最大并发 '+paFmt(p.n)+' / '+paFmt(p.c)+' · 请求速率 / 前缀数量 '+paFmt(p.rate)+' / '+(p.g??'—'),
     PA.metrics[m][0]+' '+paFmt(paDisplay(m,p[m]),4)+' '+paUnit(m),near.length>1?'邻近 '+near.length+' 点，点击选择 Run':''].filter(Boolean).join('\n');

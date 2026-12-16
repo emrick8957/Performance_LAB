@@ -11,23 +11,21 @@ const paPlots=(()=>{
   const shapes=['M0 -4.5A4.5 4.5 0 1 0 0 4.5A4.5 4.5 0 1 0 0 -4.5',
     'M0 -5L5 0L0 5L-5 0Z','M0 -5L5 4H-5Z','M-4 -4H4V4H-4Z',
     'M-5 -4H5L0 5Z','M-2 -5H2V-2H5V2H2V5H-2V2H-5V-2H-2Z'];
-  // Keep selected groups recognizable as other curves are filtered or added.
+  const lineStyles=[
+    {border:'solid',dash:''}, {border:'dashed',dash:'8 4'}, {border:'dotted',dash:'2 4'},
+  ];
+  // Keep the assignment for the current analysis even when a group is hidden or unchecked.
   function assignStyles(){
-    const old=state().styles,styles=new Map(),used=new Set();
-    for(const {group:g} of paActive)if(old.has(g.key)){
-      styles.set(g.key,old.get(g.key));
-      used.add(old.get(g.key));
+    const styles=state().styles;
+    for(const {group} of paActive){
+      if(!styles.has(group.key))styles.set(group.key,styles.size);
     }
-    let next=0;
-    for(const {group:g} of paActive)if(!styles.has(g.key)){
-      while(used.has(next))next++;
-      styles.set(g.key,next++);
-    }
-    state().styles=styles;
   }
   const slot=i=>state().styles.get(paActive[i].group.key);
+  const number=i=>'#'+String(slot(i)+1).padStart(2,'0');
   const color=i=>palette[slot(i)%palette.length];
   const shape=i=>(slot(i)%palette.length+Math.floor(slot(i)/palette.length))%shapes.length;
+  const lineStyle=i=>lineStyles[Math.floor(slot(i)/(palette.length*shapes.length))%lineStyles.length];
   const key=i=>'<span class="pa-symbol" aria-hidden="true" style="color:'+color(i)+'">'+symbols[shape(i)]+'</span>';
   const state=()=>paState.plots;
   const selected=()=>paActive.findIndex(a=>a.group.key===state().highlight);
@@ -66,14 +64,17 @@ const paPlots=(()=>{
       const a=paActive[i],label=paGroupName(a.group);
       // Fall back to the existing permission-aware disambiguation for similar loads.
       const description=counts.get(identities[i])>1?label:info[i];
-      const button='<button type="button" data-pa-key="'+i+'" data-curve="'+i+'" '+paRead+
-        ' aria-pressed="'+(i===locked)+'" title="'+paAttr(e.model+' · '+label)+'">'+key(i)+
+      const code=number(i);
+      const button='<button type="button" data-pa-key="'+i+'" data-curve="'+i+'" data-pa-number="'+code+'" '+paRead+
+        ' aria-pressed="'+(i===locked)+'" title="'+paAttr('工况 '+code+' · '+e.model+' · '+label)+'">'+
+        '<span class="pa-key-sample"><b class="pa-key-number">'+code+'</b>'+
+        '<span class="pa-key-line" aria-hidden="true" style="color:'+color(i)+';border-top-style:'+lineStyle(i).border+'"></span>'+key(i)+'</span>'+
         '<span class="pa-name"><strong>'+esc(e.model)+'</strong><span>'+esc(e.version)+'</span><small>'+esc(description)+'</small></span></button>';
       if(!details)return button;
       return [button,paFmt(a.peaks[0]?.rep.qps,4),a.peaks.map(l=>paAxisValue(l.x)).join('、')||'—',
         a.levels.length===1?'单档':esc(paRange(a.drop))];
     });
-    return '<div class="pa-key-head"><b>工况图例</b><small>颜色和点形区分工况</small><small>'+
+    return '<div class="pa-key-head"><b>工况图例</b><small>编号对应四张图</small><small>'+
       esc(common.map(k=>entries[0][k]).join(' · '))+'</small><span class="spacer"></span>'+
       '<small data-pa-hint>点击图例突出对应工况</small><button data-pa-unlock '+paRead+'>取消突出</button>'+
       '<button data-pa-peaks '+paRead+' aria-expanded="'+details+'">'+(details?'精简图例 ▴':'峰值明细 ▾')+'</button></div>'+
@@ -257,30 +258,43 @@ const paPlots=(()=>{
       const z=metric==='qps'?a.yieldAt:metric==='ttft90'?a.delayAt:null;
       if(!z)continue;
       const text=(metric==='qps'?'收益递减':'时延劣化')+'候选 '+paRange(z);
-      const title=paGroupName(a.group)+' · '+text;
+      const title=number(i)+' · '+paGroupName(a.group)+' · '+text;
       bands.push('<rect data-curve="'+i+'" data-pa-band="'+metric+'" x="'+X(z.x)+'" y="14" width="'+
         (X(z.y)-X(z.x))+'" height="'+height+'" fill="'+color(i)+'" opacity=".1"><title>'+esc(title)+'</title></rect>');
-      if(paState.labels)labels.push('<span data-curve="'+i+'" title="'+paAttr(title)+'" style="color:'+color(i)+'">'+key(i)+esc(text)+'</span>');
+      if(paState.labels)labels.push('<span data-curve="'+i+'" title="'+paAttr(title)+'" style="color:'+color(i)+'">'+key(i)+number(i)+' · '+esc(text)+'</span>');
     }
     if(paState.labels&&metric==='qps'&&paActive.some(a=>a.peaks.length))labels.push('<span>◎ 组内峰值</span>');
     return {guides:guides.join(''),bands:bands.join(''),labels:labels.join('')};
   }
   function pointLabels(points,width,bottom){
-    if(!paState.labels)return '';
-    const used=[],texts=[],locked=selected();
-    const priority=p=>(p.i===locked?8:0)+(p.peak?4:0)+(p.last?2:0);
-    const candidates=points.filter(p=>p.show).sort((a,b)=>priority(b)-priority(a));
-    // Bound the number of text nodes on dense plots. Every point stays interactive.
+    const used=[],texts=[],locked=selected(),values=paState.labels;
+    const priority=p=>(p.i===locked?16:0)+(p.end?8:0)+(p.peak?4:0);
+    const candidates=points.filter(p=>p.end||(values&&p.show)).sort((a,b)=>priority(b)-priority(a));
+    // Reserve room for curve identifiers before optional numeric annotations.
     for(const p of candidates){
       if(used.length>=Math.ceil(width/30)*5)break;
-      const half=measure(p.text)/2;
-      if(2*half>=width)continue;
-      for(const [dx,dy] of [[0,-15],[0,15],[half+10,0],[-half-10,0],[half+7,-14],[-half-7,-14]]){
-        const x=Math.max(half,Math.min(width-half,p.x+dx)),y=p.y+dy;
-        if(y<7||y>bottom-6||used.some(t=>Math.abs(x-t.x)<half+t.half+4&&Math.abs(y-t.y)<14)||
-           points.some(t=>Math.abs(x-t.x)<half+8&&Math.abs(y-t.y)<13))continue;
-        texts.push('<text class="pa-value" data-curve="'+p.i+'" x="'+x+'" y="'+(y+4)+'" text-anchor="middle" fill="'+color(p.i)+'">'+esc(p.text)+'</text>');
-        used.push({x,y,half});
+      const numbered=p.end||p.i===locked;
+      const labels=numbered?(values?[p.number+' · '+p.text,p.number]:[p.number]):[p.text];
+      for(const text of labels){
+        const half=measure(text)/2;
+        if(2*half>=width)continue;
+        const offsets=[[0,-15],[0,15],[half+10,0],[-half-10,0],[half+7,-14],[-half-7,-14]];
+        let position;
+        for(const [dx,dy] of offsets){
+          const x=Math.max(half,Math.min(width-half,p.x+dx)),y=p.y+dy;
+          if(y<7||y>bottom-6||used.some(t=>Math.abs(x-t.x)<half+t.half+4&&Math.abs(y-t.y)<14)||
+             points.some(t=>Math.abs(x-t.x)<half+8&&Math.abs(y-t.y)<13))continue;
+          position={x,y,half};
+          break;
+        }
+        if(!position&&p.end&&p.i===locked&&text===p.number){
+          position={x:Math.max(half,Math.min(width-half,p.x)),y:Math.max(7,p.y-15),half};
+        }
+        if(!position)continue;
+        const id=numbered?' data-pa-number="'+p.number+'"':'';
+        texts.push('<text class="pa-value" data-curve="'+p.i+'"'+id+' x="'+position.x+'" y="'+(position.y+4)+
+          '" text-anchor="middle" fill="'+color(p.i)+'">'+esc(text)+'</text>');
+        used.push(position);
         break;
       }
     }
@@ -289,23 +303,28 @@ const paPlots=(()=>{
   function series(metric,X,Y,width,bottom){
     const lines=[],dots=[],points=[];
     for(const [i,a] of paActive.entries()){
-      const stroke=color(i),paths=[],marks=[];
-      let previous=null;
+      const code=number(i),stroke=color(i),{dash}=lineStyle(i),paths=[],marks=[];
+      let previous=null,last=null;
       for(const l of a.levels){
         const p=l.rep,v=p?.[metric];
         if(!Number.isFinite(v)){previous=null;continue;}
         const x=X(l.x),y=Y(v),peak=metric==='qps'&&a.peaks.includes(l);
-        const text=paFmt(paDisplay(metric,v)),last=l===a.levels.at(-1);
+        const text=paFmt(paDisplay(metric,v));
         paths.push((previous&&PA.compatibleMetric(previous,p,metric)?'L':'M')+x+' '+y);
         previous=p;
-        points.push({i,x,y,text,peak,last,show:peak||last||(a.levels.length<=16&&!p.simulation)});
-        const hint=[p.model,p.runId,PA.axes[paState.axis],paAxisValue(l.x),PA.metrics[metric][0],text,paUnit(metric)].join(' ');
+        last={i,x,y,text,peak,number:code,show:peak||(a.levels.length<=16&&!p.simulation)};
+        points.push(last);
+        const hint=['工况',code,p.model,p.runId,PA.axes[paState.axis],paAxisValue(l.x),PA.metrics[metric][0],text,paUnit(metric)].join(' ');
         marks.push('<g transform="translate('+x+' '+y+')">'+
           (peak&&paState.labels?'<circle r="7" stroke="'+stroke+'" stroke-width="1.5" fill="none"/>':'')+
           '<path d="'+shapes[shape(i)]+'" stroke="'+(p.simulation?stroke:'white')+'" stroke-width="1.3" fill="'+(p.simulation?'white':stroke)+'"/>'+
-          '<circle data-pa-dot="'+paAttr(p.id)+'" data-pa-metric="'+metric+'" data-level="'+l.x+'" tabindex="0" role="button" aria-label="'+paAttr(hint)+'" r="7" fill="transparent"/></g>');
+          '<circle data-pa-dot="'+paAttr(p.id)+'" data-pa-metric="'+metric+'" data-pa-number="'+code+'" data-level="'+l.x+
+          '" tabindex="0" role="button" aria-label="'+paAttr(hint)+'" r="7" fill="transparent"/></g>');
       }
-      lines.push('<path data-curve="'+i+'" data-pa-series="'+metric+'" d="'+paths.join(' ')+'" fill="none" stroke="'+stroke+'" stroke-width="2"/>');
+      if(last)last.end=true;
+      const dashAttr=dash?' stroke-dasharray="'+dash+'"':'';
+      lines.push('<path data-curve="'+i+'" data-pa-series="'+metric+'" data-pa-number="'+code+'" d="'+paths.join(' ')+
+        '" fill="none" stroke="'+stroke+'" stroke-width="2"'+dashAttr+'/>');
       dots.push('<g data-curve="'+i+'">'+marks.join('')+'</g>');
     }
     return lines.join('')+dots.join('')+pointLabels(points,width,bottom);

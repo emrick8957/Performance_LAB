@@ -27,6 +27,9 @@
 .pa-legend button[data-pa-key] { display:flex; align-items:baseline; gap:8px; color:#15344b; background:white; border:0; border-radius:0; text-align:left; font-size:13px; padding:7px 10px; min-width:0; white-space:normal; }
 .pa-keys button[data-pa-key] { border-top:1px solid #e0eaf1; border-right:1px solid #e0eaf1; }
 .pa-legend button[data-pa-key]:is(:hover,[aria-pressed=true],:focus-visible) { background:#eaf8f8; box-shadow:inset 3px 0 #008391; }
+.pa-key-sample { display:inline-flex; flex:none; align-items:center; gap:4px; }
+.pa-key-number { font-size:12px; font-variant-numeric:tabular-nums; }
+.pa-key-line { width:17px; border-top:2px solid currentColor; }
 .pa-symbol { flex:none; font:15px/1 "Segoe UI Symbol",sans-serif; }
 .pa-name { display:flex; flex:1; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:2px 6px; min-width:0; overflow-wrap:anywhere; }
 .pa-name small { flex-basis:100%; }

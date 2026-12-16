@@ -1,4 +1,4 @@
-"""Isolated performance-analysis regression with two models and closely spaced levels."""
+"""Isolated performance-analysis regression for chart layout and group identifiers."""
 import argparse
 from functools import partial
 from http.server import ThreadingHTTPServer
@@ -223,6 +223,71 @@ def check_views(p, screens):
     print('PASS seven widths, six scale steps, 30/32 and 96/100, no workspace writes')
 
 
+def check_numbered_curves(page):
+    original = page.evaluate('key=>localStorage.getItem(key)', STORAGE)
+    page.evaluate("""() => {
+        const seed=paCache.points[0];
+        paCache.points=Array.from({length:68},(_,i)=>{
+            const model='QA-series-'+String(i).padStart(2,'0');
+            return (i===67?[64]:[32,64]).map(c=>({
+                ...seed, model, id:model+'-'+c, runId:model+'-'+c, c, n:c*4,
+                qps:i+1+c/10, ttft90:(i+1)*100+c, tpot90:i+1+c/10, pertotal:(i+1)*c,
+            }));
+        }).flat();
+        paRefreshGroups();
+    }""")
+    page.locator('#pag-master').check()
+
+    def legend():
+        return page.locator('.pa-legend [data-pa-key]').evaluate_all("""entries=>Object.fromEntries(entries.map(entry=>[
+            entry.querySelector('strong').textContent, [
+                entry.dataset.paNumber, entry.querySelector('.pa-symbol').textContent,
+                entry.querySelector('.pa-key-line').style.color, entry.querySelector('.pa-key-line').style.borderTopStyle
+            ]
+        ]))""")
+
+    original_styles = legend()
+    assert len(original_styles) == 68
+    assert len({values[0] for values in original_styles.values()}) == 68
+    assert len({tuple(values[1:]) for values in original_styles.values()}) == 68
+    by_number = {values[0]: values[1:] for values in original_styles.values()}
+    assert by_number['#01'][:2] == by_number['#49'][:2]
+    assert by_number['#01'][2] == 'solid' and by_number['#49'][2] == 'dashed'
+    dashes = page.locator('.pa-grid [data-pa-series][data-pa-number="#49"]')
+    assert dashes.count() == 4
+    assert dashes.evaluate_all('paths=>paths.every(path=>path.getAttribute("stroke-dasharray")==="8 4")')
+
+    page.click('[data-sort=model]')
+    page.click('[data-sort=model]')
+    assert legend() == original_styles
+    single = 'QA-series-67'
+    number = original_styles[single][0]
+    row = page.locator('#pa-groups-v2 tbody tr').filter(has_text=single)
+    row.locator('[data-check]').uncheck()
+    assert single not in legend()
+    row.locator('[data-check]').check()
+    assert legend() == original_styles
+
+    page.click('[data-pa-column=model]')
+    page.uncheck('#pag-checkopts')
+    page.check('[data-opt="'+single+'"]')
+    page.click('#pag-apply')
+    assert legend() == {single: original_styles[single]}
+    page.locator('.pa-grid [data-pa-zoom=x]').first.press('End')
+    assert page.locator('.pa-grid .pa-value[data-pa-number="'+number+'"]').count() == 4
+    page.locator('.pa-grid [data-pa-open]').last.click()
+    dialog = page.locator('dialog[open]')
+    dot = dialog.locator('[data-pa-dot][data-pa-number="'+number+'"]')
+    dot.focus()
+    expect(dialog.locator('.pa-big-tip')).to_contain_text('工况 '+number)
+    expect(dialog.locator('.pa-value[data-pa-number="'+number+'"]')).to_contain_text(number)
+    dialog.locator('[data-pa-close]').click()
+    page.click('#pag-clear')
+    assert legend() == original_styles
+    assert original == page.evaluate('key=>localStorage.getItem(key)', STORAGE)
+    print('PASS 68 unique chart styles and numbers, stable sorting, filtering, reselection, zoom and single-point labels')
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--screens', type=Path)
@@ -238,6 +303,7 @@ def main():
         p.on('pageerror',lambda exc:errors.append(str(exc)))
         p.goto(base+'/index.html?view=performanceAnalysis')
         check_views(p,args.screens)
+        check_numbered_curves(p)
         assert not errors,errors
         browser.close()
 
