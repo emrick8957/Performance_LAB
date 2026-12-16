@@ -191,11 +191,14 @@ function sourceCaseRow(row,checked,unified){
    </td><td class="wl-tag-cell" ${t108CellValue(workloadTags(wl))}>${wlChips(wl)}</td>`:`<td>${esc(phase)}</td>`;
  let targetCells, legacyFilterValue='';
  if(unified){
-   const ttftText=wl==='W07'&&phase!=='纯D'&&ttft==null?'待标定':fmt(ttft);
-   const tpotText=fmt(tpot);
+   const missingTtft=wl==='W07'&&phase!=='纯D'?'待标定':'—';
+   const ttftText=ttft??missingTtft;
+   const tpotText=tpot??'—';
    targetCells=`<td ${t108CellValue(ttft??null)}>${esc(ttftText)}</td><td ${t108CellValue(tpot??null)}>${esc(tpotText)}</td>`;
    if(Object.hasOwn(t108Rules(T108_UNIFIED_SOURCE_ID),T108_SOURCE_TARGET_PAIR)){
-     const pair={[T108_SOURCE_TARGET_PAIR]:ttftText+' / '+tpotText};
+     // Saved combination filters use the old column's rounded labels.
+     const pairedTtft=ttft==null?missingTtft:fmt(ttft);
+     const pair={[T108_SOURCE_TARGET_PAIR]:pairedTtft+' / '+fmt(tpot)};
      legacyFilterValue=` data-t108-record="${esc(JSON.stringify(pair))}"`;
    }
  }else{

@@ -371,6 +371,45 @@ def check_previous_target_preferences(browser, base, previous):
     print("PASS exact legacy pairs, independent preference keys, other widths and clearing without resurrection",flush=True)
 
 
+def check_latency_precision(browser, base):
+    targets = [("1.234", "C15", "C16"), ("1.23", "C17", "C18"), ("0.004", "C19", "C20")]
+    data = fixture()
+    data["workloadCatalog"]["definitions"] = [
+        dict(id=f"W{index:02d}", revision=1, name=f"TTFT {value} s", conditions="",
+             input=8192, output=1024, prefix_ratio=0, ttft=float(value),
+             phases=["完整PD"], caseIds=[low, high], source_type="USER_INPUT")
+        for index, (value, low, high) in enumerate(targets, 8)
+    ]
+    legacy = {UNIFIED_SOURCE_ID: {TARGET_PAIR: dict(kind="multi", values=["1.23 / 20", "0 / 20"])}}
+    with browser.new_context(viewport={"width":1440,"height":900}) as context:
+        set_prefill(context, {STORAGE:data, PREVIOUS_PREFS:{"filters":legacy}})
+        page = context.new_page()
+        page.goto(base+"/?view=design")
+        original_catalog = page.evaluate("JSON.stringify(DB.workloadCatalog)")
+        assert visible_source_ids(page) == {low for _, low, _ in targets}
+        for value, low, _ in targets:
+            row = page.locator(SOURCE+f' [data-v6c="source"][data-key="{low}"]').locator("xpath=ancestor::tr")
+            assert row.locator("td").all_text_contents()[-2:] == [value, "20"]
+            filter_target(page, "ttft", value, value)
+            assert visible_source_ids(page) == {low}
+            menu = column_filter(page, SOURCE, "ttft")
+            menu.get_by_role("button", name="清除本字段", exact=True).click()
+        filter_target(page, "ttft", "0.004", "0.004")
+        page.reload()
+        assert visible_source_ids(page) == {"C19"}
+        page.locator(f'[data-t108-remove="{TARGET_PAIR}"]').click()
+        assert visible_source_ids(page) == {"C19", "C20"}
+        filter_target(page, "ttft", "0", "0")
+        assert not visible_source_ids(page)
+        filter_target(page, "ttft", "0.004", "0.004")
+        choose_cases(page, "C19")
+        for _ in range(4):
+            wizard(page, "next")
+        assert page.evaluate("W.step===5 && W.rows.length===1 && W.rows[0].ttft===0.004")
+        assert page.evaluate("JSON.stringify(DB.workloadCatalog)") == original_catalog
+    print("PASS exact TTFT display and ranges, rounded legacy pairs and generated target",flush=True)
+
+
 def main(screens, previous=None):
     if screens:
         screens.mkdir(parents=True,exist_ok=True)
@@ -402,6 +441,7 @@ def main(screens, previous=None):
                 assert not issues,issues
             check_old_preferences(browser,base)
             check_previous_target_preferences(browser,base,previous)
+            check_latency_precision(browser,base)
     print("PASS frozen catalog and suites unchanged, four viewport widths, no browser errors",flush=True)
 
 
