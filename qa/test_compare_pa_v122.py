@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import os
+import zipfile
 from functools import partial
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -14,13 +15,13 @@ from test_pa_browser import QuietFiles, ROOT, running
 from test_prefix_ratio import download_bytes
 
 
-def sample(compare):
+def sample(compare, count=4):
     data = dict(version=6, seq=0, suites=[], results=[], imports=[], draft=None, trash=[], audit=[])
     # The two supplied screenshots identify G and N/C but do not show C.
     # Deliberately vary C independently to catch G being used as the axis.
     loads = [(8, 12), (16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (80, 80), (96, 100), (32, 40)]
     if compare:
-        loads = [(0, 32)] * 4
+        loads = [(0, 32)] * count
     for i, (g, c) in enumerate(loads):
         n = 128 if compare else (4 if i == 8 else 10) * c
         suite, run = fixture_pair('QA-' + str(i), g, total=n)
@@ -37,6 +38,8 @@ def sample(compare):
                                 seed=0, repeat=1)
         run['values'].update(max_concurrency=c, qps=1 + i / 10, ttft_avg=[2987.8, 2032.3, None, 2400][i % 4],
                              tpot_avg=25.8 if not i else 16.3, e2e_tps_per_card=38+3*i, ttft_p90=2900+i, tpot_p90=32)
+        if compare and count > 4:
+            run['values']['ttft_avg'] = 1000 + i
         run.update(published=True, metricProvenance={k: {'type':'原始导入','field':k} for k in run['values']})
         data['suites'].append(suite)
         data['results'].append(run)
@@ -173,12 +176,71 @@ def comparison(p, screens):
     print('PASS model and parameters, linked details, missing values, 3 widths, long names and zoomed PNG')
 
 
+def wide_comparison(page, screens):
+    page.set_default_timeout(25000)
+    svg = page.locator('#chart-cmp-ttft svg')
+    export = page.locator('[data-b7="png"][data-key="cmp-ttft"]')
+
+    def zoom(axis, value):
+        slider = page.locator(f'[data-chart="cmp-ttft"][data-b7zoom="{axis}"]')
+        slider.evaluate("(e,v)=>{e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}))}", value)
+
+    def check_png(data):
+        assert data.startswith(bytes.fromhex('89504e470d0a1a0a'))
+        width, height = (int.from_bytes(data[i:i+4], 'big') for i in (16, 20))
+        assert 0 < max(width, height) <= 16384 and 0 < width * height <= 32000000
+
+    for count, percent in [(50, 100), (100, 120), (150, 100)]:
+        if count > 50:
+            page.click('[data-b7="cmp-next"]')
+        page.click('[data-b7="cmp-select-page"]')
+        zoom('x', percent)
+        keys = svg.locator('rect[data-b7-point]').evaluate_all('bars=>bars.map(b=>b.dataset.b7PointKey)')
+        assert len(keys) == count
+        check_png(chart_png(page, 'cmp-ttft'))
+        assert svg.evaluate("""svg => {
+            const [page] = comparePngPages(svg);
+            const labels = s => Array.from(s.querySelectorAll('[data-b7-detail-label]'),
+                g => [g.dataset.b7PointKey, g.textContent]);
+            const axes = s => Array.from(s.querySelectorAll(':scope > text'), t => t.textContent);
+            return JSON.stringify(labels(page)) === JSON.stringify(labels(svg))
+                && page.children.length > 1
+                && Array.from(page.children).every(row=>JSON.stringify(axes(row)) === JSON.stringify(axes(svg)));
+        }""")
+
+    zoom('x', 180)
+    zoom('y', 180)
+    with zipfile.ZipFile(io.BytesIO(chart_png(page, 'cmp-ttft'))) as archive:
+        names = archive.namelist()
+        assert len(names) > 1 and names == sorted(names)
+        for name in names:
+            check_png(archive.read(name))
+        assert svg.evaluate("""svg=>comparePngPages(svg).flatMap(p=>
+            Array.from(p.querySelectorAll('rect[data-b7-point]'), bar=>bar.dataset.b7PointKey))""") == keys
+
+    # A failed last page must not trigger a partial download or a success message.
+    downloads = []
+    page.on('download', lambda dl: downloads.append(dl))
+    page.evaluate("""() => {
+        const encode = HTMLCanvasElement.prototype.toBlob;
+        let calls = 0;
+        HTMLCanvasElement.prototype.toBlob = function(callback, type) {
+            if (++calls === 2) return callback(null);
+            return encode.call(this, callback, type);
+        };
+    }""")
+    export.click()
+    expect(page.locator('#toast.on')).to_contain_text('导出失败', timeout=20000)
+    assert not downloads
+    print('PASS wide comparison PNG, ordered labels, shared axes, paged ZIP and encoding failure')
+
+
 def main(screens):
     with running(ThreadingHTTPServer(('127.0.0.1',0),partial(QuietFiles,directory=str(ROOT/'dist')))) as base, sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('PLAYWRIGHT_CHROMIUM_EXECUTABLE'))
-        for view,verify in [('performanceAnalysis',analysis),('compare',comparison)]:
+        for view,verify in [('performanceAnalysis',analysis),('compare',comparison),('compare',wide_comparison)]:
             ctx=browser.new_context(accept_downloads=True,viewport={'width':1440,'height':920})
-            data=json.dumps(sample(view=='compare'),ensure_ascii=False)
+            data=json.dumps(sample(view=='compare', 150 if verify is wide_comparison else 4),ensure_ascii=False)
             ctx.add_init_script('if(!localStorage.getItem('+json.dumps(STORAGE)+'))localStorage.setItem('+json.dumps(STORAGE)+','+json.dumps(data)+');')
             p=ctx.new_page()
             errors=[]

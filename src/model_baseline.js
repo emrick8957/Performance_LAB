@@ -394,13 +394,14 @@ const v7CompareResize = new ResizeObserver(entries => {
   }
 });
 
+const comparePlotMargins = {left: 70, right: 20};
 function v7svg(id) {
   const chart = B7.chartDefs[id];
   if (!chart) return '';
   const zoom = B7.zoom[id] || {x: 100, y: 100};
   const points = chart.data;
   const horizontal = chart.orientation === 'h';
-  const left = horizontal ? 215 : 70, right = horizontal ? 75 : 20;
+  const {left, right} = horizontal ? {left: 215, right: 75} : comparePlotMargins;
   const expanded = !horizontal && points.length && points.every(p => p.detail?.axis);
   const available = ($('chart-'+id)?.clientWidth || 0) - left - right;
   const width = expanded ? Math.ceil(left + right + Math.max(270 * points.length, Math.max(540, available, 289 * points.length) * zoom.x / 100))
@@ -549,7 +550,97 @@ document.addEventListener('click',event=>{
   if(target)v7openChartDetail(target);
 });
 
-function v7exportPNG(id){if(reportCharts.exportPNG(id))return;let svg=$('chart-'+id)?.querySelector('svg');if(!svg)return;let src=new XMLSerializer().serializeToString(svg),url=URL.createObjectURL(new Blob([src],{type:'image/svg+xml;charset=utf-8'})),img=new Image();img.onload=()=>{let can=document.createElement('canvas');can.width=Number(svg.getAttribute('width'))*2;can.height=Number(svg.getAttribute('height'))*2;let c=can.getContext('2d');c.fillStyle='white';c.fillRect(0,0,can.width,can.height);c.drawImage(img,0,0,can.width,can.height);URL.revokeObjectURL(url);can.toBlob(blob=>{if(!blob)return;download(fileSafe('图表_'+B7.chartDefs[id].title)+'.png',blob,'image/png')},'image/png')};img.onerror=()=>{URL.revokeObjectURL(url);toast('图表导出失败')};img.src=url}
+function comparePngPages(svg) {
+  const {width, height} = svg.viewBox.baseVal;
+  if (chartPngScale(width, height) === 2) return [svg];
+
+  // Reuse the original ticks, heights, labels and record numbers across every row.
+  const frame = svg.cloneNode(true);
+  const points = Array.from(frame.querySelectorAll('.b7-point-group'));
+  if (!points.length) return [svg];
+  for (const point of points) point.remove();
+  const {left, right} = comparePlotMargins;
+  const step = (width - left - right) / points.length;
+  const {side, pixels} = chartPngLimits;
+  const columns = Math.min(points.length, Math.max(1, Math.floor((side / 4 - left - right) / step)));
+  const pageWidth = Math.ceil(left + columns * step + right);
+  const rows = Math.ceil(points.length / columns);
+  // Split before shrinking labels below their on-screen size.
+  const rowsPerPage = Math.max(1, Math.floor(Math.min(side, pixels / pageWidth) / height));
+  const pages = [];
+  frame.setAttribute('width', pageWidth);
+  frame.setAttribute('viewBox', `0 0 ${pageWidth} ${height}`);
+  for (let start = 0; start < rows; start += rowsPerPage) {
+    const page = frame.cloneNode(false);
+    const count = Math.min(rowsPerPage, rows - start);
+    page.setAttribute('height', count * height);
+    page.setAttribute('viewBox', `0 0 ${pageWidth} ${count * height}`);
+    for (let row = 0; row < count; row++) {
+      const offset = (start + row) * columns;
+      const panel = frame.cloneNode(true);
+      panel.setAttribute('y', row * height);
+      const group = points.slice(offset, offset + columns);
+      for (const line of panel.querySelectorAll('line')) line.setAttribute('x2', left + group.length * step);
+      for (const point of group) {
+        point.setAttribute('transform', `translate(${-offset * step} 0)`);
+        panel.append(point);
+      }
+      page.append(panel);
+    }
+    pages.push(page);
+  }
+  return pages;
+}
+
+async function comparePngBlob(svg, scale) {
+  const source = new XMLSerializer().serializeToString(svg);
+  const url = URL.createObjectURL(new Blob([source], {type:'image/svg+xml;charset=utf-8'}));
+  const canvas = document.createElement('canvas');
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const {width, height} = svg.viewBox.baseVal;
+    canvas.width = Math.floor(width * scale);
+    canvas.height = Math.floor(height * scale);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('无法创建图表画布');
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    if (!blob?.size) throw new Error('PNG 编码失败');
+    return blob;
+  } finally {
+    URL.revokeObjectURL(url);
+    canvas.width = 0;
+  }
+}
+
+async function v7exportPNG(id) {
+  if (reportCharts.exportPNG(id)) return;
+  const svg = $('chart-' + id)?.querySelector('svg');
+  if (!svg) return;
+  const name = fileSafe('图表_' + B7.chartDefs[id].title);
+  try {
+    const pages = comparePngPages(svg);
+    const {width, height} = pages[0].viewBox.baseVal;
+    const scale = chartPngScale(width, height);
+    if (pages.length === 1) {
+      download(name + '.png', await comparePngBlob(pages[0], scale), 'image/png');
+      return;
+    }
+    const files = {};
+    for (const [index, page] of pages.entries()) {
+      const blob = await comparePngBlob(page, scale);
+      const number = String(index + 1).padStart(3, '0');
+      files[`${name}_${number}.png`] = new Uint8Array(await blob.arrayBuffer());
+    }
+    download(name + '.zip', zipFiles(files), 'application/zip');
+  } catch (error) {
+    toast('图表导出失败，请调低缩放比例或减少勾选记录后重试');
+  }
+}
 function v7compare(){let rs=v7cmpRows(),chosen=v7rows().filter(r=>B7.picked.has(r.key));let pages=Math.max(1,Math.ceil(rs.length/50));B7.cmpPage=Math.min(Math.max(B7.cmpPage,1),pages);let pg=rs.slice((B7.cmpPage-1)*50,B7.cmpPage*50);return `<section class="b7card"><div class="b7title"><div><strong>基线对比</strong><span class="b7mut" style="margin-left:9px">多维筛选、勾选任意记录、自动生成图表</span></div>${v7btn('双路径对比 ›','case-compare')}</div><div class="b7filter">${V7MULTI.map(([l,k])=>v7multi(l,k,v7cmpOptions(k))).join('')}${v7btn('↻ 一键清空','compare-reset')}</div></section><section class="b7card flush"><div class="b7tablehead"><b>共 ${rs.length} 条 · 已选 ${chosen.length} 条</b><div class="b7pager">${v7btn('‹','cmp-prev',B7.cmpPage===1?'disabled':'')}<span>${B7.cmpPage} / ${pages} 页</span>${v7btn('›','cmp-next',B7.cmpPage===pages?'disabled':'')}${v7btn('选当前页','cmp-select-page')}${v7btn('清除勾选','cmp-clear')}</div></div>${v7table(pg,V7_COMPARE_FIELDS,{check:true,max:'390px'})}</section><section class="b7card"><div class="b7title"><strong>性能图指标（可多选）</strong><span class="b7mut">红色为当前指标较优值；仅描述原始数据差异</span></div><div class="b7filter">${V7_COMPARE_METRICS.map(([k,l,u])=>`<label class="b7checkbox"><input type="checkbox" data-b7check="metric" data-value="${k}" ${B7.metrics.includes(k)?'checked':''}>${esc(l)}</label>`).join('')}</div><div class="b7selectedchips" style="margin-top:12px">${chosen.map((r,i)=>`<button data-b7="unpick" data-key="${esc(r.key)}" title="${esc(v7labelRow(r))}">#${i+1} ${esc(r.model)} ${esc(v7short(r.input))} ${esc(v7route(r))} ×</button>`).join('')}</div>${chosen.length<2?'<div class="b7empty"><strong>请勾选至少两条记录</strong>可跨软件版本、设备及测试路径勾选。未选择MA记录时不生成MA对比值。</div>':v7compareCharts(chosen)}</section><div class="b7note">测试条件不同时，结果仅供参考。按相同执行负载对比请打开双路径对比。</div>`}
 function v7compareNotice(chosen, methods) {
   const reasons = [];

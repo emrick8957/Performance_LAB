@@ -1,3 +1,9 @@
+const chartPngLimits = {side: 16384, pixels: 32000000};
+function chartPngScale(width, height) {
+  const {side, pixels} = chartPngLimits;
+  return Math.min(2, side / height, side / width, Math.sqrt(pixels / (width * height)));
+}
+
 // Version and hardware reports use only the existing active baseline projection.
 // Each chart owns its display order. Column widths are shared within one report view.
 const reportCharts = (() => {
@@ -329,7 +335,7 @@ const reportCharts = (() => {
     const plot = Math.max(300, Math.round(state.frame.querySelector('.rc-plot').getBoundingClientRect().width));
     const width = left+plot+118, height = 116+visible.length*rowHeight+26;
     const canvas = document.createElement('canvas');
-    const scale = Math.min(2,16384/height,16384/width,Math.sqrt(32000000/(width*height)));
+    const scale = chartPngScale(width, height);
     canvas.width = Math.ceil(width*scale);
     canvas.height = Math.ceil(height*scale);
     const ctx = canvas.getContext('2d');
