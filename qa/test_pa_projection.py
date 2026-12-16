@@ -44,6 +44,11 @@ def main():
                 assert ('qa-local-approval' in response.text())==(role=='local')
                 page.locator('#pa-summary table').wait_for()
                 assert page.evaluate('paCache.points.length')==4
+                assert page.evaluate('!paActive.length')
+                page.locator('[data-pa-levels]').first.click()
+                assert '档位' in page.locator('.pa-levels').inner_text()
+                page.keyboard.press('Escape')
+                page.click('[data-pa=multiOnly]')
                 assert page.locator('[data-pa=source] option').count()==(2 if role=='local' else 0)
                 assert bool(page.locator('[data-pa-export]').count())==(role=='local')
                 assert page.locator('.pa-source').count()==int(role=='local')
@@ -67,6 +72,7 @@ def main():
                 else:
                     page.evaluate("window.dispatchEvent(new Event('focus'))")
                 assert page.evaluate('paCache.stamp')==before+1
+                assert page.evaluate('!paActive.length && !paState.reps.size')
                 assert not store.writes
                 ctx.close()
             finally:

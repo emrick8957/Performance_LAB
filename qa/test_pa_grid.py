@@ -14,9 +14,10 @@ def verify(page):
     assert page.evaluate("""() => {
       const seed=paCache.points[0];
       window.setProjection=rows=>{
-        paGrid.reset();paState.chosen=null;paState.reps.clear();
+        paGrid.reset();paState.chosen.clear();paState.reps.clear();
         paCache.points=rows.map((r,i)=>({...seed,id:'point'+i,runId:'run'+i,...r}));
         paRefreshGroups();
+        if(paActive.length)throw Error('unexpected default selection');
       };
       const run=DB.results[0], key='total_req';
       const raw={...run,raw:{[key]:run.values[key]+1}};
@@ -47,6 +48,7 @@ def verify(page):
       {g:null,load:{prefixCount:{status:'conflict'}}}
     ])""")
     assert page.evaluate('paAll.length') == 6
+    page.click('[data-pa=multiOnly]')
     page.click('[data-pa-column=nc]')
     page.fill('#pag-lo','1/0')
     page.click('#pag-apply')
@@ -66,6 +68,7 @@ def verify(page):
     page.click('#pag-clear')
     page.select_option('[data-pa=axis]','input')
     page.evaluate("""()=>setProjection([{n:40,c:10,input:1024},{n:100,c:10,input:2048}])""")
+    page.click('[data-pa=multiOnly]')
     assert page.evaluate('paAll.length===1 && paAll[0].label.includes("变化（4、10）")')
     page.click('[data-pa-column=nc]')
     page.uncheck('[data-opt="10/1"]')
@@ -77,6 +80,7 @@ def verify(page):
     print('PASS exact fractional ranges, same member, unknown, conflict, pure D and 0')
     page.select_option('[data-pa=axis]','c')
     page.evaluate("""()=>setProjection([{c:10,n:100},{c:10,n:100},{c:20,n:200}])""")
+    page.click('[data-pa=multiOnly]')
     assert page.evaluate('!paActive[0].levels[0].rep')
     page.select_option('[data-pa-rep]',index=2)
     assert page.evaluate('paActive[0].levels[0].rep.id') == 'point1'
@@ -92,6 +96,8 @@ def verify(page):
       paCollect=s=>s==='trajectory'?[{...paCacheSeed,id:'test-trajectory',source:s,scanGroup:'qa'}]:origCollect(s);
       window.paCacheSeed=paCache.points[0];}""")
     page.select_option('[data-pa=source]','trajectory')
+    assert page.evaluate('!paActive.length')
+    page.click('[data-pa=all]')
     assert page.evaluate('paRows()[0].source')=='trajectory'
     page.click('[data-pa-column=g]')
     page.evaluate("""()=>{paCapabilities=()=>({plans:false,export:false,trajectory:false});paExport('summary')}""")

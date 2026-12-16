@@ -72,7 +72,7 @@ const pair=[strict(12),strict(16)];
 assert.equal(A.groups(pair,'c',true)[0].grade,'A');
 for(const k of ['suiteId','file','seed','repeat','warmup'])assert.equal(A.groups([pair[0],{...pair[1],[k]:'other'}],'c',true).length,2);
 const regroup=A.groups([pair[0],{...pair[1],n:64}],'c');
-assert(regroup.every(g=>g.grade==='A'&&JSON.parse(g.key)[0]==='PA-ALG-2'));
+assert(regroup.every(g=>g.grade==='A'&&JSON.parse(g.key)[0]==='PA-ALG-3'));
 const n=Number.MAX_SAFE_INTEGER;
 const close=[point(n-1,1,10,{n}),point(n-2,1,10,{n:n-1})];
 assert.equal(close[0].n/close[0].c,close[1].n/close[1].c);
@@ -99,4 +99,39 @@ const upper=(cap,changes={})=>{
 };
 assert.equal(upper(48)[0].n,480);
 for(const a of [upper(null),upper(40),upper(48,{expires:'2020-01-01'}),upper(48,{fingerprint:'x'}),upper(48,{max:40})])assert.equal(a.length,0);
-console.log('PASS PA-ALG-1/2 thresholds, isolation, strict sampling, exact fractions, representatives, SLO and ceilings');
+// Eight prefix counts on one sampling ratio. Actual concurrency is independent of G.
+const sweep=[16,24,32,48,64,8,80,96].map((g,i)=>({...strict((i+1)*5),
+  g,prefix:.3,input:16384,output:1024,rate:0,version:'0.30.0',dataset:'prefix_cache',prefixTest:true}));
+const nine=[...sweep,{...sweep[2],id:'other-nc',n:60}];
+const merged=A.groups(nine,'c');
+assert.equal(merged.length,2);
+const trend=merged.find(g=>g.variedPrefix);
+assert.equal(trend.grade,'B');
+assert.equal(trend.points.length,8);
+assert.deepEqual([...trend.buckets.keys()].sort((a,b)=>a-b),[5,10,15,20,25,30,35,40]);
+assert.equal(A.nc(merged.find(g=>!g.variedPrefix).points[0]),'4/1');
+assert.equal(A.groups(nine,'c',true).length,9);
+assert(A.groups(nine,'c',true).every(g=>g.grade==='A'));
+assert.deepEqual(partition(nine),partition([...nine].reverse()));
+const result=A.analyze(trend,'c',new Map(),rules,slo);
+assert.equal(result.intervals.length,7);
+assert.equal(result.lastPass,null);
+assert.match(result.boundary,/趋势/);
+assert.deepEqual(A.suggestions(result,'c',null,frozen),[]);
+const duplicate=calc([...sweep.slice(0,-1),{...sweep.at(-1),c:5,n:50}]);
+assert.equal(duplicate.levels.length,7);
+assert.equal(duplicate.levels[0].rep,undefined);
+assert.equal(duplicate.levels[0].points.length,2);
+for(const g of [null,-1,1.2,NaN]){
+  const groups=A.groups([sweep[0],{...sweep[1],g}],'c');
+  assert.equal(groups.length,2);
+  assert(groups.some(x=>x.grade==='C'));
+}
+for(const change of [{model:'x'},{version:'v'},{path:'x'},{pi:2},{rate:1},{prefix:.6},{input:20},
+                      {output:30},{env:['different']},{phase:'纯P'},{method:'slo'},{maxBudget:'x'}]){
+  assert.equal(A.groups([sweep[0],{...sweep[1],...change}],'c').length,2);
+}
+for(const axis of ['input','output','cards','rate','prefix']){
+  assert.equal(A.groups([sweep[0],{...sweep[0],id:'g2',g:3}],axis).length,2);
+}
+console.log('PASS PA-ALG-1/3 mixed prefix counts, thresholds, isolation, strict sampling, exact fractions, representatives, SLO and ceilings');

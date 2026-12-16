@@ -275,13 +275,20 @@ def verify_report_charts(page, *, reference=False):
     return contents
 
 
-def verify_chart_interactions(page, previous_png):
+def comparison_points(page):
+    return page.evaluate("""B7.chartDefs['cmp-ttft'].data.map(p=>[p.detail.rowKey,p.value,p.color])""")
+
+
+def verify_chart_interactions(page, previous_png, previous_points):
     tip = page.locator(TIP)
     pick_chart_rows(page)
     chart = page.locator('#chart-cmp-ttft svg')
     baseline_png = chart_png(page, "cmp-ttft")
     if previous_png is not None:
-        assert baseline_png == previous_png
+        # The full model and load labels intentionally change PNG geometry.
+        assert previous_png.startswith(bytes.fromhex("89504e470d0a1a0a"))
+        assert comparison_points(page) == previous_points
+        assert len(chart.locator("[data-b7-detail-label]").first.locator("text").all_text_contents()) >= 4
     assert baseline_png.startswith(bytes.fromhex("89504e470d0a1a0a"))
     bars = chart.locator("rect[data-b7-point]")
     assert bars.evaluate_all("nodes=>nodes.map(n=>[n.dataset.b7PointKey,n.getAttribute('fill')])") == [
@@ -386,7 +393,7 @@ def verify_chart_interactions(page, previous_png):
     page.locator('button[data-b7="compare-reset"]').evaluate("button=>button.click()")
     expect(tip).to_be_hidden()
     expect(page.locator("svg[data-b7-detail-chart]")).to_have_count(0)
-    print("PASS hover highlight without tooltip, click details, filtered identities, all metrics, keyboard, positioning, zoom and unchanged PNG", flush=True)
+    print("PASS hover highlight without tooltip, click details, filtered identities, all metrics, keyboard, positioning, zoom and reproducible PNG after reset", flush=True)
 
 
 def verify_shared_chart(page, base):
@@ -522,7 +529,7 @@ def test_offline(browser, stack, previous):
     assert read_column(page,COMPARE,"prefixCount","BOUND")=="未知"
     assert read_column(page,COMPARE,"rate","DIFFER")=="1.8 · 证据冲突"
     page.locator('button[data-b7="cmp-prev"]').click()
-    previous_png = None
+    previous_png = previous_points = None
     previous_reports = None
     if previous:
         served[0] = previous
@@ -531,11 +538,12 @@ def test_offline(browser, stack, previous):
             assert old_page.goto(base+"/?view=compare").ok
             pick_chart_rows(old_page)
             previous_png = chart_png(old_page, "cmp-ttft")
+            previous_points = comparison_points(old_page)
             previous_reports = verify_report_charts(old_page, reference=True)
         finally:
             old_page.close()
             served[0] = ROOT/"dist"
-    verify_chart_interactions(page, previous_png)
+    verify_chart_interactions(page, previous_png, previous_points)
     verify_chart_states(page)
     page.locator('button[data-b7="case-compare"]').evaluate("button=>button.click()")
     expect(page.locator(TIP)).to_be_hidden()

@@ -2,7 +2,7 @@
 const paGrid=(()=>{
   const $=id=>document.getElementById(id==='grid'?'pa-groups-v2':'pag-'+id);
 const grades={A:'A级 · 严格可比：满足当前分析的严格可比条件。',B:'B级 · 探索性可比：可用于观察性能趋势，严格比较前需核实测试条件。',C:'C级 · 工况待核：关键测试条件尚未确认，暂不支持可靠的跨档位比较。'};
-const columns=[['check','选择',54],['input','输入长度',108],['output','输出长度',104],['prefix','公共前缀比例',134],['rate','请求速率',104],['version','软件版本',126],['g','前缀数量',102],['nc','N/C',94],['grade','可比性',156],['lv','档位数',92],['count','数据点数',104]];
+const columns=[['check','选择',54],['input','输入长度',108],['output','输出长度',104],['prefix','公共前缀比例',134],['rate','请求速率',104],['version','软件版本',126],['g','前缀数量',102],['nc','N/C',94],['grade','可比性',126],['lv','档位数',92],['count','数据点数',104]];
 
 const widths={},colFilters=new Map(),bindings=new Map();
 let rows=[],vis=[],sortKey='',sortDir=1,opener=null,drag=null,seq=0;
@@ -59,7 +59,7 @@ function describe(g){
   for(const k of ['input','output','prefix','rate','version','g','nc'])values[k]=series(g,k);
   const anchor=values.g.length===2 && g.points.every(p=>Number.isFinite(p.prefix)&&p.g===(p.prefix>0?1:0));
   const text=k=>values[k].map(v=>display(k,v)).join('、');
-  const qty=anchor?'0% 时为 0，正比例时为 1':text('g').replace('冲突','待核（冲突）');
+  const qty=g.variedPrefix?values.g.length+' 种':anchor?'0% 时为 0，正比例时为 1':text('g').replace('冲突','待核（冲突）');
   g.label+=' · 前缀数量 '+qty+' · N/C '+(values.nc.length>1?'变化（'+text('nc')+'）':text('nc'));
   g.row={values,anchor,tag:''};
 }
@@ -111,7 +111,12 @@ function cell(k,r){
  if(k===paState.axis&&lead)txt=lead+' · '+txt;
  if(k==='nc'&&vs.length>1)txt='变化 · '+txt;
  if(k==='g'&&r.anchor)txt='0% 为 0，正比例为 1';
- if(k==='grade')return '<span tabindex="0" role="img" class="grade '+txt+'" aria-label="'+grades[txt]+'" data-tip="'+grades[txt]+'">'+txt+'</span>'+(r.tag?' <span class="hint">'+esc(r.tag)+'</span>':'');
+ if(k==='lv'||(k==='g'&&r.g.variedPrefix)){
+   const label=k==='g'?vs.length+' 种':txt;
+   return '<button type="button" class="pa-level-link" data-pa-levels="'+r.i+'" aria-label="'+
+     paAttr((k==='g'?'前缀数量 ':'档位数 ')+label+'，查看分组明细')+'">'+esc(label)+' ›</button>';
+ }
+ if(k==='grade')return '<span tabindex="0" role="img" class="grade '+txt+'" aria-label="'+grades[txt]+'" data-tip="'+grades[txt]+'">'+txt+'</span>'+(r.g.variedPrefix?' <span class="hint">仅看趋势</span>':'')+(r.tag?' <span class="hint">'+esc(r.tag)+'</span>':'');
  return '<span title="'+paAttr(txt)+'" class="'+(k==='nc'?'gnum':'')+'">'+esc(txt)+'</span>';
 }
 function reset(){
@@ -147,7 +152,7 @@ function applyWidths(){
 }
 function header(){
  $('grid').querySelector('colgroup').innerHTML=columns.map(()=>'<col>').join('');
- $('grid').tHead.innerHTML='<tr>'+columns.map(([k,v])=>k==='check'?'<th data-k="check"><input aria-label="全选可见工况" id="pag-master" type="checkbox"></th>':'<th data-k="'+k+'" aria-sort="'+(sortKey===k?(sortDir===1?'ascending':'descending'):'none')+'"><div class="headcell"><button data-sort="'+k+'" class="sort '+(sortKey===k?'on':'')+'" title="按'+v+'排序">'+v+(sortKey===k?sortDir===1?' ↑':' ↓':'')+'</button></div><span data-size="'+k+'" class="pag-resize" tabindex="0" role="separator" aria-label="调整'+v+'列宽"></span></th>').join('')+'</tr>';
+ $('grid').tHead.innerHTML='<tr>'+columns.map(([k,v])=>k==='check'?'<th data-k="check"><input aria-label="全选可见工况" id="pag-master" type="checkbox" autocomplete="off"></th>':'<th data-k="'+k+'" aria-sort="'+(sortKey===k?(sortDir===1?'ascending':'descending'):'none')+'"><div class="headcell"><button data-sort="'+k+'" class="sort '+(sortKey===k?'on':'')+'" title="按'+v+'排序">'+v+(sortKey===k?sortDir===1?' ↑':' ↓':'')+'</button></div><span data-size="'+k+'" class="pag-resize" tabindex="0" role="separator" aria-label="调整'+v+'列宽"></span></th>').join('')+'</tr>';
  columns.slice(1).forEach(([key,label],i)=>{
   const h=$('grid').tHead.rows[0].cells[i+1],area=h.firstChild;
   t108Header(area,{key,label},{filterable:true});
@@ -179,11 +184,12 @@ function draw(){
  $('grid').tBodies[0].innerHTML=sorted.map(r=>{
    const id='p'+(++seq);bindings.set(id,r.g.key);
    const on=paState.chosen.has(r.g.key);
-   return '<tr class="'+(on?'pick':'')+'"><td><input aria-label="选择 '+paAttr(r.g.label)+'" type="checkbox" data-check="'+id+'"'+paOn(on)+'></td>'+columns.slice(1).map(([k])=>'<td>'+cell(k,r)+'</td>').join('')+'</tr>';
+   return '<tr class="'+(on?'pick':'')+'"><td><input aria-label="选择 '+paAttr(r.g.label)+'" type="checkbox" autocomplete="off" data-check="'+id+'"'+paOn(on)+'></td>'+columns.slice(1).map(([k])=>'<td>'+cell(k,r)+'</td>').join('')+'</tr>';
  }).join('')||'<tr><td colspan="11">没有匹配的工况，请调整筛选条件。</td></tr>';
  $('chips').innerHTML=[...colFilters].map(([k,s])=>'<button class="b7plain" data-remove="'+k+'">'+columns.find(c=>c[0]===k)[1]+' · '+esc((s.v.length<4?s.v.map(x=>display(k,x)).join('、')||'未选择':s.v.length+' 项')+(s.lo||s.hi?' ['+(s.lot||'不限')+'～'+(s.hit||'不限')+']':''))+' ×</button>').join('');
  const m=$('master'),n=paActive.length;
  m.checked=!!vis.length&&vis.length===n;m.indeterminate=n>0&&n<vis.length;m.disabled=!vis.length;
+ $('wrap').querySelector('[data-pa=multiOnly]').disabled=!vis.some(r=>r.g.buckets.size>=2);
  $('clear').disabled=!colFilters.size;$('order').disabled=!sortKey;
  $('grid').onchange=e=>{
    if(!paCurrentView())return;

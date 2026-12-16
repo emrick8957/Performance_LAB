@@ -109,7 +109,7 @@ def check_axes(page):
         const seed = paSnapshot().points[0];
         window.makeLevels = (values) => {
           paCache.points = values.map((v,i)=>({...seed, id:'test-'+i, runId:'pair-'+i,n:v.c?v.c*10:seed.n, ...v}));
-          paState.chosen=null;paState.reps.clear();paState.intervalPage=0;paRefreshGroups();
+          paState.chosen.clear();paState.reps.clear();paState.intervalPage=0;paRefreshGroups();paGrid.batch('all');
         };
     }""")
     table = page.locator("#pa-intervals")
@@ -190,6 +190,7 @@ def main(screens):
         page.goto(base+"/index.html?view=performanceAnalysis")
         page.locator("#pa-summary table").wait_for()
         initial = page.evaluate("localStorage.getItem(STORAGE)")
+        page.click('[data-pa=multiOnly]')
         check_table(page,screens)
         check_axes(page)
         check_edges(page)

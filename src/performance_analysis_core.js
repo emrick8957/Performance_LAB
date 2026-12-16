@@ -89,7 +89,12 @@ const PerformanceAnalysis = (() => {
     if(p.source==='trajectory')required('扫描组',p.scanGroup);
     if(axis==='cards')required('角色拓扑',p.topology);
     else for(const [i,label] of [['pi','P 实例'],['di','D 实例'],['pc','P 卡'],['dc','D 卡']])required(label,p[i]);
-    if(axis!=='prefix')required('前缀数量',p.g);
+    // In a concurrency sweep G can change with the load. Missing evidence must
+    // still be isolated, even when G itself is not part of the partition key.
+    if(axis==='c' && !strict){
+      if(p.phase!=='纯D' && (!Number.isSafeInteger(p.g) || p.g<0 || p.load?.prefixCount?.status==='conflict'))
+        problems.push('前缀数量待核');
+    }else if(axis!=='prefix')required('前缀数量',p.g);
     if(p.maxBudget!==undefined)required('W07 冻结预算',p.maxBudget);
     if(!validAxis(p,axis))problems.push('分析轴值无效');
     const zero=axis==='prefix' && p.prefix===0;
@@ -105,7 +110,7 @@ const PerformanceAnalysis = (() => {
     if(strict && notes.length)problems.push('严格模式缺少环境证据');
     return {p,key:JSON.stringify(key),optional:optional.map(v=>unknown(v)?null:v),labels,notes,problems,sampling};
   }
-  const algorithm = axis => axis==='c'?'PA-ALG-2':'PA-ALG-1';
+  const algorithm = axis => axis==='c'?'PA-ALG-3':'PA-ALG-1';
   const positive = v => Number.isSafeInteger(v) && v>0;
   function nc(p) {
     if(p.ncConflict || !positive(p.n) || !positive(p.c))return null;
@@ -143,10 +148,12 @@ const PerformanceAnalysis = (() => {
         if(new Set(values).size>1)notes.add(sampleFields[i]+'不同');
         else if(unknown(values[0]))notes.add(sampleFields[i]+'未登记');
       }
+      const variedPrefix=axis==='c' && new Set(rows.map(r=>r.p.g)).size>1;
+      if(variedPrefix)notes.add('前缀数量变化，仅供观察趋势');
       if(axis==='prefix' && rows.some(r=>r.p.prefix===0)&&rows.some(r=>r.p.prefix>0))notes.add('零前缀锚点与正前缀组数耦合');
       if(rows.some(r=>['qps','ttft90','tpot90'].some(k=>Number.isFinite(r.p[k])&&unknown(r.p.scopes?.[k]))))notes.add('部分指标统计口径待核');
       for(const k of ['qps','ttft90','tpot90'])if(new Set(rows.map(r=>r.p.scopes?.[k]).filter(v=>!unknown(v))).size>1)notes.add(metrics[k][0]+' 口径不同');
-      const g={key:JSON.stringify(identity),grade:blocked?'C':notes.size?'B':'A',issues:[...notes],points:rows.map(r=>r.p),buckets:new Map()};
+      const g={key:JSON.stringify(identity),variedPrefix,grade:blocked?'C':notes.size?'B':'A',issues:[...notes],points:rows.map(r=>r.p),buckets:new Map()};
       for(const p of g.points)if(validAxis(p,axis)){if(!g.buckets.has(p[axis]))g.buckets.set(p[axis],[]);g.buckets.get(p[axis]).push(p);}
       result.push(g);
     }
@@ -209,6 +216,7 @@ const PerformanceAnalysis = (() => {
     const shared=goals.length>0 && goals.every(Boolean) && new Set(goals.map(t=>JSON.stringify([t?.id,t?.version,t?.ttft,t?.tpot]))).size===1;
     if (slo.mode==='off') boundary='关闭';
     else if (!pressure.has(axis)) boundary='非容量轴';
+    else if (group.variedPrefix) boundary='前缀数量变化，仅观察趋势';
     else if (!shared) boundary='参考目标不同或证据不足';
     else if (lastPass>=0) {
       if (levels.slice(0,lastPass).some(l=>l.state==='超限')) boundary='非单调，需复测';
@@ -216,7 +224,7 @@ const PerformanceAnalysis = (() => {
       else if (lastPass===levels.length-1) boundary='上界未测';
       else boundary='更高档证据不足';
     } else if (levels.length && levels.every(l=>l.state==='超限')) boundary='无已测达标档';
-    return {group,levels,intervals,peaks,boundary,lastPass:shared&&pressure.has(axis)?levels[lastPass]:null,sharedTarget:shared?goals[0]:null,yieldAt:intervals.find(z=>z.yieldFlag),
+    return {group,levels,intervals,peaks,boundary,lastPass:!group.variedPrefix&&shared&&pressure.has(axis)?levels[lastPass]:null,sharedTarget:shared?goals[0]:null,yieldAt:intervals.find(z=>z.yieldFlag),
       delayAt:intervals.find(z=>z.delayFlag),drop:intervals.find(z=>z.q!==null && z.q<0)};
   }
   function approved(p) {
@@ -240,7 +248,7 @@ const PerformanceAnalysis = (() => {
     return '';
   }
   function suggestions(result,axis,cap,sample) {
-    if (axis!=='c' || !result.levels.length || result.levels.some(l=>!l.rep || l.rep.issues.length) || result.group.grade==='C' || result.group.points.some(p=>p.simulation)) return [];
+    if (axis!=='c' || result.group.variedPrefix || !result.levels.length || result.levels.some(l=>!l.rep || l.rep.issues.length) || result.group.grade==='C' || result.group.points.some(p=>p.simulation)) return [];
     const levels=result.levels, first=levels[0], last=levels.at(-1);
     const seen=new Set(levels.map(l=>l.x)), plans=[];
     function add(c,why,ref) {

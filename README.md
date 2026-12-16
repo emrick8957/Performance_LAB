@@ -1,5 +1,9 @@
 # Performance LAB
 
+V1.1.22 在普通基线对比的表头和柱下完整显示模型、环境及负载参数。点击表头、柱子或柱下文字可查看同一条记录的详情和验收状态。
+
+性能分析进入时默认空选。选择「选择多档位」可查看包含多个档位的工况。按最大并发数分析时，同一工况和实测 N/C 下的不同前缀数量可合并观察。点「前缀数量」列的种数或「档位数」列的数字可核对每条 Run。混合前缀数量的组只用于趋势观察。需逐个前缀数量比较时，在高级筛选中开启严格模式。并发轴导出使用 PA-ALG-3。
+
 V1.1.21 将表格偏好按版本保存，支持新旧页面同时打开和回退。首次打开新版时复制旧版可迁移的筛选和列宽。标准评价点的旧负载范围需要核对时，可在「恢复旧筛选」中明确选择负载后应用。
 
 V1.1.20 将五个列表的筛选集中到表头。新建或切回统一性能基准时从零选中开始。选择不随列筛选清空。历史测试套与测试套与结果分别保留筛选条件，批量选择限定在当前筛选结果内。标准用例库点击 W 编号或「查看」可定位到该负载的评价点。日期按北京时间，导出标准评价点仍使用全部启用用例。
@@ -86,6 +90,8 @@ python -m playwright install chromium
 python -X utf8 qa/test_port_restart.py
 python -X utf8 qa/test_http.py
 python -X utf8 qa/test_token_filters.py
+node qa/test_pa_algorithm.js
+python -X utf8 qa/test_compare_pa_v122.py --screens qa/output/compare-pa
 ```
 
 版本和硬件分析回归使用隔离的浏览器工作区及临时共享服务。安装 `requirements-shared.txt` 中的依赖，将工程根目录加入 `PYTHONPATH` 后运行 `python -X utf8 qa/test_report_charts.py`。可加 `--screens qa/output/reports` 保存截图。用 `python -X utf8 qa/test_baseline_query_fields.py --previous "<上一版 dist 目录>"` 核对前后版本的指标与原标签。

@@ -4,7 +4,7 @@ const paFilters={model:'模型',device:'设备',version:'软件版本',path:'测
 const paCharts=[['qps','in','out','total','pertotal'],['ttft90','ttft'],['tpot90','tpot'],['pertotal','in','out','qps','sysc']];
 const paColors=['#007d80','#426aa3','#a45c22','#735793','#4d7946','#9f486c'];
 function paInitial() {
-  return {source:'baseline',axis:'c',strict:false,multi:false,filters:{},chosen:null,reps:new Map(),checks:new Set(),scope:null,
+  return {source:'baseline',axis:'c',strict:false,multi:false,filters:{},chosen:new Set(),reps:new Map(),checks:new Set(),scope:null,
     rules:{gain:60,delay:50},slo:{mode:'load',ttft:10000,tpot:20,target:''},metrics:paCharts.map(a=>a[0]),
     chart:true,guide:true,labels:true,marks:true,rawPage:0,intervalPage:0,curvePage:0,allRuns:false,showOverall:false};
 }
@@ -34,7 +34,7 @@ function paSnapshot() {
     paFocus=null;paGrid.reset();
     paAll=[];paActive=[];paPlans=[];
     if(changed)paState=Object.assign(paInitial(),{source});
-    else Object.assign(paState,{filters:{},chosen:null,reps:new Map(),checks:new Set(),rawPage:0,intervalPage:0,curvePage:0});
+    else Object.assign(paState,{filters:{},chosen:new Set(),reps:new Map(),checks:new Set(),rawPage:0,intervalPage:0,curvePage:0});
     paCache=null;
     paCache={scope,token,db:DB,source,points:paCollect(source),stamp:LAB_SHARED.revision?.()??stableHash(String(token??''))};
   }
@@ -95,7 +95,7 @@ function paRegroup(updateGroups=true) {
   }
   const strategy=JSON.stringify([PA.algorithm(paState.axis),paState.axis,paState.strict,paState.multi]);
   if(paState.scope!==strategy){
-    paGrid.reset();paState.scope=strategy;paState.chosen=null;paState.reps.clear();paState.checks.clear();
+    paGrid.reset();paState.scope=strategy;paState.chosen.clear();paState.reps.clear();paState.checks.clear();
     updateGroups=true;
   }
   if (updateGroups) {
@@ -104,10 +104,6 @@ function paRegroup(updateGroups=true) {
     paAll.sort((a,b)=>b.buckets.size-a.buckets.size||(a.points[0].input-b.points[0].input)||a.key.localeCompare(b.key));
     paNameGroups(paAll);
     paAll.forEach((g,i)=>g.colorIndex=i);
-    if (paState.chosen===null) {
-      const multi=paAll.filter(g=>g.buckets.size>=2);
-      paState.chosen=new Set((multi.length?multi:paAll.slice(0,1)).map(g=>g.key));
-    }
   }
   const chosen=paGrid.active();
   paActive=chosen.map(g=>PA.analyze(g,paState.axis,paState.reps,paState.rules,paState.slo));
@@ -158,10 +154,10 @@ function renderPerformanceAnalysis() {
     ${caps.export?'<button data-pa-export="summary">导出结论</button> <button data-pa-export="intervals">导出相邻档位</button>':''}</section>
     ${caps.plans?'<section class="b7card"><h2>04 建议补测档位</h2><p>选择待复测档位可导出建议。执行前请确认采样、资源上限和缓存条件。</p><div id="pa-plans"></div><button data-pa-export="plans">导出选中建议</button></section>':''}
     <section class="b7card"><details><summary id="pa-raw-title">原始测试结果</summary><div id="pa-raw"></div>${caps.export?'<button data-pa-export="raw">导出筛选原始值</button>':''}</details></section>
-    <details class="b7card"><summary>指标口径与分析边界</summary><p>数据点保留原始数值。图中 TTFT 换算为秒；候选区间与参考 P90 用于确定复测范围，正式基线资格由原发布流程管理。</p></details><div id="pa-tooltip" role="tooltip" hidden></div></div>`;
+    <details class="b7card"><summary>指标口径与分析边界</summary><p>最大并发分析按实测请求数与最大并发的比值 N/C 分组。默认允许前缀数量变化，选择严格模式可按前缀数量拆分。筛选前缀数量会保留包含该值的整组记录。</p><p>数据点保留原始数值。图中 TTFT 换算为秒；候选区间与参考 P90 用于确定复测范围，正式基线资格由原发布流程管理。</p></details><div id="pa-tooltip" role="tooltip" hidden></div></div>`;
 }
-function paTable(headers,rows) {
-  return `<div class="b7scroll"><table class="b7table"><thead><tr>${headers.map(x=>'<th>'+esc(x)+'</th>').join('')}</tr></thead><tbody>${rows.map(cells=>'<tr>'+cells.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
+function paTable(headers,rows,staticRows=false) {
+  return `<div class="b7scroll"><table class="b7table"${staticRows?' data-t108-static':''}><thead><tr>${headers.map(x=>'<th>'+esc(x)+'</th>').join('')}</tr></thead><tbody>${rows.map(cells=>'<tr>'+cells.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
 }
 const paPageSize=60;
 function paPage(items,field,headers,row) {
@@ -195,8 +191,10 @@ function paRenderResults(rulesOnly=false) {
   $('pa-plot-count').textContent=paActive.length+' 组 · '+reps+' 个档位已选分析记录 / '+(levels.length-reps)+' 待选 · '+
     (selectedRows.length-demo)+' 实测'+(demo?' / '+demo+' 模拟':'');
   const notice=$('pa-scope-note'),deployment=axis==='cards'&&paState.filters.deployment?.size;
-  notice.hidden=!(demo||deployment);
-  notice.innerHTML=(demo?'<span>空心点为隔离模拟数据，含模拟的曲线仅用于演示。</span>':'')+
+  const mixed=paActive.some(a=>a.group.variedPrefix);
+  notice.hidden=!(demo||deployment||mixed);
+  notice.innerHTML=(mixed?'<span>前缀数量变化的工况仅供观察趋势，不推算容量边界或补测配置。可开启严格模式分组。</span>':'')+
+    (demo?'<span>空心点为隔离模拟数据，含模拟的曲线仅用于演示。</span>':'')+
     (deployment?'<span>固定部署配置会限制卡数档位，可清除部署筛选。</span>'+paButton('clearDeploy','清除部署筛选'):'');
   for(const btn of document.querySelectorAll('[data-pa-export],[data-pa=downloadSummary]'))btn.disabled=!paActive.length;
   const headers=['工况','数据性质 / 可比性','收益递减候选','TTFT 劣化候选','最高已测 QPS / 档位','首次回落'];
@@ -220,7 +218,7 @@ function paRenderResults(rulesOnly=false) {
   const plan=$('pa-plans');
   if(plan){const btn=plan.parentElement.querySelector('[data-pa-export=plans]');if(btn)btn.disabled=!paState.checks.size;}
   if(plan)plan.innerHTML=paPlans.length?paTable(['选择','工况','建议最大并发 / 请求数 / 请求速率 / 前缀数量','来源 Run','目的'],paPlans.map((p,i)=>[
-    `<input data-pa-plan="${i}" type="checkbox"${p.issue?` disabled aria-label="待核 · ${paAttr(p.issue)}"`:paOn(paState.checks.has(p.key))}>`,esc(paGroupName(p.group)),[p.c,p.n??'待核',p.ref.rate??'待核',p.ref.g??'待核'].map(esc).join(' / '),paPointButton(p.ref),p.issue?esc(p.why+" · 待核："+p.issue):p.why])):(axis==='c'?'缺少可比档位或原始配置，暂不能定位拐点。':'当前维度请手动确定补测档位。');
+    `<input data-pa-plan="${i}" type="checkbox"${p.issue?` disabled aria-label="待核 · ${paAttr(p.issue)}"`:paOn(paState.checks.has(p.key))}>`,esc(paGroupName(p.group)),[p.c,p.n??'待核',p.ref.rate??'待核',p.ref.g??'待核'].map(esc).join(' / '),paPointButton(p.ref),p.issue?esc(p.why+" · 待核："+p.issue):p.why])):(!paActive.length?'请选择分析工况。':paActive.every(a=>a.group.variedPrefix)?'前缀数量变化，请核对各档缓存条件后手动制定补测配置。':axis==='c'?'缺少可比档位或原始配置，暂不能定位拐点。':'当前维度请手动确定补测档位。');
   if(rulesOnly)paUpdateBands();else paRenderCharts();
 }
 function paRepresentatives() {
@@ -233,7 +231,7 @@ function paRepresentatives() {
 function paRenderCharts() {
   const area=$('pa-plots');if(!area)return;
   const reps=paRepresentatives(), legend=paActive.map((a,i)=>`<span style="color:${paColor(i)}">● ${esc(paGroupName(a.group))}</span>`).join(' ');
-  if(!paActive.length){area.innerHTML='<p>未选择工况或没有可见记录。</p>';return;}
+  if(!paActive.length){area.innerHTML='<p>请勾选分析工况，或点击“选择多档位”查看有多个档位的曲线。</p>';return;}
   if(!paState.chart){
     const presented=paActive.flatMap(a=>paState.allRuns?
       a.group.points.map(p=>({group:a.group,x:p[paState.axis],p})):

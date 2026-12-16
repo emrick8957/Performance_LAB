@@ -100,7 +100,7 @@
 #pag-wrap .tools button { height:28px }
 #pag-wrap .bar+.sheet,#pag-wrap .sheet { margin-top:8px }
 #pag-wrap .sheet,#pag-wrap .flow { border:1px solid #d8e3e9;border-radius:6px;overflow:auto;min-height:0;scrollbar-width:thin;scrollbar-color:#aec3cf #f3f6f8 }
-#pag-wrap .sheet { height:287px;overscroll-behavior:contain }
+#pag-wrap .sheet { max-height:287px;overscroll-behavior:contain }
 #pag-wrap table { width:100%;border-collapse:separate;border-spacing:0;white-space:nowrap;text-align:left;font-size:13px }
 #pag-wrap .sheet table { table-layout:fixed }
 #pag-wrap .sheet td:has(.hint) { white-space:normal;overflow-wrap:anywhere }
@@ -181,3 +181,7 @@
 #pag-pop .pag-bar {margin-bottom:6px}
 #pag-pop .pag-close {background:white}
 #pag-chips button {margin:4px 4px 0 0}
+#pag-wrap .pa-level-link {color:#006d79;background:none;border:0;padding:0 3px;font:inherit;font-weight:600}
+#pag-wrap .pa-level-link:hover,#pag-wrap .pa-level-link:focus-visible {text-decoration:underline}
+.pa-levels .b7scroll {overflow:auto}
+.pa-levels table {width:100%;white-space:nowrap}

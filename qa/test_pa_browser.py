@@ -44,6 +44,8 @@ def main():
           return ['unknown','待核','未指定','未核验'].every(v=>calc('qps',{qps_scope:v})===null) &&
             calc(per,{})===by('总卡') && by('总卡')!==by('P卡')}""")
         assert scope_check
+        assert p.evaluate('!paActive.length && !paState.chosen.size && !paPlans.length')
+        p.click('[data-pa=multiOnly]')
         assert p.evaluate('S.view')=='performanceAnalysis'
         assert p.evaluate('paActive[0].levels.length')==3,p.evaluate('paAll.map(g=>g.issues)')
         assert p.evaluate('paActive[0].yieldAt.y')==20
@@ -75,7 +77,7 @@ def main():
             with p.expect_download() as dl:p.locator('[data-pa-export='+name+']').click()
             raw=dl.value.path().read_bytes();assert raw.startswith(b'\xef\xbb\xbf')
             rows=list(csv.DictReader(io.StringIO(raw.decode('utf-8-sig'))))
-            assert rows and all(r['算法']=='PA-ALG-2' and r['收益阈值']=='60' for r in rows)
+            assert rows and all(r['算法']=='PA-ALG-3' and r['收益阈值']=='60' for r in rows)
         menu=p.locator('.pa-menu').first;menu.locator('summary').click();menu.locator('input').first.check()
         assert menu.get_attribute('open') is not None
         p.keyboard.press('Escape');assert menu.get_attribute('open') is None
@@ -90,7 +92,7 @@ def main():
         # Exercise full algorithm and rendered controls with a larger QA-only in-memory read projection.
         ms=p.evaluate("""()=>{const seed=paSnapshot().points[0];paCache.points=Array.from({length:360},(_,i)=>({...seed,
           id:'qa-large-'+i,runId:'qa-large-'+i,model:'QA-'+Math.floor(i/120),c:i%120+1,n:(i%120+1)*10,qps:1+i%120,
-          ttft90:10+i%120,tpot90:2}));paState.chosen=null;const t=performance.now();paRefreshGroups();
+          ttft90:10+i%120,tpot90:2}));paState.chosen.clear();const t=performance.now();paRefreshGroups();paGrid.batch('multiOnly');
           return {draw:performance.now()-t,count:paActive.reduce((n,a)=>n+a.levels.length,0),nodes:document.querySelectorAll('.pa-workbench *').length};}""")
         assert ms['count']==360,ms
         timings=[]

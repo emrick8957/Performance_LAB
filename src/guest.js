@@ -19,6 +19,7 @@ if (LAB_SHARED.guest) {
     if (view) return views.has(view);
     if (element.closest(".pa-workbench,#drawerbody .pa-read") && element.hasAttribute("data-pa-read")) return true;
     if (element.matches('.rc-box [data-rc],.rc-filter-summary [data-rc-clear]')) return true;
+    if (element.matches('.b7table[data-compare-metric] [data-b7-heading]')) return true;
     if (element.matches(readingFields)) return true;
     if (element.matches('[data-t108-filter]') && element.closest('table[data-t108-compact]')) return true;
     if (element.matches('[data-t108-remove]') && element.closest('.t108-compact')) return true;

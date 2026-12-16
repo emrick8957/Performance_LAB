@@ -843,7 +843,9 @@ function showRun(id,context){
   const evidence=[['原始文件',r.file],['数据行序号',r.rowIndex],['历史来源键',r.sourceKey],['导入批次',r.importId],['发布批次',r.releaseId],
     ['配置版本',r.configVersion],['配置指纹',r.configFingerprint],[Array.isArray(r.validationWarnings)?'备注':'历史原文（可能包含校验提醒）',r.note],
     ['升级前SLO状态',r.legacySlo],['SLO重评版本',r.sloReevaluatedBy]];
-  openDrawer(`${r.caseId} · ${r.externalRun||r.id}`,`${s.name||''} / ${r.file||''}`,
+  const identity=`${r.caseId} · ${r.externalRun||r.id}`;
+  const compareTitle=context?.point.detail.header && context.point.detail.heading;
+  openDrawer(compareTitle||identity,`${compareTitle?identity+' · ':''}${s.name||''} / ${r.file||''}`,
     `${summary}<div class="row">${pill(routeText(s.route),'blue')}${pill(lcPubLabel(r),r.published?'green':'gray')}${pill(r.slo,'amber')}</div>
     <div class="sectiontitle"><h3>记录来源</h3></div>${kv(source)}
     ${runComparison(plan,r,phase)}${runBindingNotice(r)}${runWarnings(r)}

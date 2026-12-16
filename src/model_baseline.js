@@ -313,7 +313,7 @@ function v7cmpOptions(k){
 function v7cmpRows(){return compareRecords(v7rows()).filter(r=>V7MULTI.every(([,k])=>!(B7.compare[k]||[]).length||B7.compare[k].includes(String(r[k]))))}
 function v7labelRow(r){return `${v7disp(r.device)} ${v7disp(r.version)} ${v7disp(r.scene)} ${v7short(r.input)}/${v7short(r.output)} ${v7disp(r.cards)}卡 前缀 ${showPrefixRatio(r.prefixRatio,r.phase)} · ${v7route(r)}`}
 function v7scenario(r){return `${v7short(r.input)}/${v7short(r.output)} @${v7disp(r.tpot)}ms, 前缀 ${showPrefixRatio(r.prefixRatio,r.phase)}`}
-function v7chart(id,title,unit,data,orientation='v'){let safeData=data.filter(d=>v7n(d.value)!==null&&Number(d.value)>=0);B7.chartDefs[id]={title,unit,data:safeData,orientation};if(!safeData.length)return `<div class="b7chartbox"><h3>${esc(title)}</h3><div class="b7empty">该指标没有可用的原始数值；不补0、不按卡数推算。</div></div>`;let z=B7.zoom[id]||{x:100,y:100};return `<div class="b7chartbox"><h3>${esc(title)}</h3><div class="b7chartcontrols"><span>横向</span><input type="range" min="80" max="180" step="10" value="${z.x}" data-b7zoom="x" data-chart="${esc(id)}"><span id="zx-${id}">${z.x}%</span><span>纵向</span><input type="range" min="70" max="180" step="10" value="${z.y}" data-b7zoom="y" data-chart="${esc(id)}"><span id="zy-${id}">${z.y}%</span>${v7btn('↻ 重置','zoom-reset',`data-key="${id}"`)}<span style="flex:1"></span>${v7btn('↓ 导出 PNG','png',`data-key="${id}"`)}</div><div class="b7chartviewport" id="chart-${id}">${v7svg(id)}</div></div>`}
+function v7chart(id,title,unit,data,orientation='v'){let safeData=data.filter(d=>v7n(d.value)!==null&&Number(d.value)>=0);B7.chartDefs[id]={title,unit,data:safeData,headerPoints:data,orientation};if(!safeData.length)return `<div class="b7chartbox"><h3>${esc(title)}</h3><div class="b7empty">该指标没有可用的原始数值；不补0、不按卡数推算。</div></div>`;let z=B7.zoom[id]||{x:100,y:100};return `<div class="b7chartbox"><h3>${esc(title)}</h3><div class="b7chartcontrols"><span>横向</span><input type="range" min="80" max="180" step="10" value="${z.x}" data-b7zoom="x" data-chart="${esc(id)}"><span id="zx-${id}">${z.x}%</span><span>纵向</span><input type="range" min="70" max="180" step="10" value="${z.y}" data-b7zoom="y" data-chart="${esc(id)}"><span id="zy-${id}">${z.y}%</span>${v7btn('↻ 重置','zoom-reset',`data-key="${id}"`)}<span style="flex:1"></span>${v7btn('↓ 导出 PNG','png',`data-key="${id}"`)}</div><div class="b7chartviewport" id="chart-${id}">${v7svg(id)}</div></div>`}
 function v7chartNumber(value) {
   return Number(value).toLocaleString('en-US', {maximumFractionDigits: 2});
 }
@@ -329,16 +329,50 @@ function v7chartLoadFields(row) {
 }
 
 function v7compareChartDetail(row, index) {
+  const path = v7route(row);
+  const heading = `#${index + 1} ${compareValue(row.model)}${row.theory ? ' · 理论计算' : ''}`;
+  const env = `${compareValue(row.device)} ${compareValue(row.version)}`;
+  const io = `${v7short(row.input)}/${v7short(row.output)}`;
+  const prefix = showPrefixRatio(row.prefixRatio, row.phase);
+  const nc = compareValue(row.n) + '/' + compareValue(row.c);
+  const rate = baselineLoadDisplay(row.loadEvidence.rate);
+  const cards = compareValue(row.cards);
+  const pd = compareValue(row.pi) + '/' + compareValue(row.di);
+  const scene = v7disp(row.scene);
+  const identity = [heading, env + ' · ' + path];
   return {
-    rowKey: String(row.key),
-    heading: `#${index + 1} ${v7disp(row.device)} · ${v7disp(row.version)}`,
-    scene: `${v7disp(row.scene)} · 卡数 ${v7disp(row.cards)}`,
-    path: v7route(row),
-    fields: v7chartLoadFields(row)
+    rowKey: String(row.key), heading, scene: env, path,
+    header: [...identity, [io, prefix, nc, rate, cards, pd].join(' · ')],
+    axis: [...identity, `${scene} · ${io} · 前缀 ${prefix} · ${cards} 卡`,
+      `请求/并发 ${nc} · ${rate}${Number.isFinite(v7n(rate)) ? ' req/s' : ''} · P/D ${pd}`],
+    fields: [...v7chartLoadFields(row), ['场景', scene], ['测试方式', compareValue(row.phase)],
+      ['总卡数', cards], ['P / D 实例数', pd], ['数据性质 / 验收', row.theory ? '理论计算' : compareValue(row.status)]]
   };
 }
 
+// Use the same inline font metrics for the live SVG and its standalone PNG.
+function v7axisRows(points, width) {
+  const ctx = document.createElement('canvas').getContext('2d');
+  return points.map(point => {
+    const rows = [];
+    point.detail.axis.forEach((line, i) => {
+      ctx.font = (i ? '400' : '700') + ' 12px Arial, "Microsoft YaHei", sans-serif';
+      let current = '';
+      for (const char of line) {
+        if (current && ctx.measureText(current + char).width > width) {
+          rows.push({text:current, bold:i===0});
+          current = '';
+        }
+        current += char;
+      }
+      rows.push({text:current, bold:i===0});
+    });
+    return rows;
+  });
+}
+
 function v7chartDetailMetric(chart, point) {
+  if(point.value == null && point.display)return [chart.metricLabel || chart.title, point.display];
   return [chart.metricLabel || chart.title, [v7chartNumber(point.value), chart.unit].filter(Boolean).join(' ')];
 }
 
@@ -348,17 +382,35 @@ function v7chartDetailText(chart, point) {
     ...[...fields, v7chartDetailMetric(chart, point)].map(([name, value]) => name + ' ' + value)].join('，');
 }
 
+// Reflow only ordinary comparisons. A width change must not change the
+// underlying point order, and chart zoom still gets a scrollable viewport.
+const v7CompareResize = new ResizeObserver(entries => {
+  for (const {target} of entries) {
+    if (!target.isConnected || !target.clientWidth || target.clientWidth===Number(target.dataset.plotWidth)) continue;
+    target.dataset.plotWidth=target.clientWidth;
+    const focused = target.querySelector('[data-b7-detail-label]:focus')?.dataset.b7Point;
+    target.innerHTML=v7svg(target.id.slice('chart-'.length));
+    if (focused!=null) target.querySelector('[data-b7-detail-label][data-b7-point="'+focused+'"]')?.focus({preventScroll:true});
+  }
+});
+
 function v7svg(id) {
   const chart = B7.chartDefs[id];
   if (!chart) return '';
   const zoom = B7.zoom[id] || {x: 100, y: 100};
   const points = chart.data;
   const horizontal = chart.orientation === 'h';
-  const width = Math.max(horizontal ? 780 : 640, horizontal ? 780 : points.length * 120) * zoom.x / 100;
-  const height = (horizontal ? Math.max(210, 62 + 24 * points.length) : 320) * zoom.y / 100;
   const left = horizontal ? 215 : 70, right = horizontal ? 75 : 20;
-  const top = 34, bottom = horizontal ? 32 : 68;
-  const plotWidth = width - left - right, plotHeight = height - top - bottom;
+  const expanded = !horizontal && points.length && points.every(p => p.detail?.axis);
+  const available = ($('chart-'+id)?.clientWidth || 0) - left - right;
+  const width = expanded ? Math.ceil(left + right + Math.max(270 * points.length, Math.max(540, available, 289 * points.length) * zoom.x / 100))
+    : Math.max(horizontal ? 780 : 640, horizontal ? 780 : points.length * 120) * zoom.x / 100;
+  const plotWidth = width - left - right;
+  const labels = expanded ? v7axisRows(points, plotWidth / points.length - 22) : null;
+  const top = 34, bottom = labels ? 22 + 19 * Math.max(...labels.map(rows=>rows.length)) : horizontal ? 32 : 68;
+  const height = labels ? Math.ceil(top + 218 * zoom.y / 100 + bottom)
+    : (horizontal ? Math.max(210, 62 + 24 * points.length) : 320) * zoom.y / 100;
+  const plotHeight = height - top - bottom;
   const peak = Math.max(1, ...points.map(point => Number(point.value)));
   const max = Math.min(Number.MAX_VALUE, peak * 1.14);
   const interactive = points.some(point => point.detail);
@@ -407,8 +459,18 @@ function v7svg(id) {
       const hitWidth = Math.min(step - 2, 190);
       svg += bar(`x="${x}" y="${y}" width="${barWidth}" height="${Math.max(0, barHeight)}"`);
       svg += `<text x="${x + barWidth / 2}" y="${y - 7}" text-anchor="middle" fill="#37414e">${formatted}</text>`;
-      svg += category(`x="${x + barWidth / 2}" y="${axisY + 18}" text-anchor="middle" fill="#596574" font-size="10"`,
-        19, 17, `x="${x + (barWidth - hitWidth) / 2}" y="${axisY + 4}" width="${hitWidth}" height="22"`);
+      if (labels) {
+        const center = x + barWidth / 2;
+        svg += `<g${pointAttr} data-b7-detail-label tabindex="0" role="button" aria-label="${esc(v7chartDetailText(chart, point))}">
+          <rect x="${center - step / 2 + 2}" y="${axisY + 3}" width="${step - 4}" height="${bottom - 7}" fill="transparent"/>`;
+        labels[index].forEach(({text,bold},i) => {
+          svg += `<text x="${center}" y="${axisY + 20 + i*19}" text-anchor="middle" pointer-events="none" aria-hidden="true" font-size="12" font-weight="${bold?700:400}" fill="${bold?'#17344b':'#506780'}">${esc(text)}</text>`;
+        });
+        svg += '</g>';
+      } else {
+        svg += category(`x="${x + barWidth / 2}" y="${axisY + 18}" text-anchor="middle" fill="#596574" font-size="10"`,
+          19, 17, `x="${x + (barWidth - hitWidth) / 2}" y="${axisY + 4}" width="${hitWidth}" height="22"`);
+      }
     }
     if(point.detail)svg+='</g>';
   });
@@ -420,23 +482,26 @@ let chartDrawerFocus=null;
 function v7chartPoint(target) {
   const svg = target?.closest('[data-b7-detail-chart]');
   const chart = B7.chartDefs[svg?.dataset.b7DetailChart];
-  const point = chart?.data[target?.dataset.b7Point];
+  // Table columns include missing values, whereas plotted points do not.
+  const data = target?.hasAttribute('data-b7-heading') ? chart?.headerPoints : chart?.data;
+  const point = data?.[target?.dataset.b7Point];
   return target?.isConnected && point?.detail?.rowKey === target.dataset.b7PointKey ? {chart, point} : null;
 }
 
 function v7chartDetailContent(chart, point) {
   const {heading, scene, path, fields} = point.detail;
   const metrics = [...fields, v7chartDetailMetric(chart, point)];
-  return `<div class="b7-point-title">${esc(heading)}</div><div class="b7-point-meta"><span>${esc(scene)}</span><span class="b7-point-path">${esc(path)}</span></div><dl class="b7-point-fields">${metrics.map(([label, value], index) =>
+  const title = point.detail.header ? '' : `<div class="b7-point-title">${esc(heading)}</div>`;
+  return `${title}<div class="b7-point-meta"><span>${esc(scene)}</span><span class="b7-point-path">${esc(path)}</span></div><dl class="b7-point-fields">${metrics.map(([label, value], index) =>
     `<div${index === 2 || index === metrics.length - 1 ? ' class="b7-point-wide"' : ''}><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`
   ).join('')}</dl>`;
 }
 
 function v7runChartSummary(chart,point){
   const [label,value]=v7chartDetailMetric(chart,point);
-  const {heading,scene,path}=point.detail;
+  const {heading,scene,path,header}=point.detail;
   return `<section class="run-chart-summary">
-    <div><b>${esc(heading)}</b><div class="muted">${esc(scene)} · ${esc(path)}</div></div>
+    <div><b>${esc(header ? header[1] : heading)}</b><div class="muted">${esc(header ? header[2] : scene+' · '+path)}</div></div>
     <div>${esc(label)}<strong>${esc(value)}</strong></div>
     <details><summary>图表数据</summary><div class="b7-point-details">${v7chartDetailContent(chart,point)}</div></details>
   </section>`;
@@ -447,14 +512,14 @@ function v7openChartDetail(target){
   if(!resolved)return;
   const {chart,point}=resolved;
   const container=target.closest('[data-b7-detail-chart]');
-  chartDrawerFocus=target.hasAttribute('data-b7-detail-label')?target:
+  chartDrawerFocus=target.matches('[data-b7-detail-label],[data-b7-heading]')?target:
     container.querySelector('[data-b7-detail-label][data-b7-point="'+target.dataset.b7Point+'"]');
   const run=uniqueChartRun(point.detail.rowKey);
   if(run&&suiteOf(run.suiteId)){
     showRun(run.id,{chart,point});
   }else{
     // Some historical projections have no unique run. Never guess from a Case ID.
-    openDrawer(chart.report?'测试详情':'基线对比详情','未唯一关联运行记录，仅展示图表数据',
+    openDrawer(chart.report?'测试详情':point.detail.heading,'未唯一关联运行记录，仅展示图表数据',
       `<div class="b7-point-details">${v7chartDetailContent(chart,point)}</div>`);
   }
 }
@@ -555,8 +620,13 @@ function v7compareCharts(chosen) {
   const methods = new Set(chosen.map(row => compareMethod9(row.r)));
   if (methods.has('slo_process')) return '<div class="b7empty">摸高过程仅用于轨迹分析，不进入性能基线排名。请在测试结果工作台查看过程轨迹。</div>';
   const details = chosen.map(v7compareChartDetail);
+  // Persist table preferences per metric and ordered set, never by the column index alone.
+  const selection = stableHash(JSON.stringify(details.map(d=>d.rowKey)));
   const pair = chosen.length === 2;
-  const headers = chosen.map((r,i) => `<th title="${esc(v7labelRow(r))}">#${i+1} ${esc(r.device)} ${esc(r.version)} · ${esc(v7route(r))}</th>`).join('');
+  const headers = details.map((detail,i) => `<th data-t108-field="record-${i}">
+    <button type="button" data-b7-heading data-b7-point="${i}" data-b7-point-key="${esc(detail.rowKey)}"
+      aria-label="${esc(detail.header.join('，'))}，查看详情">${detail.header.map(line => '<span>'+esc(line)+'</span>').join('')}</button>
+    </th>`).join('');
   const extra = pair ? '<td>—</td>' : '';
   const charts = [];
   for (const key of B7.metrics) {
@@ -568,19 +638,19 @@ function v7compareCharts(chosen) {
     const best = numbers.length < 2 ? null : direction === 1 ? Math.max(...numbers) : Math.min(...numbers);
     const better = cell => best !== null && cell.value === best;
     const points = chosen.map((row,i) => ({
-      label:`#${i+1} ${v7labelRow(row)}`, value:cells[i].value, detail:details[i],
+      label:`#${i+1} ${v7labelRow(row)}`, value:cells[i].value, display:cells[i].display, detail:details[i],
       color:better(cells[i]) ? '#a51f30' : '#476bb6'
     }));
     const delta = pair && numbers.length === 2 && numbers[0] !== 0 ? 100 * (numbers[1] / numbers[0] - 1) : null;
     const percent = Number.isFinite(delta) ? delta.toFixed(1) + '%' : '—';
     charts.push(`<div style="margin:18px 0 8px;font-weight:600">${esc(label)}对比 (${esc(unit)})</div>
-      <div class="b7scroll"><table class="b7table" data-compare-metric="${key}"><thead><tr><th>指标</th>${headers}${pair ? '<th>#2 相对 #1</th>' : ''}</tr></thead>
+      <div class="b7scroll"><table class="b7table" data-compare-metric="${key}" data-t108-id="compare|${key}|${selection}" data-b7-detail-chart="cmp-${key}"><thead><tr><th>指标</th>${headers}${pair ? '<th>#2 相对 #1</th>' : ''}</tr></thead>
       <tbody><tr><td>${esc(label)}</td>${cells.map(cell => `<td class="${better(cell) ? 'b7better' : ''}">${esc(cell.display)}</td>`).join('')}${pair ? '<td>'+percent+'</td>' : ''}</tr>
-      <tr><td>最大并发</td>${chosen.map(row => '<td>'+esc(v7disp(row.c))+'</td>').join('')}${extra}</tr>
-      <tr><td>数据性质</td>${chosen.map(row => '<td>'+esc(row.theory ? '理论计算' : row.status)+'</td>').join('')}${extra}</tr></tbody></table></div>
+      <tr><td>最大并发</td>${chosen.map(row => '<td>'+esc(v7disp(row.c))+'</td>').join('')}${extra}</tr></tbody></table></div>
       ${v7chart('cmp-'+key,label,unit,points)}`);
   }
-  return v7compareNotice(chosen, methods) + (charts.join('') || '<div class="b7empty">请选择至少一个图表指标</div>');
+  const guide = charts.length ? '<div class="b7-param-guide"><b>表头参数</b> 输入/输出 · 前缀比例 · 请求数/最大并发 · 请求速率 (req/s) · 卡数 · P/D 实例数</div>' : '';
+  return v7compareNotice(chosen, methods) + guide + (charts.join('') || '<div class="b7empty">请选择至少一个图表指标</div>');
 }
 function v7reportRows(type) {
   return v7rows().filter(r => (type==='version' ? String(r.version)===B7.version : r.device===B7.hw) &&
@@ -663,7 +733,9 @@ function v7features(){let rs=v7rows().filter(r=>r.config||r.parallel);return `<s
 const V7OLD_RENDER=render;
 const V7OLD_REVIEW=renderReview6;
 renderReview6=function(){return V7OLD_REVIEW().replace('未取得，V0.5查询框架暂保留','已核对原平台参考图片，覆盖5个主体页面及配置浮窗')+`<section class="panel">${titlePanel('V1.0.9 · 界面覆盖与数据边界')}<div class="panelbody"><table><thead><tr><th>功能</th><th>来源图片序号</th><th>本版状态</th></tr></thead><tbody>${[['数据总览','01–02','版本明细、硬件卡片、标签跳转'],['性能数据查询','03–11, 33–37','宽表、查询筛选、排序分页、CSV、配置明细'],['对比工作台','12–24','多选筛选、勾选图表、横纵缩放、PNG导出'],['按版本总结','25–30','按模型/设备展开、性能图表、明细'],['按硬件总结','31–32','按硬件分组、高吞吐和低时延分析'],['数据规模','01、33','原平台1794条总览、LLM 1376条；本地626条源事实，非完整原平台库']].map(row=>'<tr>'+row.map(x=>`<td>${esc(x)}</td>`).join('')+'</tr>').join('')}</tbody></table><p class="desc">特性浮窗复刻已知配置字段与明细交互；各记录具体开关数据未完整提供，显示未采集。其他V0.6工作台保留原实现。无真实AISBench请求或后端数据库。</p></div></section>`};
-render=function(){reportCharts.clear();V7_CACHE=null;V7_DEVICES=null;if(!V7BASE.includes(S.view)){V7OLD_RENDER();return}labSelectNav(S.view==='caseCompare'?'compare':S.view);$('crumb').innerHTML='模型性能基线 <span style="padding:0 7px;color:#a2afbd">/</span> <strong>'+esc(labels[S.view][1])+'</strong>';B7.chartDefs={};let f={overview:v7overview,history:v7history,compare:v7compare,performanceAnalysis:renderPerformanceAnalysis,versions:()=>v7reports('version'),hardware:()=>v7reports('hardware'),features:v7features,caseCompare:()=>typeof renderDualPath==='function'?renderDualPath():''};$('content').innerHTML=`<div class="baseline7">${baselineHeader()}${f[S.view]()}</div>`;reportCharts.mount();};
+render=function(){v7CompareResize.disconnect();reportCharts.clear();V7_CACHE=null;V7_DEVICES=null;if(!V7BASE.includes(S.view)){V7OLD_RENDER();return}labSelectNav(S.view==='caseCompare'?'compare':S.view);$('crumb').innerHTML='模型性能基线 <span style="padding:0 7px;color:#a2afbd">/</span> <strong>'+esc(labels[S.view][1])+'</strong>';B7.chartDefs={};let f={overview:v7overview,history:v7history,compare:v7compare,performanceAnalysis:renderPerformanceAnalysis,versions:()=>v7reports('version'),hardware:()=>v7reports('hardware'),features:v7features,caseCompare:()=>typeof renderDualPath==='function'?renderDualPath():''};$('content').innerHTML=`<div class="baseline7">${baselineHeader()}${f[S.view]()}</div>`;reportCharts.mount();
+  if(S.view==='compare')document.querySelectorAll('.b7chartviewport[id^="chart-cmp-"]').forEach(node=>v7CompareResize.observe(node));
+};
 const V7_MENU_SELECTOR = '#content details.b7multi[data-b7menu]';
 window.addEventListener('click', event => {
   if (S.view !== 'compare') return;
