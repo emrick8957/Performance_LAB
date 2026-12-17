@@ -56,8 +56,8 @@ document.addEventListener('click',e=>{
 function exportWorkspaceBackup(){
  try{
   const workspace=LAB_SHARED.mode==='admin' ? LAB_SHARED.backup() : DB;
-  download('Performance_LAB_V1.1.29_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
- }catch(error){toast('未能生成备份。请检查连接并重新下载，勿用不完整的文件恢复。');}
+  download('Performance_LAB_V1.1.30_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
+ }catch(error){toast(error.code==='STEP_UP_REQUIRED'||error.code==='SESSION_REQUIRED'?error.message:'未能生成备份。请检查连接后重新下载。');}
 }
 
 restoreWorkspace=function(file){

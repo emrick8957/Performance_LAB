@@ -1039,7 +1039,8 @@ class WorkspaceStore:
         connection.execute("UPDATE workspace_meta SET revision=?,payload=? WHERE singleton=1",
                            (revision, json_text(metadata)))
 
-    def save(self, expected, submitted, admin=False, seed=False, *, publisher=False, restore=False, bindings=None):
+    def save(self, expected, submitted, admin=False, seed=False, *, publisher=False, restore=False,
+             bindings=None, actor=None, before_restore=None):
         if type(expected) is not int or expected < 0:
             raise InvalidWorkspace("工作区修订号无效")
         if restore and not admin:
@@ -1133,7 +1134,7 @@ class WorkspaceStore:
                     validate_saved_bindings(state)
             state["imports"] = state.get("imports", [])
             if restore or (seed and governance.FIELD in state):
-                governance.prepare_restore(previous, state)
+                governance.prepare_restore(previous, state, actor=actor)
                 if restore and state == previous:
                     return snapshot(revision, previous, admin, publisher)
             elif not seed:
@@ -1163,16 +1164,25 @@ class WorkspaceStore:
                     state["workloadUsageHistory"] = sorted(history)
                 else:
                     state.pop("workloadUsageHistory", None)
+            if actor and not restore and state.get("audit") != previous.get("audit"):
+                existing = {event["id"]: event for event in previous.get("audit", [])
+                            if isinstance(event, dict) and isinstance(event.get("id"), str)}
+                for event in state.get("audit", []):
+                    if isinstance(event, dict) and isinstance(event.get("id"), str):
+                        original = existing.get(event["id"])
+                        event["actor"] = original.get("actor", actor) if original else actor
+            if restore and before_restore:
+                before_restore(revision, previous)
             self.write(connection, revision + 1, state, previous)
             return snapshot(revision + 1, state, admin, publisher)
 
-    def baseline(self, request, *, admin=False, publisher=False):
+    def baseline(self, request, *, admin=False, publisher=False, actor=None):
         if not (admin or publisher):
             raise ForbiddenChange("基线操作仅限本机授权入口")
         action = request.get("action")
         if action not in ("preview", "commit"):
             raise InvalidWorkspace("基线操作类型无效")
-        actor = "本机管理员" if admin else "本机发布端"
+        actor = actor or ("本机管理员" if admin else "本机发布端")
         try:
             with closing(self.connect()) as connection, connection:
                 connection.execute("BEGIN IMMEDIATE" if action == "commit" else "BEGIN")
@@ -1185,7 +1195,7 @@ class WorkspaceStore:
                 if type(request.get("revision")) is not int or request["revision"] != revision:
                     raise WorkspaceConflict("工作区已更新，请重新预览基线")
                 state = deepcopy(previous)
-                receipt = governance.execute(state, request, admin=admin)
+                receipt = governance.execute(state, request, admin=admin, actor=actor)
                 self.write(connection, revision + 1, state, previous)
                 return {**snapshot(revision + 1, state, admin, publisher), "receipt": receipt}
         except governance.BaselineConflict as error:
@@ -1193,7 +1203,7 @@ class WorkspaceStore:
         except governance.BaselineForbidden as error:
             raise ForbiddenChange(str(error)) from error
 
-    def change_catalog(self, expected, change):
+    def change_catalog(self, expected, change, *, actor=None):
         if type(expected) is not int or expected < 0:
             raise InvalidWorkspace("工作区修订号无效")
         with closing(self.connect()) as connection, connection:
@@ -1204,6 +1214,8 @@ class WorkspaceStore:
             catalog, event = edit_catalog(previous, change)
             if event is None:
                 return snapshot(revision, previous, True)
+            if actor:
+                event["actor"] = actor
             state = {**previous, "configCatalog": catalog, "audit": [*previous.get("audit", []), event]}
             metadata = {key: value for key, value in state.items() if key not in {"suites", "results", "imports"}}
             connection.execute("UPDATE workspace_meta SET revision=?,payload=? WHERE singleton=1",

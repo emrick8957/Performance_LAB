@@ -478,9 +478,9 @@ def prior_receipt(state, request, actor):
     return receipt
 
 
-def execute(state, request, *, admin=False):
+def execute(state, request, *, admin=False, actor=None):
     operation = request["operation"]
-    actor = "本机管理员" if admin else "本机发布端"
+    actor = actor or ("本机管理员" if admin else "本机发布端")
     checked = plan(state, request, admin=admin)
     if checked["requiresMigration"]:
         raise BaselineConflict("先由管理员确认存量代表，再开启发布")
@@ -659,7 +659,7 @@ def reconcile(state):
     governance["active"] = retained
 
 
-def prepare_restore(previous, restored):
+def prepare_restore(previous, restored, *, actor=None):
     """Rebuild slots after a restore; old data is kept as pending history."""
     incoming = restored.pop(FIELD, None)
     original = previous.get(FIELD)
@@ -712,6 +712,6 @@ def prepare_restore(previous, restored):
     active = {(entry["releaseId"], entry["runId"]) for entry in governance["active"]}
     for entry in (original or empty())["active"]:
         if (entry["releaseId"], entry["runId"]) not in active:
-            add_event(restored, governance, "恢复备份时退出占位", "本机管理员", "恢复工作区副本", previous=entry)
+            add_event(restored, governance, "恢复备份时退出占位", actor or "本机管理员", "恢复工作区副本", previous=entry)
     restored[FIELD] = governance
     reconcile(restored)

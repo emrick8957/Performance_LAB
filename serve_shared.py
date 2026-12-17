@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 from baseline_governance import BaselineForbidden
 from shared_store import (ForbiddenChange, InvalidWorkspace, WorkspaceConflict,
                           WorkspaceStore, json_text)
+from super_admin import (AdminState, LOGOUT, MANAGEMENT, PREFIX, SESSION, WORKBENCH, mount)
 
 ROOT = Path(__file__).resolve().parent
 MAX_BODY = 32 * 1024 * 1024
@@ -25,11 +26,12 @@ def workspace_problem(code, effect, action, field=""):
             "requestId": uuid4().hex}
 
 
-def reply(start, status, payload, method="GET", content_type="application/json; charset=utf-8"):
+def reply(start, status, payload, method="GET", content_type="application/json; charset=utf-8",
+          *, referrer_policy="no-referrer"):
     body = payload if isinstance(payload, bytes) else json_text(payload).encode("utf-8")
     start(status, [("Content-Type", content_type), ("Content-Length", str(len(body))),
                    ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
-                   ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer")])
+                   ("X-Frame-Options", "DENY"), ("Referrer-Policy", referrer_policy)])
     return [body] if method != "HEAD" else []
 
 
@@ -85,11 +87,11 @@ def navigation_page(dist, mode, normal_url):
     return before + b"<!--lab-shell-->", shells, b"<!--/lab-shell-->" + after
 
 
-def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admin_url=None):
+def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admin_url=None, remote=False):
     dist = Path(dist)
     mode = "admin" if admin else "local" if publisher else "public"
     before, shells, after = navigation_page(dist, mode, normal_url)
-    if mode == "local" and os.environ.get("LAB_PA_APPROVED_CAPS"):
+    if mode == "local" and not remote and os.environ.get("LAB_PA_APPROVED_CAPS"):
         # This optional operator-owned file is outside the workspace and only available on loopback.
         with Path(os.environ["LAB_PA_APPROVED_CAPS"]).open(encoding="utf-8-sig") as handle:
             approvals = json.load(handle)
@@ -102,13 +104,26 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
     pages = {"/", "/admin.html" if admin else "/index.html"}
     guest_parts = navigation_page(dist, "guest", None) if mode == "public" else None
 
-    def lab_page(guest, query):
+    def lab_page(guest, query, grant):
         prefix, variants, suffix = guest_parts if guest else (before, shells, after)
         default = "published" if admin else "overview"
         view = parse_qs(query, keep_blank_values=True).get("view", [default])[0]
         if not admin and view == "caseCompare":
             view = "compare"
-        return prefix + variants.get(view, variants[default]).encode() + suffix
+        shell = variants.get(view, variants[default])
+        if grant:
+            api = PREFIX + ("/manage" if admin else "")
+            attrs = f'<body data-lab-api="{api}" data-lab-csrf="{escape(grant.csrf)}"'
+            prefix = prefix.replace(b"<body ", (attrs + " ").encode(), 1)
+            controls = (f'<a class="entry107" href="{SESSION}" target="_blank" rel="noopener">身份复核 ↗</a>'
+                        f'<form method="post" action="{LOGOUT}">'
+                        f'<input type="hidden" name="csrf" value="{escape(grant.csrf)}">'
+                        '<button type="submit">退出登录</button></form>')
+            shell = (shell.replace("本机管理员控制台", "公网超级管理员控制台")
+                     .replace("仅本机回环入口", "公网 HTTPS 管理入口")
+                     .replace("本地数据治理", "公网数据治理")
+                     .replace('<div class="topright">', '<div class="topright">' + controls, 1))
+        return prefix + shell.encode() + suffix
 
     def redirect(start, target, query):
         suffix = "?" + query if query and all(32 < ord(char) < 127 for char in query) else ""
@@ -118,13 +133,15 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
     def app(env, start):
         method, path = env["REQUEST_METHOD"], env.get("PATH_INFO", "/")
         host = env.get("HTTP_HOST", "")
-        if (admin or publisher) and not local_host(host):
+        grant = env.get("lab.super_admin") if remote else None
+        if (remote and grant is None) or (not remote and (admin or publisher) and not local_host(host)):
             return reply(start, "403 Forbidden", {"error": "管理入口仅限本机"}, method)
         guest = mode == "public" and env.get("HTTP_X_PERFORMANCE_LAB_ACCESS") == "guest"
         if guest and (method not in {"GET", "HEAD"} or path not in {"/", "/index.html", "/api/workspace"}):
             return reply(start, "403 Forbidden", {"error": "游客账号仅可浏览"}, method)
         if method in {"GET", "HEAD"} and path in pages:
-            return reply(start, "200 OK", lab_page(guest, env.get("QUERY_STRING", "")), method, "text/html; charset=utf-8")
+            return reply(start, "200 OK", lab_page(guest, env.get("QUERY_STRING", ""), grant), method,
+                         "text/html; charset=utf-8", referrer_policy="same-origin" if grant else "no-referrer")
         if method in {"GET", "HEAD"}:
             if admin and path == "/index.html" and normal_url:
                 return redirect(start, normal_url, env.get("QUERY_STRING", ""))
@@ -136,7 +153,8 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             return reply(start, "403 Forbidden", {"error": "配置管理仅限管理员入口"}, method)
         if path == "/api/baselines" and not (admin or publisher):
             return reply(start, "403 Forbidden", {"error": "基线操作仅限本机授权入口"}, method)
-        if path not in {"/api/workspace", "/api/config-catalog", "/api/baselines"}:
+        remote_backup = remote and admin and path == "/api/backup"
+        if path not in {"/api/workspace", "/api/config-catalog", "/api/baselines"} and not remote_backup:
             return reply(start, "404 Not Found", {"error": "地址不存在"}, method)
         try:
             if path == "/api/workspace" and method in {"GET", "HEAD"}:
@@ -148,23 +166,36 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
                     or env.get("HTTP_SEC_FETCH_SITE") == "cross-site"):
                 raise ForbiddenChange("拒绝跨站写入")
             request = body_json(env)
-            if path == "/api/config-catalog":
-                saved = store.change_catalog(request.get("revision"), request)
+            revision = request.get("revision")
+            restore = path == "/api/workspace" and request.get("restore", False)
+            if type(restore) is not bool:
+                raise InvalidWorkspace("恢复标志无效")
+            recent = path != "/api/baselines" or request.get("action") != "preview"
+            operation = {"/api/config-catalog": "catalog.change", "/api/backup": "workspace.backup",
+                         "/api/baselines": "baseline.commit" if recent else "baseline.preview"}.get(
+                             path, "workspace.restore" if restore else "workspace.save")
+            if grant and not grant.begin(operation, revision, recent=recent):
+                payload = workspace_problem("STEP_UP_REQUIRED", "本次操作需要重新验证身份。", "请打开“身份复核”，完成验证后重试。")
+                payload["requestId"] = grant.request_id
+                return reply(start, "403 Forbidden", payload, method)
+            actor = grant.actor if grant else None
+            if remote_backup:
+                saved = store.get(admin=True)
+            elif path == "/api/config-catalog":
+                saved = store.change_catalog(revision, request, actor=actor)
             elif path == "/api/baselines":
-                saved = store.baseline(request, admin=admin, publisher=publisher)
+                saved = store.baseline(request, admin=admin, publisher=publisher, actor=actor)
             else:
-                restore = request.get("restore", False)
-                if type(restore) is not bool:
-                    raise InvalidWorkspace("恢复标志无效")
-                saved = store.save(request.get("revision"), request.get("workspace"), admin,
-                                   publisher=publisher, restore=restore, bindings=request.get("bindings"))
+                saved = store.save(revision, request.get("workspace"), admin, publisher=publisher,
+                                   restore=restore, bindings=request.get("bindings"), actor=actor,
+                                   before_restore=grant.preserve_workspace if grant else None)
             return reply(start, "200 OK", saved, method)
         except WorkspaceConflict:
             return reply(start, "409 Conflict", workspace_problem(
                 "REVISION_STALE", "另一页面已更新，本次未保存。", "请保留输入，刷新后重新确认。"), method)
         except (ForbiddenChange, BaselineForbidden):
             return reply(start, "403 Forbidden", workspace_problem(
-                "ACCESS_DENIED", "当前入口不能完成此操作。", "请核对权限，发布与管理操作请使用本机授权入口。"), method)
+                "ACCESS_DENIED", "当前入口不能完成此操作。", "请核对权限，发布与管理操作需要授权入口。"), method)
         except (InvalidWorkspace, ValueError, RecursionError) as error:
             messages = {
                 "导入存在重复或无效 Run 标识": ("IMPORT_ID_CONFLICT", "导入编号重复或无效。", "请核对来源和已有记录。"),
@@ -185,7 +216,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
     return app
 
 
-def serve(store, dist, editor_port, admin_port, catalog_port):
+def serve(store, dist, editor_port, admin_port, catalog_port, super_admin_origin=None):
     from waitress import create_server
 
     normal_url = f"http://127.0.0.1:{admin_port}/index.html"
@@ -197,7 +228,13 @@ def serve(store, dist, editor_port, admin_port, catalog_port):
             listeners.callback(server.close)
             return server
 
-        editor = listener(make_app(store, dist), editor_port, 4)
+        public_app = make_app(store, dist)
+        if super_admin_origin:
+            auth = AdminState(store.path.parent / "super-admin")
+            remote_workbench = make_app(store, dist, publisher=True, admin_url=MANAGEMENT, remote=True)
+            remote_management = make_app(store, dist, admin=True, normal_url=WORKBENCH, remote=True)
+            public_app = mount(public_app, remote_workbench, remote_management, auth, super_admin_origin)
+        editor = listener(public_app, editor_port, 4)
         publisher = listener(make_app(store, dist, publisher=True, admin_url=admin_url), admin_port, 2)
         admin = listener(make_app(store, dist, admin=True, normal_url=normal_url), catalog_port, 2)
         for name, server in (("publisher", publisher), ("admin", admin)):
@@ -229,6 +266,7 @@ def main():
     commands.add_parser("status", help="Check database integrity and record counts")
     run = commands.add_parser("serve", help="Start the loopback workbench and admin listeners")
     run.add_argument("--dist", type=Path, default=ROOT / "dist")
+    run.add_argument("--super-admin-origin", help="Dedicated administrator route on this HTTPS origin")
     run.add_argument("--editor-port", type=int, default=8766)
     run.add_argument("--admin-port", type=int, default=8767, help="Existing local workbench port")
     run.add_argument("--catalog-port", type=int, default=8768, help="Dedicated loopback administration port")
@@ -248,7 +286,7 @@ def main():
             ports = (args.editor_port, args.admin_port, args.catalog_port)
             if len(set(ports)) != 3 or any(not 1 <= port <= 65535 for port in ports):
                 parser.error("The shared editor, local workbench and administrator require separate valid ports.")
-            serve(store, args.dist, *ports)
+            serve(store, args.dist, *ports, super_admin_origin=args.super_admin_origin)
     except (OSError, ValueError, WorkspaceConflict, sqlite3.Error) as error:
         parser.exit(1, f"{error}\n")
 

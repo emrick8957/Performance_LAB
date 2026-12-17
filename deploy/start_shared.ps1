@@ -69,6 +69,11 @@ $api = $null
 $gateway = $null
 try {
     $apiArgs = '"{0}" --db "{1}" serve --editor-port {2} --admin-port {3} --catalog-port {4}' -f (Join-Path $appRoot 'serve_shared.py'), $dbPath, $EditorPort, $AdminPort, $CatalogPort
+    $superAdminSite = $null
+    if ($Site -match '^https://' -and (Test-Path -LiteralPath (Join-Path $privateDirectory 'super-admin\access.sqlite') -PathType Leaf)) {
+        $apiArgs += ' --super-admin-origin "{0}"' -f $Site
+        $superAdminSite = $Site + '/super-admin/'
+    }
     $api = Start-Process -FilePath $pythonPath -ArgumentList $apiArgs -WorkingDirectory $appRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'api.log') -RedirectStandardError (Join-Path $logs 'api-error.log')
     $ready = $false
     foreach ($attempt in 1..180) {
@@ -85,6 +90,7 @@ try {
     if ($gateway.WaitForExit(700)) { throw "Caddy did not start. See $logs." }
     [pscustomobject] @{
         Site = $Site
+        SuperAdmin = $superAdminSite
         DirectHttpSite = $directSite
         CompatHttpSite = $env:LAB_HTTP_COMPAT_SITE
         Administrator = "http://127.0.0.1:$CatalogPort/admin.html"

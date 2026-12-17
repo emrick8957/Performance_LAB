@@ -20,7 +20,8 @@ FILES = ("serve_shared.py", "shared_store.py", "requirements-shared.txt", "dist/
 
 
 def hashes(root):
-    return {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in FILES}
+    files = (*FILES, "super_admin.py") if (root / "super_admin.py").is_file() else FILES
+    return {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in files}
 
 
 def prepare(repo, install, data, browser, log):
@@ -53,10 +54,10 @@ def prepare(repo, install, data, browser, log):
         with TemporaryDirectory(dir=parent) as stage:
             ready = Path(stage) / "ready"
             app = ready / "app"
-            for name in FILES:
+            for name in result["files"]:
                 (app / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(rollback / name, app / name)
-            wait_for_staged_files([app / name for name in FILES], log)
+            wait_for_staged_files([app / name for name in result["files"]], log)
             if hashes(app) != result["files"]:
                 raise ValueError("回退包复制校验失败")
             (ready / "receipt.json").write_text(json.dumps(result, indent=2), encoding="utf-8")

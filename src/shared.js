@@ -2,6 +2,8 @@
 const LAB_SHARED = (() => {
  const mode=document.body.dataset.sharedLab||'', publicEntry=mode==='public';
  const guest=publicEntry&&document.body.dataset.guest==='true';
+ const api=document.body.dataset.labApi||'', csrf=document.body.dataset.labCsrf;
+ const drafts=()=>api?sessionStorage:localStorage;
  const draftKey='performance-lab-batch12-draft';
  const keys=['suites','results','imports'];
  let server=null, prepared=null;
@@ -10,9 +12,10 @@ const LAB_SHARED = (() => {
  function request(method,payload,path='/api/workspace'){
   if(guest&&method!=='GET')throw Error('游客账号仅可浏览');
   const xhr=new XMLHttpRequest();
-  xhr.open(method,path,false);
+  xhr.open(method,api+path,false);
+  if(csrf&&method!=='GET')xhr.setRequestHeader('X-LAB-CSRF',csrf);
   if(payload)xhr.setRequestHeader('Content-Type','application/json');
-  const reading=method==='GET'||payload?.action==='preview';
+  const reading=method==='GET'||path==='/api/backup'||payload?.action==='preview';
   const unknown=reading?'暂时无法读取数据，请检查连接后刷新。':'暂时无法确认是否保存，请先核对最新记录，避免重复提交。';
   let response;
   try{
@@ -31,11 +34,11 @@ const LAB_SHARED = (() => {
   return response;
  }
  function readDraft(){
-  try{return JSON.parse(localStorage.getItem(draftKey)||'null');}catch{return null;}
+  try{return JSON.parse(drafts().getItem(draftKey)||'null');}catch{return null;}
  }
  function saveDraft(draft){
   if(guest)return;
-  try{localStorage.setItem(draftKey,JSON.stringify(draft??null));}catch{}
+  try{drafts().setItem(draftKey,JSON.stringify(draft??null));}catch{}
  }
  function localCopy(){
   const data=copy(server.workspace);
@@ -113,7 +116,7 @@ const LAB_SHARED = (() => {
   return localCopy();
  }
  function backup(){
-  return copy(request('GET').workspace);
+  return copy((api?request('POST',{},'/api/backup'):request('GET')).workspace);
  }
  function restore(workspace){
   server=request('PUT',{revision:server.revision,workspace,restore:true});
