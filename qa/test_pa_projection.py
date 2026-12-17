@@ -26,6 +26,65 @@ class ReadSource:
 class Quiet(WSGIRequestHandler):
     def log_message(self,*args):pass
 
+def mixed_fixture():
+    """Fixed-load runs in two shared card pools, with and without split-role leftovers."""
+    state=fixture()
+    for i,(suite,run) in enumerate(zip(state['suites'],state['results'])):
+        c=2**(i%2)
+        suite['route']='ASCEND_NATIVE' if i<2 else 'MA_SERVICE'
+        profile=suite['profile']
+        profile.update(deploy='PD混部',cards=1,parallel='TP1')
+        if c==1:
+            for key in ('p','d','pcards','dcards'):
+                del profile[key]
+        suite['rows'][0].update(input_len=4096,output_len=1024,concurrency=c,data_num=4*c,prefix_num=c)
+        run['values'].update(total_req=4*c,max_concurrency=c)
+    return state
+
+
+def check_mixed(page,store):
+    original=store.state
+    store.state=mixed_fixture()
+    store.revision+=1
+    page.reload()
+    page.wait_for_selector('#pa-groups-v2 tbody tr')
+    assert page.evaluate("paAll.map(g=>[g.grade,g.points.length,g.buckets.size])")==[['B',2,2]]*2, \
+        page.evaluate('paAll.map(g=>g.issues)')
+    assert page.evaluate("paAll.every(g=>g.variedPrefix&&!g.blockers.length&&new Set(g.points.map(p=>p.path)).size===1)")
+    assert not page.locator('[data-check]:checked').count()
+    assert '路径 昇腾原生' in page.locator('#pa-groups-v2').inner_text()
+    assert page.locator('[data-pa-filter=deployment]').count()==1
+    assert 'PD混部 · 1卡' in page.locator('[data-pa-filter=deployment]').locator('..').text_content()
+    page.locator('[data-field=path] summary').click()
+    page.locator('[data-pa-filter=path][value=ASCEND_NATIVE]').check()
+    assert page.evaluate("paAll.length===1&&paAll[0].points.every(p=>p.path==='ASCEND_NATIVE')")
+    assert '昇腾原生' in page.locator('[data-field=path] summary').inner_text()
+
+    # The split fields do not apply, but the parallel strategy remains mandatory.
+    store.state['suites'][0]['profile']['parallel']=''
+    store.revision+=1
+    page.reload()
+    badge=page.locator('#pa-groups-v2 .grade.C').first
+    badge.focus()
+    bubble=page.locator('#pag-bubble')
+    assert '缺少并行策略' in bubble.inner_text() and 'P 实例' not in bubble.inner_text()
+    assert badge.get_attribute('aria-label')==bubble.inner_text()
+    page.keyboard.press('Escape')
+    assert not bubble.is_visible()
+    row=badge.locator('xpath=ancestor::tr')
+    for selected in (False,True):
+        if selected:
+            row.locator('[data-check]').check()
+        row.locator('[data-pa-levels]').first.click()
+        page.locator('.pa-levels [data-pa-point]').first.click()
+        details=page.locator('#drawerbody').inner_text()
+        assert '缺少并行策略' in details and '昇腾原生 / PD混部' in details,details
+        assert '不适用（固定负载）' in details and '仅代表该次实测' not in details
+        page.keyboard.press('Escape')
+    store.state=original
+    store.revision+=1
+
+
 def main():
     store=ReadSource()
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
@@ -81,6 +140,7 @@ def main():
                     page.evaluate("window.dispatchEvent(new Event('focus'))")
                 assert page.evaluate('paCache.stamp')==before+1
                 assert page.evaluate('!paActive.length && !paState.reps.size')
+                check_mixed(page,store)
                 assert not store.writes
                 ctx.close()
             finally:

@@ -220,6 +220,46 @@ def check_linked_loads(page, workspace):
     print("PASS BUG-V1.0.12-01 linked frozen execution, report corroboration, conflicts and offline parity",flush=True)
 
 
+def check_model_filter(page):
+    model=page.locator('[data-dual-quick="model"]')
+    reset=page.locator('[data-dual-action="reset-work"]')
+    options=model.locator('option').all_text_contents()
+    assert options[0]=='全部模型' and len(set(options))==len(options)
+    assert '新增环境 1' in options and '新增环境 10' in options
+    assert page.locator('.dual-filters select').first.get_attribute('data-dual-quick')=='model'
+    total=page.evaluate('dual.view.ordered.length')
+    page.locator('[data-dual-work]').first.check()
+    identity=page.evaluate('[dual.work,dual.view.work.label]')
+    for side,run in [('MA',FIXED),('昇腾',NATIVE)]:
+        page.get_by_role("radio",name=f"选择 {side} {run}",exact=True).check()
+    model.select_option('模型甲')
+    assert page.locator('[data-dual-run]:checked').count()==2
+    assert page.locator('.dual-chart').count()==4
+    page.locator('[data-dual-action="next"]').click()
+    model.select_option('新增环境 1')
+    assert page.evaluate('[dual.page,dual.view.ordered.length,dual.work,dual.view.work.label]')==[1,1,*identity]
+    assert page.evaluate('[dual.view.work.ma,dual.view.work.native,dual.ma,dual.native]')==[1,0,None,None]
+    assert page.evaluate('dual.view.work.records.map(r=>r.env.model)')==['新增环境 1']
+    assert page.locator('[data-dual-run]').count()==1
+    native=page.locator('[data-dual-pane=native]')
+    assert '该模型在此路径暂无记录' in native.inner_text() and '0 / 0 条' in native.inner_text()
+    assert not native.locator('[data-dual-row],.t108-bar').count()
+    assert not page.locator('.dual-chart').count() and page.locator('[data-dual-action=export]').is_disabled()
+    for field in ['phase','input_len','prefix_ratio']:
+        value=page.evaluate('field=>String(dual.view.work.load[field].value)',field)
+        page.locator(f'[data-dual-quick="{field}"]').select_option(value)
+    page.fill('[data-dual-quick=query]','16K')
+    page.press('[data-dual-quick=query]','Enter')
+    set_range(page,'work','ma',1,1)
+    assert page.locator('[data-dual-work]').count()==1
+    page.locator('[data-dual-run]').check()
+    set_range(page,'work','native',1)
+    assert page.evaluate('[dual.view.ordered.length,dual.work,dual.ma]')==[0,None,None]
+    reset.click()
+    assert model.input_value()=='' and page.evaluate('dual.view.ordered.length')==total
+    print('PASS exact model, single path, counts, pagination, filters, reset and invalidated selections',flush=True)
+
+
 def check_work_controls(page):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -228,17 +268,17 @@ def check_work_controls(page):
     assert size.locator("option").evaluate_all("opts=>opts.map(o=>[o.value,o.text])") == [
         [str(n), f"{n} 条/页"] for n in (6, 12, 24, 50)]
     assert size.input_value() == "12"
-    for width in (1085, 980, 390):
+    for width in (1440, 1085, 980, 390):
         page.set_viewport_size({"width": width, "height": 850})
         labels = page.locator(".dual-filters label").evaluate_all("""labels=>labels.map(label=>{
             const range=document.createRange();
             range.selectNodeContents(label.firstChild);
             return [...range.getClientRects()].filter(rect=>rect.width).length;
         })""")
-        assert labels == [1, 1, 1, 1], (width, labels)
+        assert labels == [1, 1, 1, 1, 1], (width, labels)
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         assert page.locator(".dual-pager").bounding_box()["height"] <= 31
-        if width == 1085:
+        if width == 1440:
             assert page.locator(".dual-filters").bounding_box()["height"] <= 31
         else:
             search = page.locator('[data-dual-quick="query"]').bounding_box()
@@ -348,6 +388,7 @@ def offline(browser,stack,packet,projection_for_shared):
     assert actual==projection_for_shared, [(a,b) for a,b in zip(actual["records"],projection_for_shared["records"]) if a!=b][:2]
     assert page.locator('[data-dual-work]').count()>0
     assert page.locator('[data-dual-action="pending"]').inner_text()=="负载参数待核 1 条"
+    check_model_filter(page)
     check_work_controls(page)
     check_linked_loads(page,packet["workspace"])
     boundaries=page.evaluate("""([fixed,native])=>{
@@ -415,12 +456,14 @@ def shared(browser,stack,folder,store,packet,p):
         assert visitor.locator('details.b7multi[open]').count()==0
     visitor.locator('[data-b7="case-compare"]').click()
     assert visitor.locator("[data-dual-work]").count()>0
+    check_model_filter(visitor)
     visitor.locator("[data-dual-work]").first.check()
     assert visitor.locator('[data-dual-table="ma"] button[data-t108-filter]').count()>0
     assert guest.request.get(public+"/api/workspace").json()["dualPath"]==p
     assert guest.request.get(public+"/api/baselines").status==403
     print("PASS DT01/02/21 entry, role parity, app boundary and guest browse",flush=True)
 
+    check_model_filter(page)
     select=page.locator('[data-dual-work]').first
     workkey=select.get_attribute("data-dual-work")
     assert page.locator('[data-dual-action="next"]').is_enabled()
@@ -534,6 +577,17 @@ def shared(browser,stack,folder,store,packet,p):
     page.locator('[data-dual-action="refresh"]').click()
     assert page.evaluate("()=>dual.view.all.every(r=>r.native.every(x=>x.runId!=='FIXED-NATIVE'))")
     assert page.locator(".dual-chart").count()==0
+    # If a release disappears while the page is open, do not silently switch to all models.
+    model=page.locator('[data-dual-quick=model]')
+    model.select_option('新增环境 1')
+    page.locator('[data-dual-work]').first.check()
+    page.locator('[data-dual-run]').check()
+    baseline(store,['ENV-01'],"withdraw",admin=True)
+    page.locator('[data-dual-action=refresh]').click()
+    assert model.input_value()=='新增环境 1'
+    assert page.evaluate('[dual.view.ordered.length,dual.work,dual.ma,dual.native]')==[0,None,None,None]
+    page.locator('[data-dual-action=reset-work]').click()
+    assert model.input_value()=='' and page.locator('[data-dual-work]').count()
     page.goto(public+"/?view=caseCompare&model=模型甲&case=C03")
     assert page.locator("#content h1").inner_text()=="双路径对比"
     print("PASS DT15/20/21 zero/invalid values, active refresh, old route, no writes or mutation",flush=True)

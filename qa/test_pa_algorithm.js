@@ -68,6 +68,34 @@ const partition=rows=>A.groups(rows,'c').map(g=>[g.key,g.grade,g.issues]);
 assert.deepEqual(partition(amb),partition([...amb].reverse()));
 assert(A.groups(amb,'c').some(g=>g.grade==='C'&&g.points[0].c===3));
 const strict=c=>point(c,1,10,{warmup:1,env:Array(9).fill('verified'),suiteId:'s'});
+{
+// Mixed PD shares the card pool. There is no split topology even on the card axis.
+const mix=(c,extra={})=>({...strict(c),deploy:'PD混部',cards:1,pi:null,di:null,pc:null,dc:null,
+  topology:null,n:4*c,input:4096,output:1024,g:c,path:'ASCEND_NATIVE',...extra});
+const sweep=[mix(1),mix(2,{pi:3,di:1,pc:24,dc:8}),mix(4)];
+const mixed=A.groups(sweep,'c');
+assert.equal(mixed.length,1);
+assert.equal(mixed[0].buckets.size,3);
+assert.equal(mixed[0].grade,'B');
+assert(mixed[0].variedPrefix && !mixed[0].blockers.length);
+assert.equal(A.groups(sweep,'c',true).length,3);
+assert.equal(A.groups([mix(1),mix(2,{g:1})],'c',true)[0].grade,'A');
+for(const extra of [{cards:2},{path:'MA_SERVICE'},{model:'other'},{parallel:'other'},{n:10}])
+  assert.equal(A.groups([mix(1),mix(2,extra)],'c').length,2);
+for(const cards of [null,0,-1,1.5]){
+  for(const axis of ['c','cards']){
+    const [bad]=A.groups([mix(1,{cards})],axis);
+    assert.equal(bad.grade,'C');assert(bad.blockers.some(x=>x.includes('总卡数')));
+  }
+}
+const byCard=A.groups([mix(1),mix(1,{cards:2,id:'more'})],'cards');
+assert.equal(byCard.length,1);assert.equal(byCard[0].buckets.size,2);
+for(const extra of [{deploy:'PD分离'},{deploy:null},{parallel:null},{ncConflict:true},{g:null},{issues:['冻结配置待核']}]){
+  const [bad]=A.groups([mix(1,extra)],'c');
+  assert.equal(bad.grade,'C');assert(bad.blockers.length);
+}
+assert(A.groups([mix(1,{deploy:'PD分离'})],'cards')[0].blockers.includes('缺少P/D 角色拓扑'));
+}
 const pair=[strict(12),strict(16)];
 assert.equal(A.groups(pair,'c',true)[0].grade,'A');
 for(const k of ['suiteId','file','seed','repeat','warmup'])assert.equal(A.groups([pair[0],{...pair[1],[k]:'other'}],'c',true).length,2);

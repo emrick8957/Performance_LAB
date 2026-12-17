@@ -1,7 +1,12 @@
 // One in-memory controller. Group keys never become table attributes or preferences.
 const paGrid=(()=>{
   const $=id=>document.getElementById(id==='grid'?'pa-groups-v2':'pag-'+id);
-const grades={A:'A级 · 严格可比：满足当前分析的严格可比条件。',B:'B级 · 探索性可比：可用于观察性能趋势，严格比较前需核实测试条件。',C:'C级 · 工况待核：关键测试条件尚未确认，暂不支持可靠的跨档位比较。'};
+function gradeTip(g){
+  if(g.grade==='A')return 'A级 · 严格可比。当前工况满足严格可比条件。';
+  const blocked=g.grade==='C', reasons=blocked?g.blockers:g.issues;
+  const summary=reasons.slice(0,3).join('；')+(reasons.length>3?'等 '+reasons.length+' 项，详见 Run 明细。':'。');
+  return blocked?'C级 · '+summary+'该条记录已单独列出，暂不跨档位比较。':'B级 · 可观察趋势。'+summary;
+}
 const columns=[['check','选择',54],['model','模型',182],['input','输入长度',108],['output','输出长度',104],['prefix','公共前缀比例',134],['rate','请求速率',104],['version','软件版本',126],['g','前缀数量',102],['nc','N/C',94],['grade','可比性',126],['lv','档位数',92],['count','数据点数',104]];
 
 const widths={},colFilters=new Map(),bindings=new Map();
@@ -74,7 +79,7 @@ function differences(list,axis){
   if(list.every(g=>g.points.length===1))options.push(g=>'本次请求数 '+(g.points[0].n??'待核'));
   options.push(g=>'实测'+paIntervalAxes[axis].label+'档 '+series(g,axis).map(x=>display(axis,x)).join('、'));
   for(const [k,title] of Object.entries({model:'模型',device:'设备',path:'路径',parallel:'并行',phase:'阶段',method:'方法'})){
-    if(new Set(list.map(g=>g.points[0][k])).size>1)options.push(g=>title+' '+String(g.points[0][k]??'待核'));
+    if(new Set(list.map(g=>g.points[0][k])).size>1)options.push(g=>title+' '+(k==='path'?paPathLabel(g.points[0][k]):String(g.points[0][k]??'待核')));
   }
   // Try single authorized differences first, then require the fewest combined fields.
   for(let size=1;size<=options.length;size++){
@@ -116,7 +121,11 @@ function cell(k,r){
    return '<button type="button" class="pa-level-link" data-pa-levels="'+r.i+'" aria-label="'+
      paAttr((k==='g'?'前缀数量 ':'档位数 ')+label+'，查看分组明细')+'">'+esc(label)+' ›</button>';
  }
- if(k==='grade')return '<span tabindex="0" role="img" class="grade '+txt+'" aria-label="'+grades[txt]+'" data-tip="'+grades[txt]+'">'+txt+'</span>'+(r.g.variedPrefix?' <span class="hint">仅看趋势</span>':'')+(r.tag?' <span class="hint">'+esc(r.tag)+'</span>':'');
+ if(k==='grade'){
+   const tip=paAttr(gradeTip(r.g));
+   return '<span tabindex="0" role="img" class="grade '+txt+'" aria-label="'+tip+'" data-tip="'+tip+'">'+txt+'</span>'+
+     (r.g.variedPrefix?' <span class="hint">仅看趋势</span>':'')+(r.tag?' <span class="hint">'+esc(r.tag)+'</span>':'');
+ }
  return '<span title="'+paAttr(txt)+'" class="'+(k==='nc'?'gnum':'')+'">'+esc(txt)+'</span>';
 }
 function reset(){

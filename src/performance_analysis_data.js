@@ -64,6 +64,7 @@ function paApprovedCap(point) {
   return matches.length===1?matches[0]:null;
 }
 function paTopology(p) {
+  if(p.deploy==='PD混部')return null;
   if(![p.pc,p.dc,p.pi,p.di].every(v=>Number.isSafeInteger(v)&&v>=0) || p.pc+p.dc===0 ||
       (p.pc>0)!==(p.pi>0) || (p.dc>0)!==(p.di>0))return null;
   return JSON.stringify([p.pc?p.pc/p.pi:0,p.dc?p.dc/p.di:0,p.pc/(p.pc+p.dc),p.parallel]);

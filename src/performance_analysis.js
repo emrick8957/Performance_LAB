@@ -49,7 +49,14 @@ function paAxisValue(x,axis=paState.axis) {
   if(['input','output'].includes(axis) && x>=1024)return paFmt(x/1024,2)+'K';
   return paFmt(x,4);
 }
+function paPathLabel(path) {
+  return path==='ASCEND_NATIVE'?'昇腾原生':path==='MA_SERVICE'?'MA':path??'待核';
+}
+function paFilterSummary(field,values){
+  return [...values].map(v=>field==='path'?paPathLabel(v):v).join('、')||'全部';
+}
 function paFilterValue(p,k){
+  if(k==='deployment'&&p.deploy==='PD混部')return p.deploy+' · '+(p.cards??'—')+'卡';
   if(k==='deployment')return (p.deploy??'待核')+' · '+(p.cards??'—')+'卡 · '+(p.pi??'—')+'P'+(p.di??'—')+'D · '+(p.pc??'—')+'P/'+(p.dc??'—')+'D';
   if(k==='suite')return p.suiteId||p.file||null;
   return p[k];
@@ -71,7 +78,7 @@ function paNameGroups(groups) {
     if(!best || best.count===1)return;
     const sub=new Map();
     for(const g of cohort){
-      const v=paFilterValue(g.points[0],best.k)??'待核';g.label+=' · '+v;
+      const v=paFilterValue(g.points[0],best.k)??'待核';g.label+=' · '+(best.k==='path'?paPathLabel(v):v);
       if(!sub.has(v))sub.set(v,[]);sub.get(v).push(g);
     }
     for(const children of sub.values())distinguish(children,fields.filter(k=>k!==best.k));
@@ -116,7 +123,7 @@ function paFiltersHtml(advanced=false) {
   return Object.entries(paFilters).filter(([k])=>(k==='suite')===advanced && (k!=='suite'||paCapabilities().export)).map(([k,label])=>{
     const values=[...new Set(paCache.points.map(p=>paFilterValue(p,k)).filter(v=>v!=null).map(String))].sort();
     const chosen=paState.filters[k]||new Set();
-    return `<details class="pa-menu" data-field="${k}"><summary><small>${label}</small><span>${esc([...chosen].join('、')||'全部')}</span></summary><div>${values.map((v,i)=>`<label><input ${paRead} type="checkbox" data-pa-filter="${k}" value="${paAttr(v)}"${paOn(chosen.has(v))}> ${esc(v)}</label>`).join('')||'无选项'}</div></details>`;
+    return `<details class="pa-menu" data-field="${k}"><summary><small>${label}</small><span>${esc(paFilterSummary(k,chosen))}</span></summary><div>${values.map((v,i)=>`<label><input ${paRead} type="checkbox" data-pa-filter="${k}" value="${paAttr(v)}"${paOn(chosen.has(v))}> ${esc(k==='path'?paPathLabel(v):v)}</label>`).join('')||'无选项'}</div></details>`;
   }).join('');
 }
 function paTargets() {

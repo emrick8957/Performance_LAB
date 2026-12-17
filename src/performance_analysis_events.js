@@ -1,15 +1,20 @@
 function paDetails(p,near=[]) {
   if (!document.activeElement?.closest('#overlay')) paFocus=document.activeElement;
+  // Level details can be opened before any curve has been checked.
+  const group=paAll.find(g=>g.points.includes(p));
+  const blockers=group?.blockers||[];
+  const notes=group?.issues.filter(issue=>!blockers.includes(issue))||[];
   const rows=[['Run',p.runId],['来源 / 发布',p.source+' / '+p.status],['测试套 / 执行用例',[p.suiteId,p.executionId].filter(Boolean).join(' / ')],
-    ['冻结版本 / 指纹',[p.versionId,p.fingerprint].filter(Boolean).join(' / ')],['发布身份',p.releaseId],['扫描判定',p.scanStatus],
+    ['冻结版本 / 指纹',[p.versionId,p.fingerprint].filter(Boolean).join(' / ')],['发布身份',p.releaseId],['扫描判定',p.method==='fixed'?'不适用（固定负载）':p.scanStatus],
     ['测试方法 / 场景',[p.method,p.scene].join(' / ')],['模型 / 设备 / 版本',[p.model,p.device,p.version].join(' / ')],
-    ['测试路径 / 部署',[p.path,p.deploy].join(' / ')],['输入 / 输出',[p.input,p.output].join(' / ')],
+    ['测试路径 / 部署',[paPathLabel(p.path),p.deploy].join(' / ')],['输入 / 输出',[p.input,p.output].join(' / ')],
     ['公共前缀比例',showPrefixRatio(p.prefix,p.phase)],['请求数 / 最大并发',paFmt(p.n)+' / '+paFmt(p.c)],
     ...(p.templateIssue?[['复测依据',p.templateIssue+(p.frozenLoad?' · 冻结请求数 / 最大并发 '+p.frozenLoad.map(v=>v??'待核').join(' / '):'')]]:[]),
     ['请求速率 / 前缀数量',paFmt(p.rate)+' / '+(p.g??'—')],['负载依据',[p.load.rate.detail,p.load.prefixCount.detail].join('；')],
     ['原执行目标 TTFT(s) / TPOT(ms)',paFmt(p.executed.ttft)+' / '+paFmt(p.executed.tpot)],
     ['参考目标 TTFT(ms) / TPOT(ms)',paState.slo.mode==='off'?'关闭':paFmt(paRef(p)?.ttft)+' / '+paFmt(paRef(p)?.tpot)],
-    ['参考出处',paRefLabel(paRef(p))],['代表身份',paIdentities().get(p.id)],['参考 P90',PA.reference(p,paState.slo).state],['采样 / 来源',[p.n,p.repeat,p.file].filter(v=>v!=null).join(' / ')],['证据限制',paActive.find(a=>a.group.points.includes(p))?.group.issues.join('；')||'仅代表该次实测']];
+    ['参考出处',paRefLabel(paRef(p))],['代表身份',paIdentities().get(p.id)??'未参与分析'],['参考 P90',PA.reference(p,paState.slo).state],['采样 / 来源',[p.n,p.repeat,p.file].filter(v=>v!=null).join(' / ')],['证据限制',blockers.length?'C级 · 暂不跨档位比较。'+blockers.join('；'):notes.join('；')||'仅代表该次实测'],
+    ...(blockers.length&&notes.length?[['其他提示',notes.join('；')]]:[])];
   const compare=near.length>1?'<p>邻近数据点</p>'+near.map(paPointButton).join(' '):'';
   const raw=Object.entries(p.raw).map(([k,v])=>[esc(k),esc(v??'')]);
   openDrawer('性能分析 · Run 明细',p.runId,'<div class="pa-read">'+compare+paTable(['字段','值'],rows.map(([k,v])=>[esc(k),esc(v??'待核')]))+'<details><summary>可见原始字段（'+raw.length+'）</summary>'+paTable(['字段','值'],raw)+'</details></div>');
@@ -19,7 +24,7 @@ function paLevelDetails(button){
   if(!group || !button.isConnected)return;
   paFocus=button;
   const axis=paState.axis, first=group.points[0];
-  const title=[first.model,first.version,v7route(first)].filter(Boolean).join(' · ');
+  const title=[first.model,first.version,paPathLabel(first.path)].filter(Boolean).join(' · ');
   const rows=[...group.points].sort((a,b)=>a[axis]-b[axis]||a.id.localeCompare(b.id)).map(p=>{
     const bucket=group.buckets.get(p[axis]);
     const rep=paState.reps.get(JSON.stringify([group.key,p[axis]]));
@@ -47,7 +52,7 @@ function paTooltip(dot,event) {
   const p=paCache?.points.find(p=>p.id===dot.dataset.paDot), tip=dot.closest('dialog')?.querySelector('.pa-big-tip')||$('pa-tooltip');
   if(!p||!tip)return;
   const m=dot.dataset.paMetric,r=dot.getBoundingClientRect(),near=paNearby(dot);
-  tip.textContent=['工况 '+dot.dataset.paNumber+' · '+p.model+' · '+p.device+' · '+p.version, p.path+' · '+p.runId+' · '+p.source,
+  tip.textContent=['工况 '+dot.dataset.paNumber+' · '+p.model+' · '+p.device+' · '+p.version, paPathLabel(p.path)+' · '+p.runId+' · '+p.source,
     '输入 / 输出 '+p.input+' / '+p.output+' · 前缀 '+showPrefixRatio(p.prefix,p.phase),
     '请求数 / 最大并发 '+paFmt(p.n)+' / '+paFmt(p.c)+' · 请求速率 / 前缀数量 '+paFmt(p.rate)+' / '+(p.g??'—'),
     PA.metrics[m][0]+' '+paFmt(paDisplay(m,p[m]),4)+' '+paUnit(m),near.length>1?'邻近 '+near.length+' 点，点击选择 Run':''].filter(Boolean).join('\n');
@@ -112,7 +117,7 @@ document.addEventListener('change',event=>{
   if(el.hasAttribute('data-pa-filter')){
     const field=el.dataset.paFilter,set=paState.filters[field]??=new Set();
     if(el.checked)set.add(el.value);else set.delete(el.value);
-    el.closest('details').querySelector('summary span').textContent=[...set].join('、')||'全部';
+    el.closest('details').querySelector('summary span').textContent=paFilterSummary(field,set);
     paState.chosen.clear();paState.reps.clear();paState.checks.clear();paGrid.reset();
   } else if(el.hasAttribute('data-pa-rep')){
     const [i,j]=el.dataset.paRep.split(':').map(Number),l=paActive[i]?.levels[j];

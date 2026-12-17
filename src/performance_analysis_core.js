@@ -70,7 +70,7 @@ const PerformanceAnalysis = (() => {
     if (axis==='prefix') return x>=0 && x<=1;
     return x>0 && (axis==='rate' || Number.isSafeInteger(x));
   }
-  const coreFields={source:'来源模式',method:'执行方法',phase:'执行阶段',model:'模型',version:'软件版本',device:'设备',path:'路径',deploy:'部署',quant:'量化',parallel:'并行策略',context:'上下文',input:'输入',output:'输出',prefix:'公共前缀比例',c:'并发',rate:'请求速率',cards:'卡数'};
+  const coreFields={source:'来源模式',method:'执行方法',phase:'执行阶段',model:'模型',version:'软件版本',device:'设备',path:'路径',deploy:'部署',quant:'量化',parallel:'并行策略',context:'上下文',input:'输入',output:'输出',prefix:'公共前缀比例',c:'并发',rate:'请求速率',cards:'总卡数'};
   const environment=['镜像','Tokenizer','CANN','驱动','固件','产品组合','特性','缓存构造','D 阶段机制'];
   const sampleFields=['采样策略','测试套来源','原始文件','seed','repeat','预热'];
   function sample(p,axis) {
@@ -79,7 +79,10 @@ const PerformanceAnalysis = (() => {
   }
   function describe(p,axis,strict) {
     const key=[],problems=[...p.issues],notes=[];
-    function required(label,value) {key.push(value??null);if(unknown(value))problems.push(label+'待核');}
+    function required(label,value) {
+      key.push(value??null);
+      if(unknown(value))problems.push(value==null||!String(value).trim()?'缺少'+label:label+'未确认');
+    }
     for (const [field,label] of Object.entries(coreFields)) if(field!==axis)required(label,p[field]);
     if (p.method!=='fixed') required('测试场景',p.scene);
     if(p.phase==='纯D'){
@@ -87,8 +90,15 @@ const PerformanceAnalysis = (() => {
       if(!['D-REAL-KV','D-SYN-KV'].includes(mechanism))problems.push('纯D隔离执行机制待核');
     }
     if(p.source==='trajectory')required('扫描组',p.scanGroup);
-    if(axis==='cards')required('角色拓扑',p.topology);
-    else for(const [i,label] of [['pi','P 实例'],['di','D 实例'],['pc','P 卡'],['dc','D 卡']])required(label,p[i]);
+    // Mixed deployments share cards. Old split-role values left in a profile
+    // are not evidence of separate instances. Total cards is the key or X.
+    if(p.deploy==='PD混部'){
+      if(axis!=='cards' && !unknown(p.cards) && !positive(p.cards))problems.push('总卡数须为正整数');
+    }else if(axis==='cards'){
+      required('P/D 角色拓扑',p.topology);
+    }else{
+      for(const [i,label] of [['pi','P 实例数'],['di','D 实例数'],['pc','P 卡数'],['dc','D 卡数']])required(label,p[i]);
+    }
     // In a concurrency sweep G can change with the load. Missing evidence must
     // still be isolated, even when G itself is not part of the partition key.
     if(axis==='c' && !strict){
@@ -96,7 +106,7 @@ const PerformanceAnalysis = (() => {
         problems.push('前缀数量待核');
     }else if(axis!=='prefix')required('前缀数量',p.g);
     if(p.maxBudget!==undefined)required('W07 冻结预算',p.maxBudget);
-    if(!validAxis(p,axis))problems.push('分析轴值无效');
+    if(!validAxis(p,axis))problems.push(axis==='cards'?'总卡数须为正整数':axes[axis]+'无效');
     const zero=axis==='prefix' && p.prefix===0;
     if(p.prefix>0 && p.frozenPrefixConfig && (p.prefixTest===false || p.dataset==='normal'))problems.push('正前缀与冻结数据构造冲突');
     if(axis==='prefix' && (zero?p.g!==0:!(p.g>0)))problems.push('前缀比例与组数不匹配');
@@ -107,7 +117,7 @@ const PerformanceAnalysis = (() => {
     if(strict)for(let i=0;i<5;i++)required(sampleFields[i],sampling[i]);
     if(strict && !unknown(sampling[5]))key.push(sampling[5]);
     optional.forEach((v,i)=>{if(unknown(v) && !(zero && [1,3,optional.length-1].includes(i)))notes.push(labels[i]+'未登记');});
-    if(strict && notes.length)problems.push('严格模式缺少环境证据');
+    if(strict && notes.length)problems.push(...notes);
     return {p,key:JSON.stringify(key),optional:optional.map(v=>unknown(v)?null:v),labels,notes,problems,sampling};
   }
   const algorithm = axis => axis==='c'?'PA-ALG-3':'PA-ALG-1';
@@ -142,7 +152,8 @@ const PerformanceAnalysis = (() => {
     }
     function aggregate(rows,identity,blocked){
       rows.sort((a,b)=>a.p.id.localeCompare(b.p.id));
-      const notes=new Set(rows.flatMap(r=>[...r.problems,...r.notes]));
+      const blockers=blocked?[...new Set(rows.flatMap(r=>r.problems))]:[];
+      const notes=new Set([...blockers,...rows.flatMap(r=>r.notes)]);
       for(let i=0;i<sampleFields.length;i++) {
         const values=rows.map(r=>r.sampling[i]);
         if(new Set(values).size>1)notes.add(sampleFields[i]+'不同');
@@ -153,7 +164,7 @@ const PerformanceAnalysis = (() => {
       if(axis==='prefix' && rows.some(r=>r.p.prefix===0)&&rows.some(r=>r.p.prefix>0))notes.add('零前缀锚点与正前缀组数耦合');
       if(rows.some(r=>['qps','ttft90','tpot90'].some(k=>Number.isFinite(r.p[k])&&unknown(r.p.scopes?.[k]))))notes.add('部分指标统计口径待核');
       for(const k of ['qps','ttft90','tpot90'])if(new Set(rows.map(r=>r.p.scopes?.[k]).filter(v=>!unknown(v))).size>1)notes.add(metrics[k][0]+' 口径不同');
-      const g={key:JSON.stringify(identity),variedPrefix,grade:blocked?'C':notes.size?'B':'A',issues:[...notes],points:rows.map(r=>r.p),buckets:new Map()};
+      const g={key:JSON.stringify(identity),variedPrefix,grade:blocked?'C':notes.size?'B':'A',blockers,issues:[...notes],points:rows.map(r=>r.p),buckets:new Map()};
       for(const p of g.points)if(validAxis(p,axis)){if(!g.buckets.has(p[axis]))g.buckets.set(p[axis],[]);g.buckets.get(p[axis]).push(p);}
       result.push(g);
     }

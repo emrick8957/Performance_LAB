@@ -61,7 +61,7 @@ const DUAL_SIDE_COLUMNS = [
   ['output_tps_per_card','单卡输出 (tps/card)','n'], ...DUAL_OPTIONAL
 ];
 const dual = {work:null, ma:null, native:null, page:1, size:12, sort:{work:null,pair:null},
-  quick:{phase:'',input_len:'',prefix_ratio:'',query:''}, metrics:new Set(DUAL_DEFAULT), legacy:null,
+  quick:{model:'',phase:'',input_len:'',prefix_ratio:'',query:''}, metrics:new Set(DUAL_DEFAULT), legacy:null,
   view:null, error:'', drawer:null};
 
 function dualSafe(value) {
@@ -390,8 +390,27 @@ function dualPairRows(work) {
     rows.flatMap(r=>r.hit[side]&&r[side].length===1?r[side]:[])]))};
 }
 
+// Keep the original eight-field work key and number. Scope records before
+// filtering by result counts, pairing the sides, or resolving a selected Run.
+const dualModel = record => String(record.env?.model??'').trim();
+function dualModelGroups(groups,model) {
+  if (!model) return groups;
+  const scoped=[];
+  for (const group of groups) {
+    const records=group.records.filter(record=>dualModel(record)===model);
+    if (!records.length) continue;
+    const ma=records.filter(record=>record.side==='ma').length;
+    scoped.push({...group,records,ma,native:records.length-ma});
+  }
+  return scoped;
+}
+
 function dualPrepare() {
-  const projection=dualProjection(), {groups,pending}=dualGroups(projection);
+  const projection=dualProjection(), {groups:catalog,pending:unresolved}=dualGroups(projection);
+  const models=[...new Set(catalog.flatMap(g=>g.records.map(dualModel)).filter(Boolean))]
+    .sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}));
+  const groups=dualModelGroups(catalog,dual.quick.model);
+  const pending=dual.quick.model?unresolved.filter(r=>dualModel(r)===dual.quick.model):unresolved;
   if (dual.legacy!==false) {
     if (dual.legacy===null) {
       const params=new URLSearchParams(location.search);
@@ -422,7 +441,7 @@ function dualPrepare() {
   const outputs=selected.ma&&selected.native?metrics.map(m=>dualMetricResult(selected.ma,selected.native,m)):[];
   const pages=Math.max(1,Math.ceil(ordered.length/dual.size));
   dual.page=Math.min(Math.max(dual.page,1),pages);
-  return {projection,groups,pending,ordered,pages,work,...pairs,selected,applicable,metrics,outputs};
+  return {projection,catalog,models,groups,pending,ordered,pages,work,...pairs,selected,applicable,metrics,outputs};
 }
 
 function dualTableOptions(side,field) {
@@ -462,8 +481,13 @@ function dualButton(label,action,extra='') {
 }
 
 function dualQuick(view) {
-  return ['phase','input_len','prefix_ratio'].map(key=>{
-    const values=[...new Set(view.groups.map(group=>String(dualWorkValue(group,key))))].sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}));
+  const model=dual.quick.model;
+  const options=view.models.map(v=>'<option value="'+esc(v)+'"'+(model===v?' selected':'')+'>'+esc(v)+'</option>').join('');
+  // A refresh may remove the last matching Run. Never silently broaden to all models.
+  const missing=model&&!view.models.includes(model)?'<option selected disabled value="'+esc(model)+'">'+esc(model)+'（暂无记录）</option>':'';
+  return '<label>模型 <select data-dual-quick="model" title="'+esc(model||'全部模型')+'"><option value="">全部模型</option>'+
+    missing+options+'</select></label>'+['phase','input_len','prefix_ratio'].map(key=>{
+    const values=[...new Set(view.catalog.map(group=>String(dualWorkValue(group,key))))].sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}));
     const name=DUAL_LOAD.find(c=>c[0]===key)[1];
     return '<label>'+esc(name)+' <select data-dual-quick="'+key+'"><option value="">全部</option>'+
       values.map(v=>'<option value="'+esc(v)+'"'+(dual.quick[key]===v?' selected':'')+'>'+
@@ -479,9 +503,9 @@ function dualWorkPanel(view) {
     esc(group.key)+'" aria-label="选择'+group.label+'" '+(view.work?.key===group.key?'checked':'')+'></td>'+
     DUAL_WORK_COLUMNS.map(([key])=>dualTableCell(dualWorkValue(group,key),key)).join('')+'</tr>').join('');
   const types={unavailable:'对比数据暂不可用，请刷新。',ungoverned:'基线管理尚未启用，请管理员核对初始化状态。'};
-  const empty=types[view.projection.state]||(view.groups.length?'无匹配工况':'暂无满足同工况对比条件的基线');
+  const empty=types[view.projection.state]||(view.catalog.length?'无匹配工况':'暂无满足同工况对比条件的基线');
   return '<section class="b7card dual-panel dual-work-panel"><h2>工况选择</h2><div class="dual-toolbar dual-filters">'+dualQuick(view)+'</div><p class="dual-summary">共 '+
-    view.groups.length+' 个工况 · 当前 '+view.ordered.length+' 个'+(view.pending.length?' · '+dualButton('负载参数待核 '+view.pending.length+' 条','pending'):'')+'</p>'+
+    view.catalog.length+' 个工况 · 当前 '+view.ordered.length+' 个'+(view.pending.length?' · '+dualButton('负载参数待核 '+view.pending.length+' 条','pending'):'')+'</p>'+
     dualTable('work',DUAL_WORK_COLUMNS,body,empty)+'<div class="dual-toolbar dual-pager"><select data-dual-size aria-label="每页条数">'+
     [6,12,24,50].map(n=>'<option value="'+n+'"'+(n===dual.size?' selected':'')+'>'+n+' 条/页</option>').join('')+'</select><div class="dual-page-nav">'+
     dualButton('上一页','previous',dual.page===1?'disabled':'')+'<span>'+dual.page+' / '+view.pages+'</span>'+
@@ -491,6 +515,11 @@ function dualWorkPanel(view) {
 function dualPairPanel(view) {
   const columns=DUAL_SIDE_COLUMNS;
   const panes=Object.keys(DUAL_PATHS).map(side=>{
+    const head='<div class="dual-side" data-dual-pane="'+side+'"><h3>'+DUAL_NAME[side]+' <small>'+view.choices[side].length+
+      ' / '+(view.work?.[side]??0)+' 条</small></h3>';
+    if(dual.quick.model&&view.work?.[side]===0){
+      return head+'<p class="dual-summary">该模型在此路径暂无记录</p></div>';
+    }
     const body=view.rows.map(row=>{
       const items=row[side], available=row.hit[side]&&items.length===1, record=available?items[0]:null;
       const selected=record&&record.identity===dual[side];
@@ -508,9 +537,7 @@ function dualPairPanel(view) {
         }).join('')+'</tr>';
     }).join('');
     const selected=view.selected[side];
-    return '<div class="dual-side" data-dual-pane="'+side+'"><h3>'+DUAL_NAME[side]+' <small>'+view.choices[side].length+
-      ' / '+view.all.reduce((n,row)=>n+row[side].length,0)+' 条</small></h3>'+
-      dualTable(side,columns,body,view.work?'无匹配环境及策略':'请先选择工况')+
+    return head+dualTable(side,columns,body,view.work?'无匹配环境及策略':'请先选择工况')+
       '<p class="dual-summary">'+(selected?'已选 '+esc(selected.runId)+' · '+esc(dualSideValue(selected,'model'))+
         (dualHasObservedDifference(selected)?' · 实测数据与测试计划不同':''):'未选记录')+'</p></div>';
   }).join('');
