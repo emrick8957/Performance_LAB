@@ -236,6 +236,8 @@ def check_model_filter(page):
     assert page.locator('[data-dual-run]:checked').count()==2
     assert page.locator('.dual-chart').count()==4
     page.locator('[data-dual-action="next"]').click()
+    set_range(page,'native','qps',900,1000)
+    assert page.evaluate('dual.view.rows.length')==0
     model.select_option('新增环境 1')
     assert page.evaluate('[dual.page,dual.view.ordered.length,dual.work,dual.view.work.label]')==[1,1,*identity]
     assert page.evaluate('[dual.view.work.ma,dual.view.work.native,dual.ma,dual.native]')==[1,0,None,None]
@@ -245,6 +247,12 @@ def check_model_filter(page):
     assert '该模型在此路径暂无记录' in native.inner_text() and '0 / 0 条' in native.inner_text()
     assert not native.locator('[data-dual-row],.t108-bar').count()
     assert not page.locator('.dual-chart').count() and page.locator('[data-dual-action=export]').is_disabled()
+    assert page.evaluate('t108Active(DUAL_TABLE.native)')
+    model.select_option('模型甲')
+    assert page.evaluate('dual.view.rows.length===0 && t108Active(DUAL_TABLE.native)')
+    model.select_option('新增环境 1')
+    assert page.locator('[data-dual-run]').count()==1
+    print('PASS unavailable-side filter suspended for single-sided model and restored on return',flush=True)
     for field in ['phase','input_len','prefix_ratio']:
         value=page.evaluate('field=>String(dual.view.work.load[field].value)',field)
         page.locator(f'[data-dual-quick="{field}"]').select_option(value)

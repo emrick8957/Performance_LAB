@@ -373,7 +373,11 @@ function dualPairRows(work) {
     slots.get(record.slot)[record.side].push(record);
   }
   const all=[...slots.values()];
-  const filtered={ma:t108Active(DUAL_TABLE.ma),native:t108Active(DUAL_TABLE.native)};
+  // Apply saved side filters only where the current model has records.
+  const filtered={
+    ma:work?.ma>0&&t108Active(DUAL_TABLE.ma),
+    native:work?.native>0&&t108Active(DUAL_TABLE.native),
+  };
   const matches=(list,side)=>list.some(record=>dualMatches(DUAL_TABLE[side],key=>dualSideValue(record,key)));
   const visible=all.filter(row=>{
     row.hit={ma:matches(row.ma,'ma'),native:matches(row.native,'native')};
