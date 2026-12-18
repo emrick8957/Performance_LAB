@@ -108,7 +108,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         prefix, variants, suffix = guest_parts if guest else (before, shells, after)
         default = "published" if admin else "overview"
         view = parse_qs(query, keep_blank_values=True).get("view", [default])[0]
-        if not admin and view == "caseCompare":
+        if not admin and view in {"caseCompare", "heatmap"}:
             view = "compare"
         shell = variants.get(view, variants[default])
         if grant:

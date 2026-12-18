@@ -1,6 +1,6 @@
 if (LAB_SHARED.guest) {
   const views = new Set(['overview', 'cases', 'suites', 'results', 'resultDetail', 'history', 'compare', 'performanceAnalysis',
-    'versions', 'hardware', 'features', 'caseCompare']);
+    'versions', 'hardware', 'features', 'caseCompare', 'heatmap']);
   const readingActions = {
     action: ['case-detail', 'close-drawer', 'compare-row', 'history-detail',
       'summary-query', 'workload-filter'],
@@ -17,6 +17,9 @@ if (LAB_SHARED.guest) {
   function keepReadingControl(element) {
     const {view} = element.dataset;
     if (view) return views.has(view);
+    if (element.matches('[data-heat-open]')) return true;
+    if (element.closest('#bh-root') && element.matches('button,input,select') &&
+        !element.matches('[data-hm="export"],[data-hm="png"]')) return true;
     if (element.closest(".pa-workbench,#drawerbody .pa-read") && element.hasAttribute("data-pa-read")) return true;
     if (element.matches('.rc-box [data-rc],.rc-filter-summary [data-rc-clear]')) return true;
     if (element.matches('.b7table[data-compare-metric] [data-b7-heading]')) return true;

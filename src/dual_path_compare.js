@@ -588,7 +588,7 @@ function dualMetricPanel(view) {
 
 function renderDualPath() {
   const view=dual.view=dualPrepare();
-  return '<div class="dual-path-scope">'+head('双路径对比','',v7btn('‹ 返回基线对比','goto-compare')+dualButton('刷新数据','refresh'),'PERFORMANCE LAB')+
+  return '<div class="dual-path-scope">'+head('双路径对比','',v7btn('‹ 返回基线对比','goto-compare')+baselineHeatmap.openButton+dualButton('刷新数据','refresh'),'PERFORMANCE LAB')+
     (dual.error?note(esc(dual.error),'warning'):'')+dualWorkPanel(view)+dualPairPanel(view)+dualMetricPanel(view)+'</div>';
 }
 

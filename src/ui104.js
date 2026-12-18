@@ -56,7 +56,7 @@ function normalizeActions104(root){
   }
  }
 }
-const UI104_SCROLL='.tablewrap,.editwrap,.scroll-x,.codepreview,.b7scroll,.b7drop,.b7chartviewport,.side,#drawerbody';
+const UI104_SCROLL='#pick-sheet,.hm-scroll,.tablewrap,.editwrap,.scroll-x,.codepreview,.b7scroll,.b7drop,.b7chartviewport,.side,#drawerbody';
 function ui104Context(){return LC_ADMIN?'admin|'+lcAdminTab:[S.view,S.view==='design'?W.step+'|'+W.suite:S.view==='resultDetail'?selectedSuite+'|'+scanTab:''].join('|');}
 function ui104ScrollMap(root=document){
  const counts=new Map(),out=new Map();
