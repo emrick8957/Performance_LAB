@@ -255,7 +255,10 @@ function t108RuleSummary(info,key,f){
 function t108DataRows(info){return info.paged?(info.id==='baseline-query'?v7queryRows():v7cmpRows()):t108Visible(info.t);}
 function t108FilterRows(info){const filters=info.filterable?t108Rules(info.id):{};if(!info.paged&&!info.controlled){for(const r of info.rows)r.hidden=r.dataset.wlHit==='no'||!Object.entries(filters).every(([k,f])=>{const v=t108Get(info,r,k);if(!info.fields.some(x=>x.key===k)&&!info.subs.has(k)&&!Object.hasOwn(t108Record(r),k)&&!k.startsWith('sub:part:'))return false;return t108Matches(v,f);});let empty=info.t.querySelector('tr.t108-empty');if(info.rows.length&&!t108Visible(info.t).length){if(!empty){empty=document.createElement('tr');empty.className='t108-empty';let td=document.createElement('td');td.colSpan=info.fields.length;td.textContent=info.id.endsWith('|standard-source')&&wlOnlySelected&&!W.selected.length?'当前没有已选用例，可取消「仅看已选」后继续选择。':'列筛选无匹配记录';empty.append(td);info.t.tBodies[0].append(empty);}}else empty?.remove();}
  const active=Object.keys(filters);for(const f of info.fields){const b=info.h.cells[f.index].querySelector('.t108-filter');if(b){const on=active.includes(f.key)||f.subs.some(k=>active.includes(k));b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));}}
- const bar=info.bar;if(bar){const total=info.paged?info.all.length:info.rows.length,n=info.paged?t108DataRows(info).length:t108Visible(info.t).length;bar.querySelector('.t108-count').textContent=`显示 ${n} / ${total} 条${info.paged?'（全量）':info.id.startsWith('versions|')||info.id.startsWith('hardware|')?' · 明细筛选，不改变上方图表':''}`;
+ const bar=info.bar;if(bar){const total=info.paged?info.all.length:info.rows.length,n=info.paged?t108DataRows(info).length:t108Visible(info.t).length;
+  const report=info.id.startsWith('baseline-report|')||info.id.startsWith('versions|')||info.id.startsWith('hardware|');
+  const scope=report?' · 明细筛选只影响本表，上方图表'+(LAB_SHARED.guest?'不变':'和顶部 CSV 不变'):'';
+  bar.querySelector('.t108-count').textContent=`显示 ${n} / ${total} 条${info.paged?'（全量）':scope}`;
   bar.querySelector('.t108-chips').replaceChildren(...active.map(k=>{
     const label=info.fields.find(x=>x.key===k)?.label||info.subs.get(k)?.label||
       (info.id===T108_UNIFIED_SOURCE_ID&&k===T108_SOURCE_TARGET_PAIR?'旧版时延组合':

@@ -201,6 +201,43 @@ def check_page(page, base, view, screens):
     print("PASS",view,"projection, sorting, duplicate labels, detail, filters, drag, zoom, export, responsive, reload")
 
 
+def check_png_legend(page, series, warning):
+    """Compare the actual canvas draw calls to the chart's named color keys."""
+    expected = page.locator(".rc-keys>span").evaluate_all(r"""keys => {
+        const ctx = document.createElement('canvas').getContext('2d');
+        return keys.map(key => {
+            ctx.fillStyle = key.querySelector('i').style.background;
+            return [key.textContent.trim().replace(/ (\d+ 条)$/, ' · $1'), ctx.fillStyle];
+        });
+    }""")
+    assert sorted(name for name,_ in expected) == sorted(series), expected
+    page.evaluate("""() => {
+        const proto = CanvasRenderingContext2D.prototype;
+        const {fillText,fillRect} = proto, texts = [], colors = [];
+        proto.fillText = function(...a) {
+            texts.push(a[0]);
+            return fillText.apply(this,a);
+        };
+        proto.fillRect = function(...a) {
+            if (a[2]===12 && a[3]===12) colors.push(this.fillStyle);
+            return fillRect.apply(this,a);
+        };
+        window.finishLegend = () => {
+            Object.assign(proto,{fillText,fillRect});
+            delete window.finishLegend;
+            return [texts,colors];
+        };
+    }""")
+    try:
+        png = chart_png(page,"report-0-0")
+    finally:
+        texts, colors = page.evaluate("finishLegend()")
+    assert png.startswith(b"\x89PNG") and "软件版本 / 硬件设备" in texts
+    assert [s for s in texts if s.endswith(" 条")] == [s for s,_ in expected]
+    assert colors == [c for _,c in expected]
+    assert any("测试路径、卡数有差异" in s for s in texts) == warning
+
+
 def check_unified(page, screens):
     """Vary hardware and software independently with the same model and load."""
     db = empty_workspace()
@@ -210,7 +247,8 @@ def check_unified(page, screens):
     ]):
         suite, run = fixture_pair(f"VHW-{i}",0,route="MA_SERVICE" if i!=1 else "ASCEND_NATIVE")
         suite["profile"].update(device=device,version=version,cards=16 if i==1 else 32)
-        run["values"].update(qps=0 if i==0 else 5+i,ttft_avg=None if i==4 else 10+i)
+        run["values"].update(qps=0 if i==0 else 5+i,ttft_avg=None if i==4 else 10+i,
+                             tpot_avg=21 if i==1 else 20)
         db["suites"].append(suite)
         db["results"].append({**run,"published":True})
     page.evaluate("s=>localStorage.setItem(STORAGE,s)",json.dumps(db))
@@ -243,6 +281,20 @@ def check_unified(page, screens):
     pick(page,"device","设备甲","设备乙")
     expect(rows).to_have_count(5)
     assert len(set(rows.locator('.rc-bar').evaluate_all("a=>a.map(x=>x.style.background)")))==4
+    series = ["0.30.0 · 设备甲 · 1 条", "0.30.0 · 设备乙 · 1 条",
+              "0.34.0 · 设备甲 · 1 条", "0.34.0 · 设备乙 · 2 条"]
+    check_png_legend(page,series,True)
+    legacy = page.locator('[data-rc="label"]').first
+    duplicates = page.locator('[data-rc="duplicates"]').first
+    legacy.check()
+    check_png_legend(page,series,True)
+    duplicates.check()
+    expect(rows).to_have_count(4)
+    expect(page.locator(".rc-keys")).not_to_contain_text("有差异")
+    check_png_legend(page,[series[0],*series[2:]],False)
+    duplicates.uncheck()
+    legacy.uncheck()
+    expect(page.locator(".rc-keys>span")).to_have_count(4)
     if screens:
         page.screenshot(path=screens/"multi-device-version.png")
     pick(page,"version","0.30.0")

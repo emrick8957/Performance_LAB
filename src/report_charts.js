@@ -39,21 +39,29 @@ const reportCharts = (() => {
     };
   }
 
-  function legend(rows, dims, color) {
-    if (!dims.length) return '';
+  function legend(points, dims) {
     const counts = new Map();
-    for (const r of rows) {
-      const label = combine(dims,r);
-      const item = counts.get(label) || {color:color(dims,r), count:0};
+    for (const p of dims.length ? points : []) {
+      const item = counts.get(p.series) || {color:p.color, count:0};
       item.count++;
-      counts.set(label,item);
+      counts.set(p.series,item);
     }
-    const diff = [['path','测试路径'],['cards','卡数']].filter(([k]) =>
-      rows.some(r => r[k] !== rows[0][k])).map(([,label]) => label);
-    return `<div class="rc-keys">${dims.map(k => dimensionNames[k]).join(' / ')}
-      ${[...counts].sort(([a],[b]) => a.localeCompare(b,'zh-CN',{numeric:true})).map(([text,item]) =>
+    const diff = [];
+    if (points.some(p => p.detail.path !== points[0].detail.path)) diff.push('测试路径');
+    if (points.some(p => p.cards !== points[0].cards)) diff.push('卡数');
+    return {
+      heading:dims.map(k => dimensionNames[k]).join(' / '),
+      entries:[...counts].sort(([a],[b]) => a.localeCompare(b,'zh-CN',{numeric:true})),
+      warning:diff.length ? diff.join('、')+'有差异，不能单独归因于版本或设备' : ''
+    };
+  }
+
+  function legendHtml({heading, entries, warning}) {
+    if (!entries.length && !warning) return '';
+    return `<div class="rc-keys">${heading}
+      ${entries.map(([text,item]) =>
         `<span><i style="background:${item.color}"></i>${esc(text)} <small>${item.count} 条</small></span>`).join('')}
-      ${diff.length ? `<small>${diff.join('、')}有差异，不能单独归因于版本或设备</small>` : ''}
+      ${warning ? `<small>${warning}</small>` : ''}
     </div>`;
   }
 
@@ -75,7 +83,8 @@ const reportCharts = (() => {
       heading:[row.model, row.device, row.version].map(v7disp).join(' · '),
       scene:[row.scene, row.phase, row.theory ? '理论数据' : ''].filter(Boolean).join(' · ')
     };
-    return {label:v7scenario(row), cells, detail, value:v7n(row[key]), color:color(dims,row)};
+    return {label:v7scenario(row), cells, detail, value:v7n(row[key]), color:color(dims,row),
+      series:combine(dims,row), cards:row.cards};
   }
 
   function chart(id, title, metric, rows, groupKey, color) {
@@ -92,7 +101,8 @@ const reportCharts = (() => {
     const counts = new Map();
     for (const item of data) counts.set(item.label,(counts.get(item.label)||0)+1);
     const groups = [...counts.values()].filter(n => n>1);
-    const subtitle = [rows[0].phase,...v7opts(rows,'device'),...v7opts(rows,'version'),label+' ('+unit+')'].join(' · ');
+    const fixed = keys.filter(k => !dims.includes(k)).map(k => v7disp(rows[0][k]));
+    const subtitle = [rows[0].phase,...fixed,label+' ('+unit+')'].join(' · ');
     const state = {id, title, subtitle, label, unit, data, dims, counts, old:false, duplicates:false, order:direction};
     charts.set(id,state);
     const zoom = B7.zoom[id] || {x:100,y:100};
@@ -102,7 +112,7 @@ const reportCharts = (() => {
         <label><input type="checkbox" data-rc="label">原标签</label>
         ${LAB_SHARED.guest ? '' : v7btn('↓ 导出 PNG','png','data-key="'+id+'"')}
       </div>
-      ${legend(valid,dims,color)}<div class="b7chartcontrols">
+      <div data-rc-legend></div><div class="b7chartcontrols">
         ${slider('x','横向',80)}${slider('y','纵向',70)}
         <button class="b7plain" data-rc="reset">↻ 重置缩放</button>
         <label><input type="checkbox" data-rc="duplicates" ${groups.length?'':'disabled'}>仅看原标签重复项 (${groups.length} 组 · ${sum(groups)} 条)</label>
@@ -141,6 +151,8 @@ const reportCharts = (() => {
       ...state.dims.map(k => [dimensionNames[k],'',dimensionNames[k]])];
     const title = label + (unit ? ' ('+unit+')' : '') + (order>0?' ↓':' ↑');
     Object.assign(state,{visible,max,headers,axisTitle:title});
+    state.legend = legend(visible.map(i => data[i]), state.dims);
+    box.querySelector('[data-rc-legend]').innerHTML = legendHtml(state.legend);
     frame.classList.toggle('rc-old',old);
     box.querySelector('[data-rc="label"]').checked = old;
     const distinct = new Set(visible.map(i => old ? data[i].label : JSON.stringify(data[i].cells)));
@@ -347,6 +359,23 @@ const reportCharts = (() => {
     }
   }
 
+  // Lay out the filtered legend before sizing the canvas so wrapped keys never cover the plot.
+  function pngLegend(ctx, width, {heading, entries, warning}) {
+    const keys = [];
+    let x = 20, y = 0;
+    ctx.font = '13px "Segoe UI","Microsoft YaHei",sans-serif';
+    if (entries.length) x += Math.ceil(ctx.measureText(heading).width) + 20;
+    for (const [name,item] of entries) {
+      const label = name+' · '+item.count+' 条';
+      const size = Math.min(width-60, Math.ceil(ctx.measureText(label).width)+2);
+      if (x+18+size > width-20) { x = 20; y += 25; }
+      keys.push({x,y,label,size,color:item.color});
+      x += 18+size+24;
+    }
+    const rowsHeight = keys.length ? y+25 : 0;
+    return {keys,rowsHeight,height:rowsHeight+(warning ? 26 : 0)};
+  }
+
   // Draw the entire filtered series at the current widths, including off-screen rows.
   function exportPNG(id) {
     const state = charts.get(id);
@@ -358,27 +387,36 @@ const reportCharts = (() => {
     const zoom = B7.zoom[id] || {x:100,y:100};
     const left = 20+sum(widths), rowHeight = Math.max(26,Math.round(32*zoom.y/100));
     const plot = Math.max(300, Math.round(state.frame.querySelector('.rc-plot').getBoundingClientRect().width));
-    const width = left+plot+118, height = 116+visible.length*rowHeight+26;
+    const width = left+plot+118;
     const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) { toast('图表导出失败'); return true; }
+    const keyLayout = pngLegend(ctx,width,state.legend);
+    const height = 116+keyLayout.height+visible.length*rowHeight+26;
     const scale = chartPngScale(width, height);
     canvas.width = Math.ceil(width*scale);
     canvas.height = Math.ceil(height*scale);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) { toast('图表导出失败'); return true; }
     ctx.scale(scale,scale);
     ctx.textBaseline = 'middle';
     const rect = (x,y,w,h,color) => { ctx.fillStyle=color; ctx.fillRect(x,y,w,h); };
-    const text = (s,x,y,w,size=13,align='left',bold=false) => {
+    const text = (s,x,y,w,size=13,align='left',bold=false,color='#213e5b') => {
       ctx.font = (bold?'600 ':'')+size+'px "Segoe UI","Microsoft YaHei",sans-serif';
-      ctx.fillStyle = '#213e5b';
+      ctx.fillStyle = color;
       ctx.textAlign = align;
       ctx.fillText(s,x,y,w);
     };
     rect(0,0,width,height,'white');
     text(title,20,21,width-40,17,'left',true);
     text(state.subtitle+' · '+visible.length+' 条 · '+(old?'原标签':'配置分列'),20,46,width-40);
+    if (keyLayout.keys.length) text(state.legend.heading,20,71,width-40);
+    for (const key of keyLayout.keys) {
+      rect(key.x,65+key.y,12,12,key.color);
+      text(key.label,key.x+18,71+key.y,key.size);
+    }
+    if (state.legend.warning) text(state.legend.warning,20,71+keyLayout.rowsHeight,width-40,13,'left',true,'#855218');
+    ctx.translate(0,keyLayout.height);
     rect(20,62,width-40,54,'#f2f6fa');
-    if (!old) rect(20+widths[0]+widths[1],62,widths[2],height-88,'#f0f6fe');
+    if (!old) rect(20+widths[0]+widths[1],62,widths[2],54+visible.length*rowHeight,'#f0f6fe');
     let x = 20;
     const centers = widths.map((w,i)=>{
       const mid = x+w/2, [name,unit] = headers[i];

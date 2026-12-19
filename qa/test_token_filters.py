@@ -171,6 +171,7 @@ def check_related(page,base):
     for view in ("compare","versions","hardware"):
         page.goto(base+"/index.html?view="+view)
         if view!="compare":
+            page.locator('[data-b7sel="report"][data-k="reportMetric"]').select_option("qps")
             page.locator("details.b7accordion summary").first.click()
         pop=menu(page,"seq")
         expect(pop.locator(".t108-options")).to_contain_text("128K / 1K")
@@ -178,6 +179,9 @@ def check_related(page,base):
         bounds(pop,"128","128")
         button(pop,"应用").click()
         expect(page.locator(".t108-count").first).to_contain_text("显示 32 / 80")
+        if view!="compare":
+            expect(page.locator(".t108-count").first).to_contain_text("明细筛选只影响本表，上方图表和顶部 CSV 不变")
+            expect(page.locator(".rc-row")).to_have_count(80)
         pop=menu(page,"seq")
         pop.get_by_label("筛选子字段").select_option(label="输出长度")
         bounds(pop,"1","1")
