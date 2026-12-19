@@ -249,30 +249,41 @@ def pick_chart_rows(page):
 
 
 def verify_report_charts(page, *, reference=False):
-    # V1.1.9 changes the rendering and PNG geometry. Compare every source point
-    # (including equal labels) and test both renderers' export paths independently.
-    contents = {}
-    for view in ("versions", "hardware"):
+    # An old report fixes the first device or version and draws the same points twice.
+    # The unified report must include every old main-chart point exactly once.
+    old = reference and page.locator('.side [data-view="hardware"]').count()
+    points = {}
+    for view in (("versions", "hardware") if old else ("versions",)):
         page.locator(f'button[data-view="{view}"]').click()
         assert page.locator('[data-b7sel="report"][data-k="reportMetric"] option').count() == 12
-        contents[view] = page.evaluate("""()=>Object.fromEntries(Object.entries(B7.chartDefs)
-          .map(([id,c])=>[id,[c.title,c.unit,c.data.map(p=>[p.label,p.value,p.color])]]))""")
+        charts = page.evaluate("""()=>Object.fromEntries(Object.entries(B7.chartDefs)
+          .map(([id,c])=>[id,c.data.map(p=>[p.detail?.rowKey,p.label,p.value,c.unit])]))""")
         for panel in page.locator("details.b7accordion").all():
             if panel.get_attribute("open") is None:
                 panel.locator("summary").click()
-        ids = {("detail" if "-det-" in key else "model"): key
-               for key, (_, _, data) in contents[view].items() if data}
-        assert set(ids) == {"model","detail"}, ids
+        ids = {("detail" if "-det-" in key else "model"): key for key,data in charts.items() if data}
+        assert set(ids) == ({"model","detail"} if old else {"model"}), ids
+        for chart_id,data in charts.items():
+            if "-det-" in chart_id:
+                continue
+            for row_id,*receipt in data:
+                if old and row_id is None:  # Older SVG charts have no detail binding.
+                    continue
+                assert row_id and (row_id not in points or (old and points[row_id]==receipt))
+                points[row_id] = receipt
         for chart_id in ids.values():
             chart = page.locator(f"#chart-{chart_id}")
             if reference and chart.locator("svg").count():
                 assert chart.locator("svg").get_attribute("role") == "img"
                 assert chart.locator("title").count() and not chart.locator("[data-b7-point]").count()
             else:
-                expect(chart.locator(".rc-grip")).to_have_count(5)
-                expect(chart.locator("[data-b7-point]")).to_have_count(len(contents[view][chart_id][2]))
+                handles = chart.locator(".rc-grip").count()
+                assert handles == 5 if old else 6 <= handles <= 8
+                expect(chart.locator("[data-b7-point]")).to_have_count(len(charts[chart_id]))
             assert chart_png(page, chart_id).startswith(bytes.fromhex("89504e470d0a1a0a"))
-    return contents
+    if not old:
+        assert points
+    return points
 
 
 def comparison_points(page):
@@ -549,7 +560,9 @@ def test_offline(browser, stack, previous):
     expect(page.locator(TIP)).to_be_hidden()
     assert page.evaluate("S.view")=="caseCompare"
     reports = verify_report_charts(page)
-    assert previous_reports is None or reports == previous_reports
+    if previous_reports is not None:
+        assert all(reports.get(key)==point for key,point in previous_reports.items())
+        print("PASS preserved prior report records, labels, metrics and units:", len(previous_reports))
     assert page.evaluate("()=>localStorage.getItem(STORAGE)") == original
     assert not errors, errors
     print("PASS AT-14/15 read-only drawers, comparison, pagination and original workspace", flush=True)

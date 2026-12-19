@@ -1,5 +1,9 @@
 # Performance LAB
 
+V1.1.33 将「版本分析」和「硬件分析」合并为「版本与硬件分析」。在同一页多选软件版本和硬件设备。想看软件版本差异，可先固定设备。想看设备差异，可先固定软件版本。两者都选多项时，图表逐行列出不同的版本和设备。路径、卡数和负载也会影响性能，可展开基线记录核对。
+
+原来的 `?view=versions` 和 `?view=hardware` 均可打开合并页。筛选、分组和导出规则见[系统设计与数据契约](docs/系统设计与数据契约.md#v1133--版本与硬件分析)。
+
 V1.1.32 热力图每次从全部可见活动基线中查找可配对的固定负载。返回「基线对比」或「双路径对比」保留原页筛选。支持的输入长度见「配对规则」，更换输出后可在工况表上方点击「恢复默认输出」。
 
 V1.1.31 增加基线热力图。从「基线对比」或「双路径对比」点击「热力图」。可按路径、版本或模型查找相同工况，逐档选择输出，联动查看四项指标并下钻到 Run。操作说明与计算规则见[系统设计与数据契约](docs/系统设计与数据契约.md#v1131--基线热力图)。
@@ -127,7 +131,7 @@ python -X utf8 qa/test_pa_intervals.py
 python -X utf8 qa/test_compare_pa_v122.py --screens qa/output/compare-pa
 ```
 
-版本和硬件分析回归使用隔离的浏览器工作区及临时共享服务。安装 `requirements-shared.txt` 中的依赖，将工程根目录加入 `PYTHONPATH` 后运行 `python -X utf8 qa/test_report_charts.py`。可加 `--screens qa/output/reports` 保存截图。用 `python -X utf8 qa/test_baseline_query_fields.py --previous "<上一版 dist 目录>"` 核对前后版本的指标与原标签。
+「版本与硬件分析」回归使用隔离的浏览器工作区及临时共享服务。安装 `requirements-shared.txt` 中的依赖，将工程根目录加入 `PYTHONPATH` 后运行 `python -X utf8 qa/test_report_charts.py`。可加 `--screens qa/output/reports` 保存截图。用 `python -X utf8 qa/test_baseline_query_fields.py --previous "<上一版 dist 目录>"` 核对前后版本的指标与原标签。
 
 测试使用临时端口或隔离浏览器。若复用本机浏览器程序，可将 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 设为 Chromium 或 Chrome 的可执行文件路径。运行下列浏览器回归前，将原交付包的 V1.0.3 和 V1.0.7 两份工作区 JSON 放入本地 `private_workspace/`。全量回归还需从本地交付目录补齐 `.gitignore` 列出的 6 个专用脚本。输出位于 `qa/output/`。
 
@@ -160,7 +164,7 @@ python -X utf8 qa/test_w07_rollback.py "<兼容版目录>"
 
 ## 基线导航与配置管理
 
-在左侧「模型性能基线」切换基线总览、基线查询、基线对比、版本分析、硬件分析和配置明细。「双路径对比」从基线对比进入。按已发布代表 Run 的八项执行工况分组，左右分别选择 MA 和昇腾。配置证据有缺口的基线可在「负载参数待核」追溯。详细口径见[升级说明](docs/V1.0.12_升级说明.md)。
+在左侧「模型性能基线」切换基线总览、基线查询、基线对比、性能分析、版本与硬件分析和配置明细。「双路径对比」从基线对比进入。按已发布代表 Run 的八项执行工况分组，左右分别选择 MA 和昇腾。配置证据有缺口的基线可在「负载参数待核」追溯。详细口径见[升级说明](docs/V1.0.12_升级说明.md)。
 
 普通基线对比支持跨测试方法、跨 SLO 场景及不同执行条件查看活动基线的原始数值。性能图提供 14 项指标，含 TTFT P90 与 TPOT P90。公共前缀比例可按 0～1 的实际配置多选筛查。展开筛选菜单后可连续勾选，点外部或按 Escape 收起。
 

@@ -50,7 +50,8 @@ def check_details(page, base, out):
     capture(page, out, '01-Run-计划与实测')
     page.keyboard.press("Escape")
     for view in ('versions','hardware'):
-        go(page,view)
+        page.goto(base+'/?view='+view)
+        assert page.evaluate('S.view')=='versions'
         page.select_option('[data-b7sel="report"][data-k="reportMetric"]','ttft')
         first=page.locator('.rc-row').first
         first.hover()

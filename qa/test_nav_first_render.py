@@ -116,7 +116,7 @@ def check_navigation(context, endpoint, role, control):
     groups = [group for section in sections for group in catalog[section]]
     labels = [label for label, _ in groups]
     keys = [key for _, items in groups for key, *_ in items if role != "guest" or key != "design"]
-    assert len(keys) == (9 if admin else 10 if role == "guest" else 11)
+    assert len(keys) == (9 if admin or role == "guest" else 10)
     assert "智算算力运营" not in labels
     url = endpoint + ("/admin.html" if admin else "/index.html")
     page = context.new_page()
@@ -154,6 +154,11 @@ def check_navigation(context, endpoint, role, control):
                 assert page.evaluate("sameItems() && !navRemoved")
                 assert page.evaluate("navSnapshot().active") == [key]
                 assert page.evaluate("navSnapshot().items") == keys
+        if not admin:
+            assert "versions" in keys and "hardware" not in keys
+            for alias in ("versions", "hardware"):
+                verify("versions", page.goto(url+"?view="+alias))
+                assert page.locator("#crumb strong").inner_text() == "版本与硬件分析"
         if role == "lab":
             for view in ("results", "history", "compare", "performanceAnalysis"):
                 verify(view, page.goto(url + "?view=" + view))
@@ -172,6 +177,8 @@ def check_navigation(context, endpoint, role, control):
                 assert initial["geometry"] == final["geometry"], (width, initial, final)
         if role == "guest":
             verify(default, page.goto(url + "?view=design"))
+        elif role == "local":
+            verify(default, page.goto(url))
         control.delay = 0
         for failure in ("500", "interrupted"):
             control.failure = failure

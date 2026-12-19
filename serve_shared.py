@@ -110,6 +110,8 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         view = parse_qs(query, keep_blank_values=True).get("view", [default])[0]
         if not admin and view in {"caseCompare", "heatmap"}:
             view = "compare"
+        if not admin and view == "hardware":
+            view = "versions"
         shell = variants.get(view, variants[default])
         if grant:
             api = PREFIX + ("/manage" if admin else "")

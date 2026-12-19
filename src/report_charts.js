@@ -9,7 +9,7 @@ function chartPngScale(width, height) {
 const reportCharts = (() => {
   const columns = [
     ['输入 / 输出', 'Token', '输入与输出长度，1K 等于 1024 Token'],
-    ['前缀比例', '', PREFIX_LABEL],
+    ['前缀比例', '', '公共前缀比例（百分比）'],
     ['请求数 / 并发', '', '总请求数 / 最大并发数'],
     ['请求速率', 'req/s', '沿用基线查询的请求速率，保留原始零值'],
     ['P/D 实例数', '', 'P 实例数 / D 实例数']
@@ -24,24 +24,46 @@ const reportCharts = (() => {
   const pair = (a,b) => compareValue(a) + '/' + compareValue(b);
   let drag = null;
 
-  function filters(rows) {
-    const options = (get, label) => [['',label], ...[...new Set(rows.map(get))]
-      .sort((a,b) => a.localeCompare(b, 'zh-CN', {numeric:true}))];
-    return v7select('输入 / 输出', 'reportLength', options(length, '全部长度'), B7.reportLength, 'report') +
-      v7select('前缀比例', 'reportPrefix', options(prefix, '全部比例'), B7.reportPrefix, 'report');
+  const dimensionNames = {version:'软件版本', device:'硬件设备'};
+  const keys = Object.keys(dimensionNames);
+  const combine = (dims,r) => dims.map(k => v7disp(r[k])).join(' · ');
+
+  function palette(all) {
+    const colors = ['#3868bd','#008b84','#7453b5','#297d9e','#956391','#617a30','#3462a0'];
+    const rank = new Map(keys.map(k => [k, new Map([...new Set(all.map(r => v7disp(r[k])))]
+      .sort((a,b) => a.localeCompare(b,'zh-CN',{numeric:true})).map((v,i) => [v,i]))]));
+    return (dims,r) => {
+      let i = 0;
+      for (const k of dims) i = i * rank.get(k).size + rank.get(k).get(v7disp(r[k]));
+      return colors[i] || `hsl(${(137*i)%360} 47% 43%)`;
+    };
   }
 
-  function matches(row) {
-    return (!B7.reportLength || B7.reportLength === length(row)) &&
-      (!B7.reportPrefix || B7.reportPrefix === prefix(row));
+  function legend(rows, dims, color) {
+    if (!dims.length) return '';
+    const counts = new Map();
+    for (const r of rows) {
+      const label = combine(dims,r);
+      const item = counts.get(label) || {color:color(dims,r), count:0};
+      item.count++;
+      counts.set(label,item);
+    }
+    const diff = [['path','测试路径'],['cards','卡数']].filter(([k]) =>
+      rows.some(r => r[k] !== rows[0][k])).map(([,label]) => label);
+    return `<div class="rc-keys">${dims.map(k => dimensionNames[k]).join(' / ')}
+      ${[...counts].sort(([a],[b]) => a.localeCompare(b,'zh-CN',{numeric:true})).map(([text,item]) =>
+        `<span><i style="background:${item.color}"></i>${esc(text)} <small>${item.count} 条</small></span>`).join('')}
+      ${diff.length ? `<small>${diff.join('、')}有差异，不能单独归因于版本或设备</small>` : ''}
+    </div>`;
   }
 
-  function point(row, key) {
-    const cells = [length(row), prefix(row), pair(row.n, row.c),
-      baselineLoadDisplay(row.loadEvidence.rate), pair(row.pi, row.di)];
+  function point(row, key, dims, color) {
+    const cells = [length(row), baselineReports.display('prefixRatio',prefix(row)), pair(row.n, row.c),
+      baselineLoadDisplay(row.loadEvidence.rate), baselineReports.instances(row),
+      v7route(row)+' / '+compareValue(row.cards), ...dims.map(k => v7disp(row[k]))];
     const fields = [
       ...v7chartLoadFields(row),
-      ['P / D 实例数', cells[4]], ['P / D 卡数', pair(row.pc,row.dc)],
+      ['总卡数', compareValue(row.cards)], ['P / D 实例数', cells[4]], ['P / D 卡数', pair(row.pc,row.dc)],
       ['并行策略', v7disp(row.parallel)], ['部署形态', v7disp(row.deploy)],
       ['量化格式', v7disp(row.quant)], ['用例', v7disp(row.caseid)],
       ['Run ID', row.r.__result || '未提供']
@@ -53,38 +75,40 @@ const reportCharts = (() => {
       heading:[row.model, row.device, row.version].map(v7disp).join(' · '),
       scene:[row.scene, row.phase, row.theory ? '理论数据' : ''].filter(Boolean).join(' · ')
     };
-    return {label:v7scenario(row), cells, detail, value:v7n(row[key]), color:v7color(row.device)};
+    return {label:v7scenario(row), cells, detail, value:v7n(row[key]), color:color(dims,row)};
   }
 
-  function chart(id, title, metric, rows) {
+  function chart(id, title, metric, rows, groupKey, color) {
     const [key, label, unit, direction] = metric;
-    const data = rows.filter(r => v7n(r[key]) !== null && v7n(r[key]) >= 0).map(r => point(r,key));
+    const dims = keys.filter(k => rows.some(r => v7disp(r[k]) !== v7disp(rows[0][k])));
+    const constants = keys.filter(k => !dims.includes(k)).map(k =>
+      `<span class="rc-constant" title="${dimensionNames[k]}">${k==='version'?'软件版本 ':''}${esc(v7disp(rows[0][k]))}</span>`).join('');
+    const valid = rows.filter(r => v7n(r[key]) !== null && v7n(r[key]) >= 0);
+    const data = valid.map(r => point(r,key,dims,color));
+    const heading = `<div class="rc-group-head"><h3>${esc(title)}</h3>
+      <span class="b7mut">${valid.length===rows.length ? data.length+' 条' : data.length+' / '+rows.length+' 条有值'}</span>${constants}</div>`;
     B7.chartDefs[id] = {title,unit,data,orientation:'h',report:true,metricLabel:label};
-    if (!data.length) return `<div class="b7chartbox"><h3>${esc(title)}</h3><div class="b7empty">该指标没有可用的原始数值。</div></div>`;
+    if (!data.length) return `<div class="b7chartbox">${heading}<div class="b7empty">${esc(label)} 暂无可用数值，可展开基线记录查看明细。</div></div>`;
     const counts = new Map();
     for (const item of data) counts.set(item.label,(counts.get(item.label)||0)+1);
     const groups = [...counts.values()].filter(n => n>1);
-    const scope = S.view==='versions' ? '软件版本 '+B7.version : '硬件 '+B7.hw;
-    const subtitle = [scope, rows[0].model, rows[0].scene, ...v7opts(rows,'device')].filter(Boolean).join(' · ');
-    const state = {id, title, subtitle, label, unit, data, counts, old:false, duplicates:false, order:direction};
+    const subtitle = [rows[0].phase,...v7opts(rows,'device'),...v7opts(rows,'version'),label+' ('+unit+')'].join(' · ');
+    const state = {id, title, subtitle, label, unit, data, dims, counts, old:false, duplicates:false, order:direction};
     charts.set(id,state);
     const zoom = B7.zoom[id] || {x:100,y:100};
     const slider = (axis,name,min) => `<label>${name}<input aria-label="${name}缩放" type="range" min="${min}" max="180" step="10" value="${zoom[axis]}" data-b7zoom="${axis}" data-chart="${id}"><span id="z${axis}-${id}">${zoom[axis]}%</span></label>`;
     return `<div class="b7chartbox rc-box" data-report-id="${id}">
-      <div class="rc-top"><h3>${esc(title)}</h3>
-        <span class="rc-modes" role="group" aria-label="左侧显示方式">
-          <button data-rc="old" aria-pressed="false">原标签</button>
-          <button data-rc="new" aria-pressed="true">配置分列</button>
-        </span>
+      <div class="rc-top">${heading}
+        <label><input type="checkbox" data-rc="label">原标签</label>
         ${LAB_SHARED.guest ? '' : v7btn('↓ 导出 PNG','png','data-key="'+id+'"')}
       </div>
-      <div class="b7chartcontrols">
+      ${legend(valid,dims,color)}<div class="b7chartcontrols">
         ${slider('x','横向',80)}${slider('y','纵向',70)}
         <button class="b7plain" data-rc="reset">↻ 重置缩放</button>
-        <label><input type="checkbox" data-rc="duplicates" ${groups.length?'':'disabled'}>只看原标签重复项 (${groups.length} 组 · ${sum(groups)} 条)</label>
+        <label><input type="checkbox" data-rc="duplicates" ${groups.length?'':'disabled'}>仅看原标签重复项 (${groups.length} 组 · ${sum(groups)} 条)</label>
         <span class="rc-status" role="status"></span>
       </div>
-      <div class="b7chartviewport rc-frame" id="chart-${id}" data-b7-detail-chart="${id}" role="region" tabindex="0" aria-label="${esc(title)}"></div>
+      <div class="b7chartviewport rc-frame" id="chart-${id}" data-b7-detail-chart="${id}" data-scroll-key="chart|${esc(groupKey)}" role="region" tabindex="0" aria-label="${esc(title)}"></div>
       <div class="b7mut rc-hint">拖动表头分隔线调整列宽。点击行查看详情。请求数 / 并发为总请求数 / 最大并发数，速率 0 保留原值。</div>
     </div>`;
   }
@@ -103,7 +127,7 @@ const reportCharts = (() => {
     const parts = value.split('/');
     const split = !old && [0,2,4].includes(i) && parts.length === 2 && parts.every(p => p.length <= 4);
     const body = split ? `<span class="rc-pair"><span>${esc(parts[0])}</span><i>/</i><span>${esc(parts[1])}</span></span>` : `<span>${text}</span>`;
-    return `<span class="rc-cell${warning?' rc-warning':''}${i===2?' rc-load':''}${!old && !split && value.length>8?' rc-long':''}">${body}</span>`;
+    return `<span title="${text}" class="rc-cell${warning?' rc-warning':''}${i===2?' rc-load':''}${!old && !split && value.length>8?' rc-long':''}">${body}</span>`;
   }
 
   function draw(state, keepPosition=false) {
@@ -113,18 +137,21 @@ const reportCharts = (() => {
       .filter(i => !state.duplicates || counts.get(data[i].label)>1)
       .sort((a,b) => order*(data[b].value-data[a].value));
     const max = axisMax(visible.reduce((n,i) => Math.max(n,data[i].value),0));
-    const headers = old ? legacy : columns;
+    const headers = old ? legacy : [...columns, ['路径 / 卡数','','测试路径和总卡数'],
+      ...state.dims.map(k => [dimensionNames[k],'',dimensionNames[k]])];
     const title = label + (unit ? ' ('+unit+')' : '') + (order>0?' ↓':' ↑');
     Object.assign(state,{visible,max,headers,axisTitle:title});
     frame.classList.toggle('rc-old',old);
-    box.querySelector('[data-rc="old"]').setAttribute('aria-pressed',String(old));
-    box.querySelector('[data-rc="new"]').setAttribute('aria-pressed',String(!old));
+    box.querySelector('[data-rc="label"]').checked = old;
     const distinct = new Set(visible.map(i => old ? data[i].label : JSON.stringify(data[i].cells)));
-    box.querySelector('.rc-status').textContent = `当前 ${visible.length} 条，${old?'原标签':'五列组合'} ${distinct.size} 种`;
+    box.querySelector('.rc-status').textContent = `当前 ${visible.length} 条，${old?'原标签':'配置组合'} ${distinct.size} 种`;
     const heads = headers.map(([name,sub,tip],i) => `<span class="rc-cell${i===2?' rc-load':''}" title="${esc(tip)}">
       <span>${esc(name)}</span>${sub?'<small>'+esc(sub)+'</small>':''}
       <span class="rc-grip" role="separator" aria-orientation="vertical" data-column="${i}" title="左右拖动调整列宽"></span></span>`).join('');
-    const ticks = Array.from({length:6},(_,i) => `<span style="left:${20*i}%">${v7chartNumber(max*(i/5))}</span>`).join('');
+    const steps = frame.clientWidth < 975 ? 3 : 5;
+    frame.style.setProperty('--rc-step', (100/steps)+'%');
+    const ticks = Array.from({length:steps+1},(_,i) =>
+      `<span style="left:${100*i/steps}%">${v7chartNumber(max*i/steps)}</span>`).join('');
     const rows = visible.map(i => {
       const p = data[i], cells = old ? [p.label] : p.cells;
       return `<div class="rc-line rc-row" tabindex="0" role="button" data-b7-point="${i}" data-b7-detail-label
@@ -158,17 +185,19 @@ const reportCharts = (() => {
   // Keep the saved widths when a smaller viewport temporarily squeezes the columns.
   function spec(state) {
     const width = state.frame.clientWidth, small = compact.matches;
-    const min = state.old ? [212] : [76,54,76,62,60];
-    let defaults = state.old ? [246] : [96,64,100,84,70];
+    const min = state.old ? [212] : [75,52,76,56,57,67,...state.dims.map(k => k==='version'?72:94)];
+    const extra = state.dims.map(k => k==='version'?89:112);
+    let defaults = state.old ? [246] : width<955
+      ? [83,58,86,63,62,73,...extra.map(x => x-12)] : [96,66,100,79,74,88,...extra];
     if (small) {
       const room = Math.max(0,width-8-sum(min));
-      const weights = state.old ? [1] : [.24,.16,.24,.19,.17];
+      const weights = min.map(v => v/sum(min));
       defaults = min.map((n,i) => n+Math.floor(room*weights[i]));
       defaults[0] += room+sum(min)-sum(defaults);
     }
     return {defaults, min, max:state.old ? 760 : 300,
       limit:small ? Infinity : Math.max(sum(defaults),width-260),
-      key:`performance-lab:report-widths:1:${S.view}:${small?'compact':'desktop'}:${state.old?'label':'columns'}`};
+      key:`performance-lab:report-widths:2:${state.dims.join('-')}:${small?'compact':'desktop'}:${state.old?'label':'columns'}`};
   }
 
   function preferred(rule) {
@@ -273,19 +302,13 @@ const reportCharts = (() => {
   });
 
   document.addEventListener('click', e => {
-    if (e.target.closest?.('.rc-filter-summary [data-rc-clear]')) {
-      Object.assign(B7,{reportLength:'', reportPrefix:'', reportPath:'', reportModel:'',
-        reportScene:'', reportMetric:'perout', showTheory:false});
-      v7refresh();
-      return;
-    }
     const control = e.target.closest?.('[data-rc]');
     if (!control) return;
     const box = control.closest('.rc-box'), state = charts.get(box?.dataset.reportId);
     if (!state) return;
     switch (control.dataset.rc) {
-      case 'new': case 'old':
-        state.old = control.dataset.rc==='old';
+      case 'label':
+        state.old = control.checked;
         draw(state,true);
         break;
       case 'duplicates':
@@ -311,6 +334,8 @@ const reportCharts = (() => {
   function clear() {
     endDrag(false);
     observer.disconnect();
+    // Chart positions can refer to different models after a filter change.
+    for (const id of charts.keys()) delete B7.zoom[id];
     charts.clear();
   }
 
@@ -380,5 +405,5 @@ const reportCharts = (() => {
     return true;
   }
 
-  return {chart,filters,matches,clear,mount,zoomChart,exportPNG};
+  return {chart,palette,clear,mount,zoomChart,exportPNG};
 })();

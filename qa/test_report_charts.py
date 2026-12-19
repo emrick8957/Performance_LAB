@@ -1,7 +1,8 @@
-"""Offline and shared-entry checks for the two read-only report charts."""
+"""Offline and shared-entry checks for the unified read-only report and its two URLs."""
 from contextlib import ExitStack
 from http.server import ThreadingHTTPServer
 import argparse
+import csv
 import json
 import os
 from pathlib import Path
@@ -76,6 +77,15 @@ def choose(page, field, value):
     page.locator(f'[data-b7sel="report"][data-k="{field}"]').select_option(value)
 
 
+def pick(page, field, *values):
+    page.locator(f'[data-rc-pick="{field}"]').click()
+    pop = page.locator(".rc-popup")
+    pop.locator("[data-rc-all]").check()
+    for text in values:
+        pop.locator("label").filter(has_text=text).locator("input").check()
+    pop.locator("[data-rc-apply]").click()
+
+
 def check_page(page, base, view, screens):
     page.goto(f"{base}/index.html?view={view}")
     choose(page,"reportMetric","ttft")
@@ -85,9 +95,9 @@ def check_page(page, base, view, screens):
     expect(rows).to_have_count(31)
     assert not page.locator(".rc-box input[type=number],.rc-box [data-b7-point-key='REPORT-QA-30']").count()
     assert "列宽设置" not in page.inner_text("#content")
-    original = [96,64,100,84,70]
+    original = [96,66,100,79,74,88]
     assert widths(frame)==original
-    assert rows.first.locator(".rc-cell").all_text_contents()==["64K/1K","0","80/8","0","3/1"]
+    assert rows.first.locator(".rc-cell").all_text_contents()==["64K/1K","0%","80/8","0","3/1","MA / 32"]
     assert rows.nth(1).locator(".rc-cell").all_text_contents()[2]=="80/20"
     assert rows.nth(2).locator(".rc-cell").all_text_contents()[3]=="1.8"
     assert rows.first.locator(".rc-value").inner_text()=="6,902.6"
@@ -96,11 +106,11 @@ def check_page(page, base, view, screens):
     first_id = rows.first.get_attribute("data-b7-point-key")
     box.locator('[data-rc="duplicates"]').check()
     expect(rows).to_have_count(2)
-    box.locator('[data-rc="old"]').click()
+    box.locator('[data-rc="label"]').click()
     assert rows.locator(".rc-cell").all_inner_texts()==["64K/1K @24.7ms, 前缀 0"]*2
     drag(page,frame,0,12)
     assert widths(frame)==[258]
-    box.locator('[data-rc="new"]').click()
+    box.locator('[data-rc="label"]').click()
     assert widths(frame)==original
     frame.locator('[data-rc="sort"]').click()
     assert rows.first.locator(".rc-load").inner_text().replace("\n","")=="80/20"
@@ -127,12 +137,12 @@ def check_page(page, base, view, screens):
     frame.locator('[data-rc="sort"]').click()
     assert rows.first.get_attribute("data-b7-point-key")==first_id
     drag(page,frame,2,48,capture=screens/f"{view}-drag.png" if screens else None)
-    target = [96,64,148,84,70]
+    target = [96,66,148,79,74,88]
     assert widths(frame)==target
     frame.locator(".rc-grip").nth(2).dblclick()
     drag(page,frame,2,-14,cancel=True)
     assert widths(frame)==target
-    for i in (0,1,3,4):
+    for i in (0,1,3,4,5):
         drag(page,frame,i,12)
         target[i]+=12
         assert widths(frame)==target
@@ -150,11 +160,11 @@ def check_page(page, base, view, screens):
         (screens/f"{view}-export.png").write_bytes(png)
     box.locator('[data-rc="reset"]').click()
     assert widths(frame)==target
-    choose(page,"reportLength","128K/1K")
+    pick(page,"seq","128K/1K")
     expect(rows).to_have_count(9)
-    choose(page,"reportPrefix","0.9")
+    pick(page,"prefixRatio","90%")
     expect(rows).to_have_count(1)
-    choose(page,"reportLength","64K/1K")
+    pick(page,"seq","64K/1K")
     expect(page.locator(".b7empty")).to_contain_text("暂无匹配记录")
     page.locator("[data-rc-clear]").click()
     expect(rows).to_have_count(31)
@@ -165,14 +175,15 @@ def check_page(page, base, view, screens):
     panel=page.locator('details.b7accordion').first
     if panel.get_attribute("open") is None:
         panel.locator("summary").click()
-    detail=panel.locator(".rc-frame").first
-    expect(detail.locator(".rc-row")).to_have_count(31)
-    expect(detail).to_have_css("--rc-left",str(sum(target))+"px")
-    aligned(detail)
-    drag(page,detail,0,10)
-    target[0]+=10
-    assert widths(frame)==target
+    expect(panel.locator(".rc-frame")).to_have_count(0)
+    expect(panel.locator("table.b7table tbody tr")).to_have_count(31)
     expect(panel.locator("table.b7table")).to_be_visible()
+    panel.locator('button[data-b7="config"]').first.click()
+    expect(page.locator('#drawerbody')).to_contain_text("配置来源")
+    page.keyboard.press('Escape')
+    panel.locator('button[data-b7="detail"]').first.click()
+    expect(page.locator('#overlay')).to_be_visible()
+    page.keyboard.press('Escape')
     page.reload()
     assert widths(frame)==target
     for w in (1085,800,390,360):
@@ -188,6 +199,87 @@ def check_page(page, base, view, screens):
     page.set_viewport_size({"width":1486,"height":974})
     expect(frame).to_have_css("--rc-left",str(sum(target))+"px")
     print("PASS",view,"projection, sorting, duplicate labels, detail, filters, drag, zoom, export, responsive, reload")
+
+
+def check_unified(page, screens):
+    """Vary hardware and software independently with the same model and load."""
+    db = empty_workspace()
+    for i, (version, device) in enumerate([
+        ("0.30.0","设备甲"), ("0.30.0","设备乙"), ("0.34.0","设备甲"),
+        ("0.34.0","设备乙"), ("0.34.0","设备乙"), ("0.35.0","设备丙")
+    ]):
+        suite, run = fixture_pair(f"VHW-{i}",0,route="MA_SERVICE" if i!=1 else "ASCEND_NATIVE")
+        suite["profile"].update(device=device,version=version,cards=16 if i==1 else 32)
+        run["values"].update(qps=0 if i==0 else 5+i,ttft_avg=None if i==4 else 10+i)
+        db["suites"].append(suite)
+        db["results"].append({**run,"published":True})
+    page.evaluate("s=>localStorage.setItem(STORAGE,s)",json.dumps(db))
+    page.reload()
+    before=page.evaluate("localStorage.getItem(STORAGE)")
+    expect(page.locator('.side button[data-view="hardware"],.rc-modes,[role="tab"]')).to_have_count(0)
+    expect(page.locator(".side .nav.active")).to_contain_text("版本与硬件分析")
+    expect(page.locator("[data-rc-pick]")).to_have_count(8)
+    choose(page,"reportMetric","qps")
+    frame=page.locator(FRAME)
+    rows=frame.locator(".rc-row")
+    expect(page.locator(".rc-frame")).to_have_count(1)
+    expect(rows).to_have_count(6)
+    expect(rows.last.locator(".rc-value")).to_have_text("0")
+    expect(frame.locator(".rc-grip")).to_have_count(8)
+    expect(page.locator(".rc-keys>span")).to_have_count(5)
+    expect(page.locator(".rc-keys")).to_contain_text("测试路径、卡数有差异")
+    aligned(frame)
+    drag(page,frame,7,15)
+    scale=page.locator('[data-b7zoom="x"]').first
+    scale.fill("160")
+    page.locator('[data-rc-pick="version"]').click()
+    page.locator(".rc-options label").last.click()
+    expect(rows).to_have_count(6)
+    page.keyboard.press("Escape")
+    expect(page.locator(".rc-popup")).to_have_count(0)
+    expect(scale).to_have_value("160")
+    pick(page,"version","0.30.0","0.34.0")
+    expect(scale).to_have_value("100")
+    pick(page,"device","设备甲","设备乙")
+    expect(rows).to_have_count(5)
+    assert len(set(rows.locator('.rc-bar').evaluate_all("a=>a.map(x=>x.style.background)")))==4
+    if screens:
+        page.screenshot(path=screens/"multi-device-version.png")
+    pick(page,"version","0.30.0")
+    expect(rows).to_have_count(2)
+    expect(page.locator(".rc-constant")).to_have_text("软件版本 0.30.0")
+    expect(frame.locator(".rc-header .rc-cell").last).to_have_text("硬件设备")
+    pick(page,"device","设备乙")
+    expect(rows).to_have_count(1)
+    expect(frame.locator(".rc-grip")).to_have_count(6)
+    expect(page.locator(".rc-keys")).to_have_count(0)
+    pick(page,"version")
+    expect(rows).to_have_count(3)
+    expect(page.locator(".rc-constant")).to_have_text("设备乙")
+    expect(frame.locator(".rc-header .rc-cell").last).to_have_text("软件版本")
+    choose(page,"reportMetric","ttft")
+    expect(rows).to_have_count(2)
+    expect(page.locator(".rc-group-head")).to_contain_text("2 / 3 条有值")
+    expect(page.locator(".b7accordion tbody tr")).to_have_count(3)
+    with page.expect_download() as exported:
+        page.locator("[data-rc-export]").click()
+    with exported.value.path().open(encoding="utf-8-sig",newline="") as f:
+        exported_rows=list(csv.DictReader(f))
+    assert len(exported_rows)==3 and all(r["设备"]=="设备乙" for r in exported_rows)
+    assert {r["软件版本"] for r in exported_rows}=={"0.30.0","0.34.0"}
+    pick(page,"cards","16 卡")
+    expect(rows).to_have_count(1)
+    pick(page,"path","MA")
+    expect(page.locator(".rc-report .b7empty")).to_contain_text("暂无匹配记录")
+    expect(page.locator("[data-rc-export]")).to_be_disabled()
+    page.locator('[data-rc-remove="path"]').click()
+    expect(rows).to_have_count(1)
+    page.locator("[data-rc-clear]").click()
+    expect(page.locator(".rc-selected")).to_have_count(0)
+    expect(page.locator(".rc-counts strong")).to_have_text("6")
+    assert page.evaluate("localStorage.getItem(STORAGE)")==before
+    print("PASS multi-select, dynamic columns, missing and zero values, filtered CSV, recovery, no writes")
+
 
 
 def shared(browser,stack,folder):
@@ -207,19 +299,23 @@ def shared(browser,stack,folder):
             if guest:
                 ctx.set_extra_http_headers({"X-Performance-LAB-Access":"guest"})
             page=ctx.new_page()
-            for view in VIEWS:
+            for i,view in enumerate(VIEWS,1):
                 page.goto(f"{url}/?view={view}")
                 assert page.evaluate("LAB_SHARED.guest")==guest
                 choose(page,"reportMetric","ttft")
                 frame=page.locator(FRAME)
                 expect(frame.locator(".rc-row")).to_have_count(1)
                 drag(page,frame,2,18)
-                assert widths(frame)[2]==118
+                assert widths(frame)[2]==100+18*i
                 assert bool(page.locator('[data-b7="png"]').count())!=guest
+                assert bool(page.locator('[data-rc-export]').count())!=guest
+                pick(page, "model", "模型甲")
+                expect(frame.locator(".rc-row")).to_have_count(1)
+                page.locator("[data-rc-clear]").click()
                 frame.locator(".rc-row").click()
                 expect(page.locator("#drawerbody")).to_contain_text("SHARED-QA")
                 page.keyboard.press("Escape")
-                page.locator('[data-rc="old"]').first.click()
+                page.locator('[data-rc="label"]').first.click()
                 assert widths(frame)==[246]
     after=store.get(admin=True)
     assert before["workspace"]==after["workspace"] and before["revision"]==after["revision"]
@@ -245,9 +341,13 @@ def main(screens):
         page.set_viewport_size({"width":1486,"height":974})
         page.goto(base+"/index.html?view=versions")
         before=page.evaluate("localStorage.getItem(STORAGE)")
-        for view in VIEWS:
-            check_page(page,base,view,screens)
+        check_page(page,base,"versions",screens)
+        page.goto(base+"/index.html?view=hardware")
+        expect(page.locator('.side [data-view="versions"]')).to_have_attribute("aria-current","page")
+        assert page.evaluate("S.view")=="versions"
+        expect(page.locator('.rc-row')).to_have_count(31)
         assert page.evaluate("localStorage.getItem(STORAGE)")==before
+        check_unified(page,screens)
         page.evaluate("s=>localStorage.setItem(STORAGE,s)",json.dumps(old_fixture()))
         page.reload()
         choose(page,"reportMetric","qps")

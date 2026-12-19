@@ -21,7 +21,7 @@ if (LAB_SHARED.guest) {
     if (element.closest('#bh-root') && element.matches('button,input,select') &&
         !element.matches('[data-hm="export"],[data-hm="png"]')) return true;
     if (element.closest(".pa-workbench,#drawerbody .pa-read") && element.hasAttribute("data-pa-read")) return true;
-    if (element.matches('.rc-box [data-rc],.rc-filter-summary [data-rc-clear]')) return true;
+    if (element.matches('.rc-box [data-rc],.rc-report [data-rc-pick],.rc-report [data-rc-clear],.rc-report [data-rc-remove],.rc-popup input,.rc-popup button')) return true;
     if (element.matches('.b7table[data-compare-metric] [data-b7-heading]')) return true;
     if (element.matches(readingFields)) return true;
     if (element.matches('[data-t108-filter]') && element.closest('table[data-t108-compact]')) return true;
