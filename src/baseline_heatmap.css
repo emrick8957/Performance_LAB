@@ -539,7 +539,6 @@
 .lab-heatmap .pick-left,
 .lab-heatmap .pick-actions,
 .lab-heatmap .pick-head,
-.lab-heatmap .pick-summary,
 .lab-heatmap .pick-chips,
 .lab-heatmap .mini-actions,
 .lab-heatmap .mini-foot {
@@ -548,30 +547,20 @@
   gap: 7px;
   flex-wrap: wrap;
 }
-.lab-heatmap .pick-tools,
-.lab-heatmap .pick-summary {
-  justify-content: space-between;
-}
 .lab-heatmap .pick-tools {
+  justify-content: space-between;
   margin: 10px 0 7px;
 }
-.lab-heatmap .pick-left,
-.lab-heatmap .pick-summary {
+.lab-heatmap .pick-left {
   font-size: 13px;
   color: #506d81;
-}
-.lab-heatmap .pick-summary {
-  font-size: 12px;
-  gap: 6px 10px;
-  padding-top: 7px;
 }
 .lab-heatmap .pick-left strong {
   font-size: 16px;
   color: #173547;
   margin-right: 4px;
 }
-.lab-heatmap .pick-left b,
-.lab-heatmap .pool-key {
+.lab-heatmap .pick-left b {
   color: #007784;
   font-weight: 600;
 }

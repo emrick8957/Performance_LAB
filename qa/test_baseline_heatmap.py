@@ -26,7 +26,7 @@ def build_fixture():
         run["values"].update(max_concurrency=c, ttft_p90=80 if route == MA else 100,
                              tpot_p90=12, total_tps=total if total is not None else (110 if route == MA else 100))
         db["suites"].append(suite)
-        db["results"].append(dict(run, published=True))
+        db["results"].append(run)
 
     for route in [MA, ASC]:
         for j, k in enumerate([4, 8, 16, 32, 64]):
@@ -42,13 +42,43 @@ def build_fixture():
     add(MA, model="丁", rate=2)
     add(MA, model="戊", nc=10)
     add(MA, model="己", prefix=.3)
-    return db
+    # The dual-path model picker reads releases from the active baseline catalog.
+    with TemporaryDirectory() as temp:
+        store = WorkspaceStore(Path(temp) / 'fixture.sqlite')
+        store.save(0, db, admin=True, seed=True)
+        publish(store, 'publish', [r['id'] for r in db['results']])
+        return store.get(admin=True)['workspace']
 
 
 def download(page, action):
     with page.expect_download() as event:
         page.locator(f"[data-hm={action}]").click()
     return event.value.path().read_bytes()
+
+
+def check_pairs(page, count):
+    actual = page.locator('#pick-grid tr.picked [data-part=pairs]').inner_text()
+    assert actual.split()[:2] == [str(count), '对'], actual
+
+
+def scene_choices(page):
+    """Compare the actual candidate combinations and default selection across entry points."""
+    loc = page.locator
+    choices = {}
+    for scene in ('path', 'version', 'model'):
+        loc(f'[data-scene={scene}]').click()
+        header = loc('.hm-top').inner_text()
+        assert not any(text in header for text in ('基线筛选', '双路径模型筛选', '全部基线', '固定负载',
+                                                  '轴内', '轴外', '关键字段不全或无效')), header
+        assert not loc('[data-hm=all], [data-hm=outside], .pick-summary, .pool-key').count()
+        assert not loc('#bh-view .hm-note.warning').count()
+        assert loc('.hm-card').count() == 4
+        loc('[data-hm=find]').click()
+        choices[scene] = (loc('.matchList button').all_inner_texts(), loc('.ab-caption').inner_text())
+        loc('[data-hm=close]').first.click()
+    loc('[data-scene=path]').click()
+    check_pairs(page, 28)
+    return choices
 
 
 def exercise(browser, errors):
@@ -62,7 +92,7 @@ def exercise(browser, errors):
     original = page.evaluate("localStorage.getItem(STORAGE)")
     assert page.evaluate("v7cmpRows().length") > 50
     loc("[data-heat-open]").click()
-    assert "28 对" in loc(".pick-summary").inner_text()
+    expected = scene_choices(page)
     assert loc("#pick-grid tbody tr").count() == 1
     assert loc(".hm-card").count() == 4
     assert loc(".hm-card").first.locator("[data-y]").all_inner_texts() == [
@@ -77,8 +107,8 @@ def exercise(browser, errors):
     cell.first.click()
     assert "HM-000" in loc("#bh-detail").inner_text()
     loc("[data-hm=close]").first.click()
-    loc("[data-hm=outside]").click()
-    assert "2 条" in loc("#bh-dtitle").inner_text()
+    loc("[data-hm=rules]").click()
+    assert "1K、2K、4K、8K、16K、32K、64K、128K" in loc("#bh-detail").inner_text()
     page.keyboard.press("Escape")
     loc("[data-part=pairs]").click()
     loc('[data-openpart="1"]').click()
@@ -88,9 +118,14 @@ def exercise(browser, errors):
     loc("#matchSearch").fill("0.33.0")
     assert loc(".matchList button:visible").count() == 1
     loc(".matchList button:visible").click()
-    assert "软件版本不同" in loc("#bh-view").inner_text()
+    assert "0.33.0" in loc(".ab-caption").inner_text()
+    assert not loc("#bh-view .hm-note.warning").count()
+    cell.first.click()
+    assert "跨版本" in loc("#bh-detail").inner_text()
+    assert "不能单独归因" not in loc("#bh-detail").inner_text()
+    loc("[data-hm=close]").first.click()
     loc("[data-hm=reset]").click()
-    print("PASS full filtered range across pages, axes, metrics, hover, run, search and cross-version path")
+    print("PASS all active baselines, axes, metrics, hover, run, search and cross-version details")
 
     button = loc('#pick-grid [data-input="4096"]')
     button.click()
@@ -99,11 +134,12 @@ def exercise(browser, errors):
     option.check()
     assert "25 对" in loc("#io-preview").inner_text()
     page.keyboard.press("Escape")
-    assert "28 对" in loc(".pick-summary").inner_text()
+    check_pairs(page, 28)
     button.click()
     option.check()
     loc(".io-apply").click()
-    assert "25 对" in loc(".pick-summary").inner_text()
+    check_pairs(page, 25)
+    assert loc('.pick-actions [data-hm=undoOutput]').is_visible()
     assert loc("#pick-grid tbody tr").count() == 1
     assert loc('.hm-card [data-y="4096"]').all_inner_texts() == ["4K/512"]*4
     assert loc('.hm-card [data-y="8192"]').all_inner_texts() == ["8K/1K"]*4
@@ -120,14 +156,16 @@ def exercise(browser, errors):
     assert all(r["模型A"]=="甲" and r["模型B"]=="甲" for r in lines)
     assert download(page,"png").startswith(b"\x89PNG\r\n\x1a\n")
     loc("[data-hm-field=output]").select_option("1024")
-    assert "28 对" in loc(".pick-summary").inner_text()
+    check_pairs(page, 28)
     loc("[data-hm-field=output]").select_option("*")
-    assert "25 对" in loc(".pick-summary").inner_text()
+    check_pairs(page, 25)
     print("PASS output preview, disabled single side, cancel, 28 to 25, no fallback, swaps, CSV/PNG")
 
     loc("[data-scene=version]").click()
     assert "0.34.0" in loc(".ab-caption").inner_text() and "0.33.0" in loc(".ab-caption").inner_text()
     loc("[data-hm-field=g]").select_option("same")
+    check_pairs(page, 0)
+    assert "档输入" not in loc("#bh-view").inner_text()
     assert "前缀数量不同或缺失" in loc("#bh-view").inner_text()
     loc("[data-hm=first]").first.click()
     loc("[data-scene=model]").click()
@@ -137,14 +175,15 @@ def exercise(browser, errors):
     assert "无唯一匹配的负载" in loc("#bh-detail").inner_text()
     loc("[data-hm=close]").first.click()
     loc("[data-scene=path]").click()
-    assert "25 对" in loc(".pick-summary").inner_text()
+    check_pairs(page, 25)
     loc("[data-hm=undoOutput]").click()
-    assert "28 对" in loc(".pick-summary").inner_text()
+    check_pairs(page, 28)
+    assert not loc('[data-hm=undoOutput]').count()
     loc("[data-fil=inp]").click()
     loc("[data-mini=none]").click()
     loc('.mini-list input[value="4096"]').check()
     loc("[data-mini=apply]").click()
-    assert "7 对" in loc(".pick-summary").inner_text()
+    check_pairs(page, 7)
     loc("[data-hm=clearCols]").click()
     grab = loc('[data-hm-grab=inp]')
     grab.press("ArrowRight")
@@ -162,16 +201,29 @@ def exercise(browser, errors):
     loc("[data-hm=backHome]").click()
     assert page.evaluate("S.view") == "compare"
     page.evaluate("B7.compare.model=['乙'];render()")
+    assert page.evaluate("v7cmpRows().length") == 1
     loc("[data-heat-open]").click()
-    assert "基线筛选" in loc("#bh-view").inner_text() and not loc(".hm-card").count()
-    loc("[data-hm=all]").click()
-    assert "28 对" in loc(".pick-summary").inner_text()
+    assert scene_choices(page) == expected
     loc("[data-hm=backHome]").click()
     assert page.evaluate("B7.compare.model") == ["乙"]
-    loc("[data-b7=case-compare]").click()
+    page.evaluate("""() => {
+        B7.compare.model=[];
+        t108Prefs.filters['baseline-compare']={model:{kind:'multi',values:['乙']}};
+        render();
+    }""")
+    assert page.evaluate("v7cmpRows().map(r=>r.model)") == ["乙"]
     loc("[data-heat-open]").click()
+    assert scene_choices(page) == expected
+    loc("[data-hm=backHome]").click()
+    assert page.evaluate("v7cmpRows().map(r=>r.model)") == ["乙"]
+    loc("[data-b7=case-compare]").click()
+    model = loc('[data-dual-quick=model]')
+    model.select_option('乙')
+    loc("[data-heat-open]").click()
+    assert scene_choices(page) == expected
     loc("[data-hm=backHome]").click()
     assert page.evaluate("S.view") == "caseCompare"
+    assert model.input_value() == '乙'
     assert page.evaluate("localStorage.getItem(STORAGE)") == original
     print("PASS version/model locks, G, filters, widths, metrics, zoom, both entries and state preservation")
     page.close()
@@ -198,7 +250,7 @@ def shared(browser, errors, folder):
                 assert page.goto(base+"/?view=compare").ok
                 assert page.evaluate("LAB_SHARED.guest") == guest
                 page.locator("[data-heat-open]").click()
-                assert "1 对" in page.locator(".pick-summary").inner_text()
+                check_pairs(page, 1)
                 assert page.locator("[data-hm=export],[data-hm=png]").count() == (0 if guest else 2)
                 page.locator('[data-hm-cell="4"]').first.click()
                 detail = page.locator("#bh-detail").inner_text()

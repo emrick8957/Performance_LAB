@@ -3,7 +3,6 @@
 const baselineHeatmap = (() => {
   'use strict';
   let origin = 'compare',
-    fixed = [],
     editing = null,
     returnPosition;
   const canExport = () => !LAB_SHARED.guest;
@@ -81,16 +80,10 @@ const baselineHeatmap = (() => {
       if (e.target === dialog && e.clientX < dialog.getBoundingClientRect().left) dialog.close();
     });
     editing = null;
-    const all = v7rows();
-    const rows =
-      origin === 'caseCompare'
-        ? all.filter((r) => !dual.quick.model || textKey(r.model) === dual.quick.model)
-        : v7cmpRows();
-    fixed = all.filter(fixedRecord).map(project);
-    fromFilter = rows.length !== all.length;
-    pool = fromFilter ? rows.filter(fixedRecord).map(project) : fixed;
-    labelScope = fromFilter ? (origin === 'caseCompare' ? '双路径模型筛选' : '基线筛选') : '全部基线';
-    resetAB('path');
+    // The entry page determines where Back goes, never the heatmap's data scope.
+    prepare();
+    rotate = false;
+    useScene('path', false);
   }
   function back() {
     const pos = returnPosition;
@@ -160,15 +153,11 @@ const baselineHeatmap = (() => {
   const action = (a, t, extra = '') => `<button class="b7plain" data-hm="${a}" ${extra}>${t}</button>`;
   const option = (v, l, selected) =>
     `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${esc(l)}</option>`;
-  let pool = [],
-    s = null,
+  let s = null,
     view = null,
     zoom = -1,
-    fromFilter = false,
-    labelScope = '',
     profiles = [],
     picks = [],
-    inAxis = [],
     usable = [];
   const AXIS = Object.freeze([1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072]);
   const vals = (rs, k) => distinct(rs.map((r) => r[k]));
@@ -239,8 +228,10 @@ const baselineHeatmap = (() => {
   const workKeys = ['phase', 'input', 'output', 'prefixRatio', 'n', 'c', 'rate'];
   const loadKey = (r) => JSON.stringify(workKeys.map((k) => r[k]));
   function prepare() {
-    inAxis = pool.filter((r) => AXIS.includes(+r.input));
-    usable = inAxis.filter(eligible);
+    usable = v7rows()
+      .filter(fixedRecord)
+      .map(project)
+      .filter((r) => AXIS.includes(+r.input) && eligible(r));
     profiles = groupBy(usable, pKey).map((rs) => ({
       r: rs[0],
       rs,
@@ -310,11 +301,6 @@ const baselineHeatmap = (() => {
     zoom = -1;
     draw();
   }
-  function resetAB(k = scene) {
-    prepare();
-    rotate = false;
-    useScene(k, false);
-  }
   function sceneBar() {
     return `<div class="scene-tabs" aria-label="选择对比场景">${Object.entries(SCENES)
       .map(
@@ -331,6 +317,7 @@ const baselineHeatmap = (() => {
     openDrawer(
       sceneName() + ' · 配对规则',
       `<h3>${SCENES[scene].rule}</h3>
+ <p>热力图使用全部可见活动基线中的固定负载原始结果，支持的输入长度为 ${AXIS.map(token).join('、')}。</p>
  <p>工况须为同一测试方式、同设备、同 P 实例数、同 D 实例数。公共前缀比例、请求速率和 N/C 相同的工况合成一行。每档输入独立选一个输出，A、B 两侧同步切换。输入、输出和并发均相同且双方各有唯一记录才算一对。</p>
  <p>数据格式、并行策略、部署形态不参与配对。仅当 P/D 均留空且记录明确为混部时，按「不适用」处理。其他缺失标为待核。卡数、前缀数量 G 及目标不锁定，差异可在明细中核对。</p>
  <p>每档输入默认选配对最多的输出。不同输入的输出长度也不同时，差距可能同时受输入和输出长度影响。同档并列时优先该行整体配对更多的输出。按默认可配对总数推荐，备选输出不重复计数。A 为对比侧，B 为基准侧，路径默认 MA 相对昇腾，版本默认较高版本相对较低版本。模型对比默认将软件版本较高的一侧放在 A，请按升级方向核对或交换。</p>
@@ -341,8 +328,8 @@ const baselineHeatmap = (() => {
     const p = catalog[scene].no[0];
     if (!p)
       return empty(
-        '当前范围内没有' + sceneName() + '候选',
-        SCENES[scene].rule + '。请放宽基线筛选或补充对应实测。',
+        '暂无' + sceneName() + '候选',
+        SCENES[scene].rule + '。请补充对应实测。',
       );
     const x = p.a.r,
       y = p.b.r;
@@ -472,12 +459,6 @@ const baselineHeatmap = (() => {
 
     const deltaG = pairs.filter((c) => c.a.prefixCount !== c.b.prefixCount).length;
     const cards = pairs.some((c) => c.a.cards !== c.b.cards);
-    const reasons = [
-      across && role(pa, pb) !== 'version' ? '软件版本不同' : '',
-      deltaG ? deltaG + ' 对前缀数量 G 不同' : '',
-      cards ? '总卡数不同' : '',
-      targets ? '时延目标不同' : '',
-    ].filter(Boolean);
     const grade =
       (across ? '跨版本' : '同版本') +
       ' · ' +
@@ -485,21 +466,10 @@ const baselineHeatmap = (() => {
       (deltaG ? ' · ' + deltaG + ' 对 G 不同' : '') +
       (cards ? ' · 卡数不同' : '') +
       (targets ? ' · 时延目标不同' : '');
-    const warning = reasons.length
-      ? note(
-          reasons.join('、') +
-            '。结果只反映组合差异，不能单独归因于' +
-            { path: '路径', model: '模型', version: '版本' }[role(pa, pb)] +
-            '。',
-          true,
-        )
-      : '';
     return {
       A: cName(pa.r),
       B: cName(pb.r),
-      deltaG,
       grade,
-      warning,
       xs,
       ys,
       cells,
@@ -684,7 +654,7 @@ const baselineHeatmap = (() => {
   }
   function controls() {
     if (!usable.length)
-      return { html: empty('暂无可用的固定负载记录', '请检查输入档位、模型、路径和负载参数，或调整筛选。') };
+      return { html: empty('暂无可用的固定负载记录', '请按配对规则核对输入长度、模型、路径和负载参数。') };
 
     if (!picks.length) return { html: noCandidate() };
     const base = baselinePanel();
@@ -746,7 +716,7 @@ const baselineHeatmap = (() => {
     if (!selected) return common;
     Object.assign(s, { out: selected.out, prefix: selected.prefix, rate: selected.rate, nc: selected.nc });
     const m = selected.m;
-    let warning = m.warning;
+    let warning = '';
     if (!m.count) {
       const both = m.cells.find((c) => c.la.length && c.lb.length);
       const message = both
@@ -829,8 +799,7 @@ const baselineHeatmap = (() => {
   const funnel = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7.1 8v6.5l-3.8-1.6V13Z"/></svg>`;
   function tablePanel(all, list, vis, chosen) {
     const fields = cols();
-    const count = chosen.reduce((x, r) => x + r.pairs, 0),
-      wc = fields.reduce((t, c) => t + (s.widths[c.k] || c.w), 0);
+    const wc = fields.reduce((t, c) => t + (s.widths[c.k] || c.w), 0);
     const chips = Object.entries(s.filters)
       .map(([k, vs]) => {
         const f = fields.find((c) => c.k === k);
@@ -838,8 +807,8 @@ const baselineHeatmap = (() => {
         return `<button class="pick-tag" data-hm-drop="${k}" title="${esc(values)}">${f.l} · ${vs.length > 2 ? vs.length + ' 项' : esc(values)} ×</button>`;
       })
       .join('');
-    const details = chosen[0]
-      ? `<span class="pool-key">输出 ${outLabel(chosen[0])}　·　N/C = ${num(chosen[0].nc, 5)}　·　${chosen[0].parts.length} 档输入　·　${count} 对工况</span>`
+    const undoOutput = chosen[0]?.parts.some((p) => p.changed)
+      ? action('undoOutput', '恢复默认输出')
       : '';
     const head = (f) => {
       const { k, l } = f,
@@ -900,10 +869,9 @@ const baselineHeatmap = (() => {
     };
     const mark = (v) => (v ? '' : 'disabled');
     return `<div class="pick-tools"><div class="pick-left"><span>显示 ${vis.length} / ${all.length} 行　已选 <b>${chosen.length}</b> 行</span></div><div class="pick-actions">
- ${action('clearCols', '清除列筛选', mark(chips))}${action('order', '默认排序', mark(s.sort))}${action('widths', '恢复列宽', mark(Object.keys(s.widths).length))}${action('none', '清空选择', mark(chosen.length))}</div></div>
+ ${undoOutput}${action('clearCols', '清除列筛选', mark(chips))}${action('order', '默认排序', mark(s.sort))}${action('widths', '恢复列宽', mark(Object.keys(s.widths).length))}${action('none', '清空选择', mark(chosen.length))}</div></div>
  ${chips ? '<div class="pick-chips">' + chips + '</div>' : ''}
- <div id="pick-sheet" data-scroll-key="heatmap-grid" tabindex="0" aria-label="热力图工况表"><table id="pick-grid" data-t108-static style="width:${wc}px"><colgroup>${fields.map((f) => `<col data-col="${f.k}" style="width:${s.widths[f.k] || f.w}px">`).join('')}</colgroup><thead><tr>${fields.map(head).join('')}</tr></thead><tbody>${vis.map(row).join('') || `<tr><td class="no-match" colspan="${fields.length}">没有匹配的工况，请调整筛选。<button class="hm-link" data-hm="first">清除工况筛选</button></td></tr>`}</tbody></table></div>
- <div class="pick-summary">${details || '<span>选择一行查看热力图。</span>'}<span>${chosen[0]?.parts.some((p) => p.changed) ? '<button data-hm="undoOutput" class="hm-link">恢复默认输出</button>' : chosen[0]?.parts.some(editorAllowed) ? '点击带箭头的输入 / 输出可更换该档输出。' : '每档输入为一组，点组数查看并发明细。'}</span></div>`;
+ <div id="pick-sheet" data-scroll-key="heatmap-grid" tabindex="0" aria-label="热力图工况表"><table id="pick-grid" data-t108-static style="width:${wc}px"><colgroup>${fields.map((f) => `<col data-col="${f.k}" style="width:${s.widths[f.k] || f.w}px">`).join('')}</colgroup><thead><tr>${fields.map(head).join('')}</tr></thead><tbody>${vis.map(row).join('') || `<tr><td class="no-match" colspan="${fields.length}">没有匹配的工况，请调整筛选。<button class="hm-link" data-hm="first">清除工况筛选</button></td></tr>`}</tbody></table></div>`;
   }
 
   function chooseRow(j) {
@@ -1271,7 +1239,10 @@ const baselineHeatmap = (() => {
     const short = view.cells && s.folded;
     const home = origin === 'caseCompare' ? '双路径对比' : '基线对比';
     const title = `<div class="hm-head"><h1>基线热力图</h1><div class="hm-ops">${short ? action('fold', '展开筛选 ﹀') : ''}${action('backHome', '‹ 返回' + home)}${action('reset', '重置')}${canExport() ? action('png', '导出 PNG', view.cells ? '' : 'disabled') + action('export', '导出矩阵 CSV', view.cells ? '' : 'disabled') : ''}</div></div>`;
-    const tabs = `<div class="hm-top"><div class="hm-scope"><strong>${short ? sceneName() : '基线选择'}</strong> ${picks.length && !short ? action('find', icon('search') + ' 查找组合 (' + picks.length + ')') : ''}</div><div class="hm-scope">${labelScope + ' · 固定负载 ' + pool.length + ' 条 · 轴内 ' + inAxis.length + ' 条' + (inAxis.length > usable.length ? ' · 关键字段不全或无效 ' + (inAxis.length - usable.length) + ' 条' : '')} ${pool.length > inAxis.length ? '<button class="hm-link" data-hm="outside">轴外 ' + (pool.length - inAxis.length) + ' 条</button>' : ''} ${fromFilter ? '<button class="hm-link" data-hm="all">使用全部基线</button>' : ''} ${view.cells ? '<button class="hm-link" data-hm="fold" aria-expanded="' + !short + '">' + (short ? '展开筛选 ﹀' : '收起筛选 ︿') + '</button>' : ''}</div></div>`;
+    const tabs = `<div class="hm-top">
+      <div class="hm-scope"><strong>基线选择</strong> ${picks.length ? action('find', icon('search') + ' 查找组合 (' + picks.length + ')') : ''}</div>
+      ${view.cells ? '<div class="hm-scope"><button class="hm-link" data-hm="fold" aria-expanded="true">收起筛选 ︿</button></div>' : ''}
+    </div>`;
     $('crumb').innerHTML = '模型性能基线　/　' + home + '　/　<strong>热力图</strong>';
     $('bh-body').innerHTML =
       `<div class="heatwork ${short ? 'collapsed' : ''}" id="bh-view">${title}${short ? view.warning || '' : `<section class="b7card">${sceneBar()}${tabs}${view.html}${view.warning || ''}</section>`}${view.cells ? mapContent() : ''}</div>`;
@@ -1367,18 +1338,11 @@ const baselineHeatmap = (() => {
     openDrawer(
       c.row + ' / ' + outAt(c) + ' · 最大并发 ' + c.x + ' · N/C = ' + num(s.nc),
       `<h3>${sceneName()} · ${esc(view.A)} 相对 ${esc(view.B)}</h3><p>${esc(view.grade)} · 固定负载</p>
- ${c.reason ? note(esc(c.reason) + '，不计算改善率。', true) + more : view.warning || ''}
+ ${c.reason ? note(esc(c.reason) + '，不计算改善率。', true) + more : ''}
  ${a || b ? '<h3>四项指标实测</h3>' + metricTable(c) + '<p>正值表示 A 表现更好。改善率以 B 为分母，时延按降幅计算。</p><h3>工况与数据来源</h3>' + tab : '<p>查看其他并发档位，或调整当前筛选。</p>'}<p>来源为当前活动基线，结果仅描述本次实测。</p>`,
     );
   }
 
-  function outside() {
-    const rs = pool.filter((r) => !AXIS.includes(+r.input));
-    openDrawer(
-      '轴外输入 · ' + rs.length + ' 条',
-      `<p>输入长度固定为 ${AXIS.map(token).join('、')}。以下实测保留在活动基线中，不参与组合推荐和热力图计算。</p><table><thead><tr><th>Run 编号</th><th>模型 / 路径 / 版本</th><th>输入 Token</th></tr></thead><tbody>${rs.map((r) => '<tr><td>' + esc(r.runId) + '</td><td>' + esc(cName(r)) + '</td><td>' + num(r.input) + '</td></tr>').join('')}</tbody></table>`,
-    );
-  }
   function saveBlob(blob, type) {
     if (!canExport()) return;
     if (!blob) {
@@ -1769,9 +1733,6 @@ const baselineHeatmap = (() => {
       case 'find':
         allMatches();
         break;
-      case 'outside':
-        outside();
-        break;
       case 'order':
         s.sort = '';
         s.offset[0] = 0;
@@ -1797,12 +1758,6 @@ const baselineHeatmap = (() => {
         draw();
         if (innerWidth > 940)
           window.scrollTo(0, Math.max(0, window.scrollY + $('bh-view').getBoundingClientRect().top - 55));
-        break;
-      case 'all':
-        pool = fixed;
-        fromFilter = false;
-        labelScope = '全部基线';
-        resetAB();
         break;
       case 'swap':
         {
