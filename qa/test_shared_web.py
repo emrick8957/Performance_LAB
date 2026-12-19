@@ -30,7 +30,8 @@ def free_ports(count=4):
 
 
 def ready(url, status, processes):
-    for _ in range(70):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
         if any(p.poll() is not None for p in processes):
             raise AssertionError("A test service exited")
         try:
@@ -40,7 +41,8 @@ def ready(url, status, processes):
         except HTTPError as error:
             if error.code == status:
                 return
-        except URLError:
+        # A socket can already be listening while the first HTTP read still times out.
+        except (URLError, TimeoutError, ConnectionError):
             pass
         time.sleep(0.1)
     raise AssertionError(f"Service not ready: {url}")
