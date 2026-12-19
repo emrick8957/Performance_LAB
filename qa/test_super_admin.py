@@ -53,15 +53,23 @@ def credentials_test(directory):
     form["code"] = totp(FACTOR, clock[0] // 30)
     assert state.authenticate(form, "qa")[0] == "denied"
     state.control("enable")
-    assert state.authenticate(form, "qa")[0] == "ok"
+    # The login code was generated before the clock crossed a step boundary.
+    clock[0] += 30
+    result, token = state.authenticate(form, "qa")
+    assert result == "ok"
+    session = state.session(token)
+    assert state.authenticate(form, "qa", session)[0] == "denied"
+    assert state.authenticate({"code": totp(FACTOR, clock[0] // 30)}, "qa", session)[0] == "ok"
     print("PASS named account, TOTP vector, concurrent replay protection, throttling, idle expiry, revoke and disable")
 
 
-def fill_login(page, code):
+def fill_login(page):
     page.locator('[name="username"]').fill(USER)
     page.locator('[name="password"]').fill(PASSWORD)
-    page.locator('[name="code"]').fill(code)
+    step = int(time.time()) // 30
+    page.locator('[name="code"]').fill(totp(FACTOR, step))
     page.get_by_role("button", name="登录", exact=True).click()
+    return step
 
 
 def launch(stack, command, log, env=None):
@@ -107,6 +115,8 @@ def gateway_test(directory):
         gateway = launch(stack, [str(caddy), "run", "--config", str(ROOT / "deploy/Caddyfile"), "--adapter", "caddyfile"],
                          directory / "caddy.log", env)
         try:
+            # Caddy serves the plain HTTP 404 itself, even before the upstream listens.
+            ready(f"http://127.0.0.1:{editor_port}/healthz", 200, (api, gateway))
             ready(plain + LOGIN, 404, (api, gateway))
             # Verify the TLS handshake with the test CA before involving the browser.
             for _ in range(50):
@@ -149,9 +159,10 @@ def gateway_test(directory):
                     form={"username": USER, "password": PASSWORD, "code": "000000"},
                     headers={"Origin": "https://unrelated.example"})
                 assert bad.status == 403
-                step = int(time.time()) // 30 - 1
-                fill_login(page, totp(FACTOR, step))
-                assert page.url == origin + WORKBENCH
+                with page.expect_response(origin + LOGIN) as login:
+                    login_step = fill_login(page)
+                assert login.value.status == 303, login.value.status
+                page.wait_for_url(origin + WORKBENCH)
                 assert page.evaluate("LAB_SHARED.mode === 'local'")
                 assert page.evaluate("LAB_SHARED.revision()") == initial["revision"]
                 cookie = next(item for item in browser_context.cookies() if item["name"] == COOKIE)
@@ -179,7 +190,9 @@ def gateway_test(directory):
 
                 verify = browser_context.new_page()
                 verify.goto(origin + SESSION)
-                verify.locator('[name="code"]').fill(totp(FACTOR, int(time.time()) // 30))
+                # Use the next accepted step if the test is still in the login interval.
+                verify_step = max(login_step + 1, int(time.time()) // 30)
+                verify.locator('[name="code"]').fill(totp(FACTOR, verify_step))
                 verify.get_by_role("button", name="复核身份").click()
                 assert "身份已复核" in verify.locator('[role="alert"]').inner_text()
                 modified = {**initial["workspace"], "seq": initial["workspace"]["seq"] + 1}

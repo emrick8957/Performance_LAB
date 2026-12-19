@@ -1,4 +1,4 @@
-"""Exercise offline duplicates, two tabs, disk-write failures, and old-backup restore."""
+"""Release browser checks for offline baseline governance and heatmaps."""
 import json
 import os
 from functools import partial
@@ -161,4 +161,7 @@ def main():
 
 
 if __name__ == "__main__":
+    from test_baseline_heatmap import run as test_heatmap
+
     main()
+    test_heatmap()

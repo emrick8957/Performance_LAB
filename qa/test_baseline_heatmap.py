@@ -296,7 +296,7 @@ def edge_cases(browser, errors):
     print("PASS direct link, unpublished/zero/null/duplicate/single-sided and narrow viewport")
 
 
-if __name__ == "__main__":
+def run():
     with sync_playwright() as pw:
         with pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")) as browser:
             errors = []
@@ -305,3 +305,7 @@ if __name__ == "__main__":
             with TemporaryDirectory() as temp:
                 shared(browser, errors, Path(temp))
             assert not errors, errors
+
+
+if __name__ == "__main__":
+    run()
