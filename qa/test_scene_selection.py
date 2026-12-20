@@ -177,14 +177,25 @@ def verify_book(page):
         label=next(v for v in loc("#bConf option").all_inner_texts() if "模型甲" in v)
     )
     tap("bGoal", "bulk", "#bFilter")
+    repair = loc('#matrix .sceneLine[data-scene="repair"]')
+    assert repair.locator(".bpeak").inner_text() == "96"
+    assert repair.locator(".bnum").inner_text() == "—"
+    assert "G 随并发变化" in repair.locator(".baction").inner_text()
+    assert loc("#matrix .h2").inner_text().count("最高实测") == 1
+    save("03a-实测达标与未建议原因")
     tap("settings", scope="#bFilter")
     assert not any(loc("#" + k).is_checked() for k in ["zgainOn", "zdelayOn", "zestimate"])
     loc("#zgainOn").check()
     loc("#zdelayOn").check()
     loc("#zkGain").fill("50")
+    tap("applySettings", scope="#workspace #drawerfoot")
+    data = download("exportBook", "#boardtools")
+    row = dict(zip(data[0], next(r for r in data if r[2] == "跨文件修复"), strict=True))
+    assert row["最高实测达标并发"] == "96" and row["建议并发"] == row["指标对应并发"] == "80"
+    assert "仅供趋势参考" in row["初筛结果"]
+    tap("settings", scope="#bFilter")
     loc("#zestimate").check()
     tap("applySettings", scope="#workspace #drawerfoot")
-    repair = loc('#matrix .sceneLine[data-scene="repair"]')
     assert "约 400 人" in repair.inner_text() and "仅供趋势参考" in repair.inner_text()
     assert "实测 32" not in loc("#matrix").inner_text()
     save("03-按资源查承载")
@@ -198,7 +209,7 @@ def verify_book(page):
     esc()
     loc("#bSearch").fill("跨文件修复")
     data = download("exportBook", "#boardtools")
-    assert len(data) == 2 and all(len(row) == 11 for row in data) and data[1][2] == "跨文件修复", data
+    assert len(data) == 2 and all(len(row) == 14 for row in data) and data[1][2] == "跨文件修复", data
     assert (
         data[1][5].startswith("80（在线约 400 人")
         and "仅供趋势参考" in data[1][5]
@@ -207,7 +218,16 @@ def verify_book(page):
     )
     loc("#bSearch").fill("")
     tap("bGoal", "both", "#bFilter")
-    assert len(download("exportBook", "#boardtools")) == 27
+    tap("foldAll")
+    data = download("exportBook", "#boardtools")
+    assert len(data) == 27 and all(len(r)==15 for r in data) and data[0][-1]=="初筛结果"
+    tap("foldAll")
+    for width in [1085, 390, 1450]:
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        assert repair.first.locator(".bpeak").is_visible()
+        assert repair.first.locator(".bnum").is_visible()
+        save(f"04a-承载对照-{width}")
     tap("bookMode", "ask")
     tap("addScene", scope="#boardtools")
     loc("#addName").fill("=自定义任务")
@@ -219,7 +239,8 @@ def verify_book(page):
     loc("#matrix .sceneLine").first.wait_for()
     assert loc("#matrix .sceneLine").count() == 14
     assert "<b>自定义描述</b>" in loc("#matrix").inner_text()
-    assert "'=自定义任务" in str(download("exportBook", "#boardtools"))
+    data = download("exportBook", "#boardtools")
+    assert "'=自定义任务" in str(data) and data[0][-1] == "初筛结果"
     for width in [1085, 390, 1450]:
         page.set_viewport_size({"width": width, "height": 900})
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
@@ -235,6 +256,45 @@ def verify_book(page):
     print(
         "PASS both scene tabs, detail-only comparisons, responsive layout, strategy trial, CSV and preferences"
     )
+
+
+def verify_people_restore(page):
+    """Changing the demand unit must not persist the discarded concurrency."""
+    loc = page.locator
+    key = page.evaluate("Object.keys(localStorage).find(k=>k.startsWith('performanceLAB.scene.'))")
+    for scene, value in [("fn", "64"), ("repair", ""), ("repair", "0")]:
+        loc(f'#matrix .tier3 [data-id="{scene}"]').first.click()
+        form = loc("#workspace #form")
+        if scene == "repair":
+            form.locator("#needType").select_option("c")
+        form.locator("#c").fill(value)
+        if scene == "repair":
+            form.locator("#needType").select_option("people")
+            form.locator("#people").fill("159")
+            form.locator("#share").fill("20")
+        loc('#workspace #tools [data-act="deskApply"]').click()
+        page.reload()
+        saved = page.evaluate("k=>JSON.parse(localStorage.getItem(k)).adjustments", key)
+        assert saved["fn"]["c"] == 64
+        if scene == "repair":
+            assert saved["repair"]["c"] == 32 and saved["repair"]["people"] == 159
+            assert loc('#matrix .sceneLine[data-scene="repair"] .bnum').first.inner_text().startswith("32")
+            assert loc('#boardtools [data-act="exportBook"]').is_enabled()
+    original = page.evaluate("k=>localStorage.getItem(k)", key)
+    for bad in [None, 0, 16]:
+        prefs = json.loads(original)
+        prefs["adjustments"]["repair"]["c"] = bad
+        page.evaluate("([k,v])=>localStorage.setItem(k,v)", [key, json.dumps(prefs)])
+        page.reload()
+        assert loc('#matrix .sceneLine[data-scene="fn"] .bnum').first.inner_text() == "64"
+        assert "159 人" in loc('#matrix .sceneLine[data-scene="repair"] .bnum').first.inner_text()
+    prefs["adjustments"]["repair"]["share"] = 0
+    page.evaluate("([k,v])=>localStorage.setItem(k,v)", [key, json.dumps(prefs)])
+    page.reload()
+    assert loc('#matrix [data-act="recover"]').is_visible() and not loc('#boardtools [data-act="exportBook"]').count()
+    page.evaluate("([k,v])=>localStorage.setItem(k,v)", [key, original])
+    page.reload()
+    print("PASS scene demand unit switch, old preferences, unaffected rows and invalid share protection")
 
 
 def shared_checks(browser, folder, errors):
@@ -315,6 +375,7 @@ def run():
                 snapshot = page.evaluate(f"localStorage.getItem({json.dumps(STORAGE)})")
                 verify_rules(page)
                 verify_book(page)
+                verify_people_restore(page)
                 assert page.evaluate(f"localStorage.getItem({json.dumps(STORAGE)})") == snapshot
             with browser.new_page() as page:
                 page.on("pageerror", lambda e: errors.append(e))

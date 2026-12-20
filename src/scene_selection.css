@@ -4394,9 +4394,6 @@ select.compact {
   .matrix table.big.condensed5.twins {
     min-width: 895px;
   }
-  .matrix table.big.condensed5.supply {
-    min-width: 788px;
-  }
   .matrix table.big.condensed5 .a1 {
     width: 82px;
   }
@@ -4441,7 +4438,7 @@ select.compact {
   .matrix table.big.condensed5 .h2 th:nth-child(3) {
     left: 153px;
   }
-  .matrix table.big.condensed5:not(.supply) .tier3 {
+  .matrix table.big.condensed5.compact-notes .tier3 {
     padding: 5px 18px 5px 5px;
   }
   .matrix table.big.condensed5 .bmodel {
@@ -4917,6 +4914,12 @@ select.compact {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+.matrix .big.supply .bpeak {
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .matrix .big .r8empty,
 .matrix .big.supply .bnum.r8empty {
   color: #748799;
@@ -4951,6 +4954,28 @@ select.compact {
   }
 }
 @media (max-width: 730px) {
+  .matrix .big.supply .bload {
+    grid-column: 1/-1;
+  }
+  .matrix .big.supply .glabel {
+    grid-column: 1;
+  }
+  .matrix .big.supply .bpeak {
+    grid-column: 1/3;
+    text-align: left;
+  }
+  .matrix .big.supply.twins .bpeak {
+    grid-column: 2;
+    text-align: center;
+    padding-inline: 1px;
+  }
+  .matrix .big.supply .bpeak:before {
+    content: '最高实测达标并发';
+    display: block;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--muted);
+  }
   .matrix .big.supply .bnum:before {
     content: '建议并发 ';
   }
@@ -4960,6 +4985,21 @@ select.compact {
 }
 
 @media (min-width: 731px) {
+  .matrix table.big.supply col.peakcol {
+    width: 72px;
+  }
+  .matrix table.big.supply {
+    min-width: 1152px;
+  }
+  .matrix table.big.supply.twins {
+    min-width: 1180px;
+  }
+  .matrix table.big.condensed5.supply {
+    min-width: 765px;
+  }
+  .matrix table.big.condensed5.supply.twins {
+    min-width: 830px;
+  }
   .matrix table.big.supply col.lastcol {
     width: 99px;
   }

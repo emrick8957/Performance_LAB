@@ -2771,9 +2771,9 @@ const scenarioSelection = (() => {
       const ask = boardAsk(),
         two = bookGoal() === 'both';
       const cell = (a, b = '') => '<th scope="col">' + a + (b ? '<small>' + b + '</small>' : '') + '</th>';
-      return `<colgroup><col class="a1"><col class="a2"><col class="a3"><col class="descCol"><col class="loadcol">${two ? '<col class="gcol">' : ''}<col class="ncol"><col class="outcol"><col class="fcol"><col class="tcol"><col class="modelcol"><col class="cardcol"><col class="lastcol"></colgroup>
- <thead><tr class="h1"><th colspan="4" scope="colgroup">业务场景</th><th colspan="${two ? 3 : 2}" scope="colgroup">${ask ? '客户需求' : '业务负载与承载'}</th><th colspan="3" scope="colgroup">测试数据</th><th colspan="2" scope="colgroup" title="${ask ? '当前门限下的首选配置' : '标注已选的行只显示指定资源，尚无建议并发'}">建议配置</th><th rowspan="2" class="action" scope="col">初筛结果</th></tr>
- <tr class="h2">${cell('一级场景') + cell('二级场景') + cell('三级场景') + cell('场景描述 ' + ico('pen', 12)) + cell('输入 / 输出', '公共前缀') + (two ? cell('模式') : '') + cell(ask ? '目标并发' : '建议并发', !ask && book.policy.estimate ? '参考在线人数' : '') + cell('输出吞吐', 'Token/s') + cell('TTFT', 'P90 · s') + cell('TPOT', 'P90 · ms') + cell('模型 / 版本') + cell('卡型 / PD')}</tr></thead>`;
+      return `<colgroup><col class="a1"><col class="a2"><col class="a3"><col class="descCol"><col class="loadcol">${two ? '<col class="gcol">' : ''}${ask ? '' : '<col class="peakcol">'}<col class="ncol"><col class="outcol"><col class="fcol"><col class="tcol"><col class="modelcol"><col class="cardcol"><col class="lastcol"></colgroup>
+ <thead><tr class="h1"><th colspan="4" scope="colgroup">业务场景</th><th colspan="${2 + Number(two) + Number(!ask)}" scope="colgroup">${ask ? '客户需求' : '业务负载与承载'}</th><th colspan="3" scope="colgroup">测试数据</th><th colspan="2" scope="colgroup" title="${ask ? '当前门限下的首选配置' : '标注已选的行只显示指定资源，尚无建议并发'}">建议配置</th><th rowspan="2" class="action" scope="col">初筛结果</th></tr>
+ <tr class="h2">${cell('一级场景') + cell('二级场景') + cell('三级场景') + cell('场景描述 ' + ico('pen', 12)) + cell('输入 / 输出', '公共前缀') + (two ? cell('模式') : '') + (ask ? '' : '<th scope="col" title="预留余量前，满足本次门限的最高实测并发">最高实测<small>达标并发</small></th>') + cell(ask ? '目标并发' : '建议并发', !ask && book.policy.estimate ? '参考在线人数' : '') + cell('输出吞吐', 'Token/s') + cell('TTFT', 'P90 · s') + cell('TPOT', 'P90 · ms') + cell('模型 / 版本') + cell('卡型 / PD')}</tr></thead>`;
     }
     const tagsOf = (d) =>
       d.custom
@@ -2794,10 +2794,18 @@ const scenarioSelection = (() => {
       const d = rows[0].d,
         is1 = kind === 1;
       const labels = uniq(rows.map((z) => (is1 ? z.d.B : z.d.name))).join('　·　');
-      return `<th scope="row" class="tier${kind}">${layerButton(is1 ? d.a : d.b, is1 ? d.A : d.B, true)}</th><td colspan="${(bookGoal() === 'both' ? 13 : 12) - kind}" class="shortsum">${btn('fold', '<span>' + esc(labels) + '</span><span>' + rows.filter((z) => (z.ask ? z.reco : z.c.chosen.suggested)).length + ' / ' + rows.length + ' 项有建议</span>', 'widefold', is1 ? d.a : d.b)}</td>`;
+      return `<th scope="row" class="tier${kind}">${layerButton(is1 ? d.a : d.b, is1 ? d.A : d.B, true)}</th><td colspan="${(bookGoal() === 'both' ? 13 : 12) + Number(!boardAsk()) - kind}" class="shortsum">${btn('fold', '<span>' + esc(labels) + '</span><span>' + rows.filter((z) => (z.ask ? z.reco : z.c.chosen.suggested)).length + ' / ' + rows.length + ' 项有建议</span>', 'widefold', is1 ? d.a : d.b)}</td>`;
     }
 
     // 同一个展示对象用于主表和客户 CSV。实测并发与建议档绑定，最高达标档见场景详情。
+    function capacityNote(c) {
+      const a = c.chosen;
+      if (!a.highest || a.suggested || a.irregular || !a.observation) return '';
+      if (c.rows.length === 1) return '仅测一档';
+      if (a.scan?.reason) return '拐点待核';
+      if (a.scan?.first) return '拐点前未达标';
+      return a.mixed ? 'G 随并发变化' : '批次待核';
+    }
     function sceneCells(x) {
       const { ask, goal, d, s, c, point, extra } = x;
       const suggestion = ask ? x.reco : c.chosen.suggested;
@@ -2865,7 +2873,20 @@ const scenarioSelection = (() => {
         model.join(' · ') || '—',
         device.join(' · ') || '—'
       );
-      return { shown, sub, load, prefix, model, device, numbers, measured, suggestion, candidate, evidence, rows };
+      const highest = c.chosen?.highest?.c;
+      const note = ask ? '' : capacityNote(c);
+      const result = [x.reason];
+      if (!ask) {
+        rows.push(highest ?? '—', measured?.c ?? '—');
+        if (!suggestion && c.rows.length && c.chosen.info) {
+          const info = c.chosen.info;
+          if (info.includes(x.reason)) result[0] = info;
+          else result.push(info);
+        }
+      }
+      if (oldFail(measured)) result.push('原测试超限');
+      rows.push(result.join(' · '));
+      return { shown, sub, load, prefix, model, device, numbers, measured, suggestion, candidate, evidence, rows, highest, note };
     }
     function matrixRow(q, span) {
       const { s, c, d, goal, ask, reco, kind, reason } = q;
@@ -2876,10 +2897,12 @@ const scenarioSelection = (() => {
   <td class="noteCell" rowspan="${span}">${btn('noteEdit', '<span>' + esc(d.note || '添加描述') + '</span>' + ico('pen', 13), 'inlineNote' + (!d.note ? ' noteEmpty' : ''), d.id, 'aria-label="编辑' + esc(d.name) + '的场景描述" title="' + esc(d.note || '添加描述') + '"')}</td>
   <td class="bload" rowspan="${span}">${btn('scene', '<span>' + v.load + '</span><small>' + v.prefix + '</small>', 'loadlink', d.id, 'data-goal="' + goal + '" title="调整输入、输出和公共前缀"')}</td>`
         : '';
+      const peak = ask ? '' : `<td class="bpeak${v.highest ? '' : ' r8empty'}" title="预留余量前的最高实测达标并发，不代表持续承载能力">${v.highest ?? '—'}</td>`;
+      const observed = !ask && v.measured && !v.suggestion && v.measured.c !== v.highest;
       const test = ['out', 'f', 't']
         .map(
           (key, i) =>
-            `<td class="meas ${v.measured ? riskColor(v.measured, c.L, key) : 'r8empty'}" title="${esc(v.evidence)}">${v.numbers[i]}</td>`
+            `<td class="meas ${v.measured ? riskColor(v.measured, c.L, key) : 'r8empty'}" title="${esc(v.evidence)}">${v.numbers[i]}${observed && i === 0 ? '<small>' + v.measured.c + ' 并发</small>' : ''}</td>`
         )
         .join('');
       const descr = v.candidate
@@ -2905,14 +2928,20 @@ const scenarioSelection = (() => {
             v.evidence
           : '暂无建议并发，点击场景查看档位和依据';
       const num = `<td class="bnum ${v.shown === '—' ? 'r8empty' : ''}" title="${esc(label)}">${v.shown}${v.sub ? '<small class="' + (q.online ? 'estCount' : '') + '">' + esc(v.sub) + '</small>' : ''}</td>`;
+      const result = ask && reco
+        ? resultLabel(c, reason, kind)
+        : v.note
+          ? '<span class="opener">' + tag(reason, kind) + '<small>' + esc(v.note) + '</small></span>'
+          : tag(reason, kind);
       return (
         fixed +
         (two ? '<td class="glabel">' + tag(intentName(goal), goal === 'fast' ? 'teal' : 'blue') + '</td>' : '') +
+        peak +
         num +
         test +
         config('bmodel', v.model) +
         config('bcard', v.device) +
-        `<td class="baction">${btn('scene', (ask && reco ? resultLabel(c, reason, kind) : tag(reason, kind)) + ico('arrow', 13), 'openCase', d.id, 'data-goal="' + goal + '" aria-label="' + esc(d.name) + ' ' + intentName(goal) + ' ' + reason + (ask ? ' 查看方案对照' : ' 查看承载核对') + '" title="' + esc(step) + '"')}</td>`
+        `<td class="baction">${btn('scene', result + ico('arrow', 13), 'openCase', d.id, 'data-goal="' + goal + '" aria-label="' + esc(d.name) + ' ' + intentName(goal) + ' ' + reason + (ask ? ' 查看方案对照' : ' 查看承载核对') + '" title="' + esc(step) + '"')}</td>`
       );
     }
 
@@ -2957,19 +2986,23 @@ const scenarioSelection = (() => {
     }
 
     const smallDesktop = matchMedia('(min-width:731px) and (max-width:1215px)');
+    const mediumSupply = matchMedia('(min-width:1216px) and (max-width:1439px)');
     function fitMatrix(root) {
       const t = root.querySelector('.big');
-      if (!t || !smallDesktop.matches) return;
+      const removeCfg = !boardAsk();
+      const removeDesc = smallDesktop.matches;
+      if (!t || !(removeDesc || (removeCfg && mediumSupply.matches))) return;
       t.classList.add('condensed5');
       const head1 = t.querySelector('.h1'),
         head2 = t.querySelector('.h2');
-      const removeCfg = !boardAsk();
       if (removeCfg) {
         head1.cells[3].remove();
         head2.cells[head2.cells.length - 1].remove();
         head2.cells[head2.cells.length - 1].remove();
         t.querySelectorAll('col.cardcol,col.modelcol,td.bmodel,td.bcard').forEach((el) => el.remove());
-      } else {
+      }
+      if (removeDesc) {
+        t.classList.add('compact-notes');
         head1.cells[0].colSpan = 3;
         head2.cells[3].remove();
         t.querySelector('.descCol').remove();
@@ -2982,15 +3015,14 @@ const scenarioSelection = (() => {
           td.remove();
         });
       }
-      t.querySelectorAll('.shortsum').forEach((td) => (td.colSpan -= removeCfg ? 2 : 1));
+      const removed = (removeCfg ? 2 : 0) + Number(removeDesc);
+      t.querySelectorAll('.shortsum').forEach((td) => (td.colSpan -= removed));
     }
-    smallDesktop.addEventListener(
-      'change',
-      () => {
+    for (const query of [smallDesktop, mediumSupply]) {
+      query.addEventListener('change', () => {
         if (isLive() && $('foldAll')) drawRows(true);
-      },
-      { signal }
-    );
+      }, { signal });
+    }
 
     function drawRows(keep = false) {
       const m = $('matrix'),
@@ -3143,6 +3175,8 @@ const scenarioSelection = (() => {
         'TPOT P90（ms）',
         '模型 / 版本',
         '卡型 / PD',
+        ...(boardAsk() ? [] : ['最高实测达标并发', '指标对应并发']),
+        '初筛结果',
       ]);
     }
     function exportBook() {
@@ -3345,7 +3379,15 @@ const scenarioSelection = (() => {
       if (!ctx || validate(s)) return;
       const raw = { ...(book.adjustments[d.id] || {}) };
       applyKeys(raw, s, ['i', 'o', 'p']);
-      if (s.mode === 'ask') applyKeys(raw, s, ['c', 'byUsers', 'people', 'share']);
+      if (s.mode === 'ask') {
+        raw.c = req(s);
+        raw.byUsers = s.byUsers;
+        if (s.byUsers) applyKeys(raw, s, ['people', 'share']);
+        else {
+          delete raw.people;
+          delete raw.share;
+        }
+      }
       if (raw.i === d.i && raw.o === d.o && raw.p === d.p && (!raw.c || raw.c === d.c) && !raw.byUsers)
         delete book.adjustments[d.id];
       else book.adjustments[d.id] = raw;
@@ -3636,6 +3678,16 @@ const scenarioSelection = (() => {
         picks: book.picks,
       };
     }
+    // Older preferences may contain a blank or stale concurrency from the hidden input.
+    function restoredLoad(row) {
+      if (!row?.byUsers) return row;
+      if (
+        row.byUsers !== true ||
+        !Number.isSafeInteger(row.people) || row.people < 1 || row.people > 1e7 ||
+        !Number.isFinite(row.share) || row.share <= 0 || row.share > 100
+      ) return null;
+      return { ...row, c: req(row) };
+    }
     function restoreState(state) {
       const clean = state && state.version === 12 && Array.isArray(state.custom);
       rebuildTasks(clean ? state.custom : [initialScenario], (clean && state.notes) || {});
@@ -3656,18 +3708,8 @@ const scenarioSelection = (() => {
       for (const d of scenes) {
         const x = (state.adjustments || {})[d.id];
         if (!x) continue;
-        const test = { ...d, ...x };
-        if (
-          !loadOk(test) ||
-          (x.byUsers &&
-            (!Number.isSafeInteger(x.people) ||
-              x.people <= 0 ||
-              x.people > 1e7 ||
-              !Number.isFinite(x.share) ||
-              x.share <= 0 ||
-              x.share > 100))
-        )
-          continue;
+        const test = restoredLoad({ ...d, ...x });
+        if (!loadOk(test)) continue;
         const adj = { i: test.i, o: test.o, p: test.p, c: test.c, byUsers: !!x.byUsers };
         if (adj.byUsers) {
           adj.share = x.share;
@@ -3739,13 +3781,10 @@ const scenarioSelection = (() => {
         !state.notes
       )
         return false;
-      for (const a of Object.values(state.adjustments))
-        if (
-          !a ||
-          !loadOk({ ...a, c: a.c ?? 1 }) ||
-          (a.byUsers && !(a.share > 0 && a.share <= 100 && Number.isSafeInteger(a.people) && a.people > 0))
-        )
-          return false;
+      for (const a of Object.values(state.adjustments)) {
+        // Supply-only adjustments inherit the scene's concurrency.
+        if (!a || !loadOk(restoredLoad({ c: 1, ...a }))) return false;
+      }
       for (const l of Object.values(state.picks))
         if (
           !l ||
