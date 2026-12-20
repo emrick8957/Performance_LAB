@@ -2,7 +2,8 @@
 // V1.0.9: source-guided baseline replica, isolated from established design and release workflows.
 const B7={scope:'published',reportFilters:{},h:{model:'',version:'',scene:'',phase:'',device:'',cards:'',path:'',q:''},applied:null,page:1,size:50,sort:'',dir:1,compare:{},picked:new Set(),compareMode:'multi',metrics:['perout','ttft','tpot'],cmpPage:1,showTheory:false,reportMetric:'perout',openReports:new Set(),zoom:{},chartDefs:{}};
 B7.applied={...B7.h};
-const V7BASE=['overview','history','compare','performanceAnalysis','versions','features','caseCompare','heatmap'];
+labels.scenarioSelection=['模型性能基线','场景选型推荐'];
+const V7BASE=['overview','scenarioSelection','history','compare','performanceAnalysis','versions','features','caseCompare','heatmap'];
 labels.heatmap=['模型性能基线','基线热力图'];
 labels.performanceAnalysis=['模型性能基线','性能分析'];
 labels.caseCompare=['模型性能基线','双路径对比'];
@@ -751,7 +752,14 @@ function v7features(){let rs=v7rows().filter(r=>r.config||r.parallel);return `<s
 const V7OLD_RENDER=render;
 const V7OLD_REVIEW=renderReview6;
 renderReview6=function(){return V7OLD_REVIEW().replace('未取得，V0.5查询框架暂保留','已核对原平台参考图片，覆盖5个主体页面及配置浮窗')+`<section class="panel">${titlePanel('V1.0.9 · 界面覆盖与数据边界')}<div class="panelbody"><table><thead><tr><th>功能</th><th>来源图片序号</th><th>本版状态</th></tr></thead><tbody>${[['数据总览','01–02','版本明细、硬件卡片、标签跳转'],['性能数据查询','03–11, 33–37','宽表、查询筛选、排序分页、CSV、配置明细'],['对比工作台','12–24','多选筛选、勾选图表、横纵缩放、PNG导出'],['按版本总结','25–30','按模型/设备展开、性能图表、明细'],['按硬件总结','31–32','按硬件分组、高吞吐和低时延分析'],['数据规模','01、33','原平台1794条总览、LLM 1376条；本地626条源事实，非完整原平台库']].map(row=>'<tr>'+row.map(x=>`<td>${esc(x)}</td>`).join('')+'</tr>').join('')}</tbody></table><p class="desc">特性浮窗复刻已知配置字段与明细交互；各记录具体开关数据未完整提供，显示未采集。其他V0.6工作台保留原实现。无真实AISBench请求或后端数据库。</p></div></section>`};
-render=function(){v7CompareResize.disconnect();baselineReports.close();reportCharts.clear();V7_CACHE=null;V7_DEVICES=null;if(!V7BASE.includes(S.view)){V7OLD_RENDER();return}labSelectNav(['caseCompare','heatmap'].includes(S.view)?'compare':S.view);$('crumb').innerHTML='模型性能基线 <span style="padding:0 7px;color:#a2afbd">/</span> <strong>'+esc(labels[S.view][1])+'</strong>';B7.chartDefs={};let f={overview:v7overview,history:v7history,compare:v7compare,heatmap:()=>baselineHeatmap.frame,performanceAnalysis:renderPerformanceAnalysis,versions:baselineReports.render,features:v7features,caseCompare:()=>typeof renderDualPath==='function'?renderDualPath():''};$('content').innerHTML=`<div class="baseline7">${baselineHeader()}${f[S.view]()}</div>`;reportCharts.mount();
+render=function(){
+  scenarioSelection.close();
+  v7CompareResize.disconnect();baselineReports.close();reportCharts.clear();V7_CACHE=null;V7_DEVICES=null;if(!V7BASE.includes(S.view)){V7OLD_RENDER();return}labSelectNav(['caseCompare','heatmap'].includes(S.view)?'compare':S.view);$('crumb').innerHTML='模型性能基线 <span style="padding:0 7px;color:#a2afbd">/</span> <strong>'+esc(labels[S.view][1])+'</strong>';B7.chartDefs={};
+  if (S.view === 'scenarioSelection') {
+    scenarioSelection.mount($('content'));
+    return;
+  }
+  let f={overview:v7overview,history:v7history,compare:v7compare,heatmap:()=>baselineHeatmap.frame,performanceAnalysis:renderPerformanceAnalysis,versions:baselineReports.render,features:v7features,caseCompare:()=>typeof renderDualPath==='function'?renderDualPath():''};$('content').innerHTML=`<div class="baseline7">${baselineHeader()}${f[S.view]()}</div>`;reportCharts.mount();
   if(S.view==='heatmap')baselineHeatmap.mount();
   if(S.view==='compare')document.querySelectorAll('.b7chartviewport[id^="chart-cmp-"]').forEach(node=>v7CompareResize.observe(node));
 };

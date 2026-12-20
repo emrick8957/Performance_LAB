@@ -13,6 +13,7 @@ TEMPLATE = ROOT / 'src/index.template.html'
 INCLUDE_PATTERN = rb'@@INCLUDE:([A-Za-z0-9_./-]+)@@'
 DATA_FILES = {'data/dataset.json', 'data/legacy_cases.json'}
 SOURCE_FILES = {
+    'src/scene_selection.html', 'src/scene_selection.css', 'src/scene_rules.js', 'src/scene_selection.js',
     'src/baseline_heatmap.css', 'src/baseline_heatmap.js',
     'src/report_charts.css', 'src/report_charts.js', 'src/baseline_reports.js',
     'src/performance_analysis_table.js', 'src/performance_analysis_charts.js', 'src/performance_analysis_intervals.js',
@@ -56,14 +57,14 @@ def navigation(catalog, role, view=None, normal_url="index.html"):
     if not crumb:
         raise ValueError(f"Unknown initial view: {view}")
     brand, actions = (ROOT / "src/navigation_shell.html").read_text(encoding="utf8").splitlines()
-    footer = '<strong>V1.1.33</strong>'
+    footer = '<strong>V1.1.34</strong>'
     if admin:
         brand = '<div class="brand"><div class="mark">A</div><div><b>Performance LAB Admin</b><small>本地数据治理</small></div></div>'
         shared = role == "admin"
         hint = "仅本机回环入口" if shared else "仅本地前端隔离，未实现身份认证"
         title = "本机管理员控制台" if shared else "本地管理员入口（未鉴权）"
         link = f'<a class="entry107" href="{escape(normal_url)}">'
-        footer = f'V1.1.33 · 管理员控制台<br>{hint}<br>{link}返回正常工作台 ↗</a>'
+        footer = f'V1.1.34 · 管理员控制台<br>{hint}<br>{link}返回正常工作台 ↗</a>'
         actions = f'<span>{title}</span>{link}正常工作台 ↗</a>'
     elif role == "public":
         actions = ""

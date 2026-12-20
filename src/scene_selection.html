@@ -1,0 +1,50 @@
+<div id="workspace">
+  <div id="content">
+    <div class="pagehead">
+      <div class="cluster">
+        <h1>场景选型推荐</h1>
+        <span class="tag teal">业务场景表</span>
+      </div>
+      <div class="headtools" id="boardtools"></div>
+    </div>
+    <section class="panel book" aria-label="业务场景选型推荐">
+      <div id="bControls"></div>
+      <div id="notice" hidden role="status"></div>
+      <div id="bFilter"></div>
+      <div id="matrix" class="matrix" tabindex="0" aria-label="业务场景表，可滚动查看各项结果">
+        <p style="padding: 20px">正在匹配可见基线…</p>
+      </div>
+      <div class="bookend">
+        <span id="count" role="status"></span><span id="rowHint">点击三级场景查看详情，点击描述可编辑</span>
+      </div>
+    </section>
+    <div id="caption"></div>
+  </div>
+  <div class="workmask" id="work" hidden>
+    <section class="workdesk" id="desk" role="dialog" aria-modal="true" aria-labelledby="scTitle" tabindex="-1">
+      <div class="deskhead" id="deskhead"></div>
+      <div class="content" id="workscroll">
+        <div id="sceneHelp"></div>
+        <section class="panel query">
+          <div id="tabs"></div>
+          <div id="form"></div>
+        </section>
+        <div id="result"></div>
+        <div id="foot"></div>
+      </div>
+      <div class="deskfoot">
+        <span id="applyhint"></span>
+        <div id="tools"></div>
+      </div>
+    </section>
+  </div>
+  <div class="mask" id="modal" hidden>
+    <section class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dtitle" tabindex="-1">
+      <header id="drawerhead"></header>
+      <div id="drawerbody"></div>
+      <footer id="drawerfoot"></footer>
+    </section>
+  </div>
+  <div id="toast" role="status" hidden></div>
+  <div class="sr" id="live" role="status" aria-live="polite"></div>
+</div>

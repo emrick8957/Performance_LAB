@@ -116,7 +116,10 @@ def check_navigation(context, endpoint, role, control):
     groups = [group for section in sections for group in catalog[section]]
     labels = [label for label, _ in groups]
     keys = [key for _, items in groups for key, *_ in items if role != "guest" or key != "design"]
-    assert len(keys) == (9 if admin or role == "guest" else 10)
+    assert len(keys) == (9 if admin else 10 if role == "guest" else 11)
+    assert ("scenarioSelection" in keys) is not admin
+    if not admin:
+        assert keys[keys.index("overview") + 1] == "scenarioSelection"
     assert "智算算力运营" not in labels
     url = endpoint + ("/admin.html" if admin else "/index.html")
     page = context.new_page()
@@ -160,7 +163,7 @@ def check_navigation(context, endpoint, role, control):
                 verify("versions", page.goto(url+"?view="+alias))
                 assert page.locator("#crumb strong").inner_text() == "版本与硬件分析"
         if role == "lab":
-            for view in ("results", "history", "compare", "performanceAnalysis"):
+            for view in ("results", "history", "compare", "performanceAnalysis", "scenarioSelection"):
                 verify(view, page.goto(url + "?view=" + view))
             page.goto(url)
             for width in (1440, 1280, 980, 390, 420):

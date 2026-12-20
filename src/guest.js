@@ -1,5 +1,5 @@
 if (LAB_SHARED.guest) {
-  const views = new Set(['overview', 'cases', 'suites', 'results', 'resultDetail', 'history', 'compare', 'performanceAnalysis',
+  const views = new Set(['overview', 'scenarioSelection', 'cases', 'suites', 'results', 'resultDetail', 'history', 'compare', 'performanceAnalysis',
     'versions', 'hardware', 'features', 'caseCompare', 'heatmap']);
   const readingActions = {
     action: ['case-detail', 'close-drawer', 'compare-row', 'history-detail',

@@ -1,5 +1,9 @@
 # Performance LAB
 
+V1.1.34 在「模型性能基线」下增加「场景选型推荐」，入口为 `?view=scenarioSelection`。按需求选配置时，先选低时延或高吞吐，再点击三级场景核对目标并发、首选和备选。按资源查承载时，先选择模型与部署配置，再进入场景核对实测档位。主表只显示选型结果，方案对照与承载核对均在场景详情内。
+
+两个页签共用性能门限。拐点规则和在线人数参考估算默认关闭，可在「设置」中启用。数据来自当前可见的已发布固定负载完整 PD 原始结果。估算假设、趋势参考与权限范围见[选型规则](docs/系统设计与数据契约.md#v1134--场景选型推荐)。场景与选型条件保存在浏览器中，不会改写测试套或基线。
+
 V1.1.33 将「版本分析」和「硬件分析」合并为「版本与硬件分析」。在同一页多选软件版本和硬件设备。想看软件版本差异，可先固定设备。想看设备差异，可先固定软件版本。两者都选多项时，图表逐行列出不同的版本和设备。路径、卡数和负载也会影响性能，可展开基线记录核对。
 
 原来的 `?view=versions` 和 `?view=hardware` 均可打开合并页。筛选、分组和导出规则见[系统设计与数据契约](docs/系统设计与数据契约.md#v1133--版本与硬件分析)。
@@ -122,6 +126,7 @@ python -m playwright install chromium
 python -X utf8 qa/test_port_restart.py
 python -X utf8 qa/test_http.py
 python -X utf8 qa/test_token_filters.py
+python -X utf8 qa/test_scene_selection.py
 node qa/test_pa_algorithm.js
 node qa/test_pa_contracts.js
 python -X utf8 qa/test_pa_charts.py --screens qa/output/pa-charts

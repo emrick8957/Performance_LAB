@@ -14,12 +14,12 @@ go=function(v){
   if(!LC_ADMIN){navigate107(true,v,v==='matrix'&&S.q?{case:S.q}:{});return;}
   lcAdminTab=v;S.view=v;lcSelected.clear();ui104Reset=true;render();window.scrollTo(0,0);return;
  }
- if(LC_ADMIN){navigate107(false,['overview','cases','design','suites','results','history','compare','performanceAnalysis','versions','features','caseCompare','heatmap'].includes(v)?v:'overview',v==='caseCompare'?{model:S.compareModel,case:S.compareCase}:{});return;}
+ if(LC_ADMIN){navigate107(false,['overview','scenarioSelection','cases','design','suites','results','history','compare','performanceAnalysis','versions','features','caseCompare','heatmap'].includes(v)?v:'overview',v==='caseCompare'?{model:S.compareModel,case:S.compareCase}:{});return;}
  if(v==='design'&&!DB.draft&&!edit105)saveDraft();
- if (v!==S.view && (v==='performanceAnalysis' || S.view==='performanceAnalysis')) {
+ if (v!==S.view && (['performanceAnalysis','scenarioSelection'].includes(v) || ['performanceAnalysis','scenarioSelection'].includes(S.view))) {
   const target=new URL(location.href);
   target.searchParams.set('view',v);
-  if (S.view!=='performanceAnalysis') {
+  if (!['performanceAnalysis','scenarioSelection'].includes(S.view)) {
    const current=new URL(location.href);current.searchParams.set('view',S.view);
    history.replaceState(history.state,'',current);
   }
@@ -58,7 +58,7 @@ document.addEventListener('click',e=>{
 function exportWorkspaceBackup(){
  try{
   const workspace=LAB_SHARED.mode==='admin' ? LAB_SHARED.backup() : DB;
-  download('Performance_LAB_V1.1.33_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
+  download('Performance_LAB_V1.1.34_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
  }catch(error){toast(error.code==='STEP_UP_REQUIRED'||error.code==='SESSION_REQUIRED'?error.message:'未能生成备份。请检查连接后重新下载。');}
 }
 
@@ -106,7 +106,7 @@ function receiveMatrixDraft107(params){
 function applyRoute107(search){const params107=new URLSearchParams(search),view107=baselineView107(params107.get('view'));
 if(LAB_SHARED.guest&&view107==='design'){S.view='overview';return;}
 if(LC_ADMIN){if(isManaged107(view107)||['published','suites','trash','audit'].includes(view107))lcAdminTab=view107;if(lcAdminTab==='matrix'&&params107.has('case'))S.q=params107.get('case');}
-else if(['overview','cases','design','suites','results','history','compare','performanceAnalysis','versions','features','caseCompare','heatmap'].includes(view107)){S.view=view107;if(view107==='design'){receiveMatrixDraft107(params107);if(!DB.draft)saveDraft();}if(view107==='caseCompare'){if(params107.has('model'))S.compareModel=params107.get('model');if(catalogCase(params107.get('case')))S.compareCase=params107.get('case');}}
+else if(['overview','scenarioSelection','cases','design','suites','results','history','compare','performanceAnalysis','versions','features','caseCompare','heatmap'].includes(view107)){S.view=view107;if(view107==='design'){receiveMatrixDraft107(params107);if(!DB.draft)saveDraft();}if(view107==='caseCompare'){if(params107.has('model'))S.compareModel=params107.get('model');if(catalogCase(params107.get('case')))S.compareCase=params107.get('case');}}
 }
 applyRoute107(location.search);
 // Avoid leaving an uncommitted revision silently through the separate admin link.
