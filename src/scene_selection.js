@@ -61,7 +61,6 @@ function sceneBaselineRows() {
       frozenId,
       case: f.caseid,
       kind: f.dataType,
-      status: f.status,
       source: f.baselineEvidence,
       phase: f.phase,
       model: str(f.model),
@@ -87,8 +86,6 @@ function sceneBaselineRows() {
       g: load.prefixCount.status === 'known' ? num(load.prefixCount.value) : null,
       ncConflict: conflict('total_req', f.n) || conflict('max_concurrency', f.c),
       configConflict: !snap,
-      goalF: num(f.cttft),
-      goalP: num(f.ctpot),
       actualI: num(f.ain),
       actualO: num(f.aout),
       avgF: num(f.ttft),
@@ -128,6 +125,12 @@ const scenarioSelection = (() => {
     const guest = LAB_SHARED.guest,
       publicEntry = LAB_SHARED.publicEntry;
     const fixed = sceneBaselineRows();
+    // Assign opaque labels once per visible data set so filtering by G cannot renumber imports.
+    const importLabels = new Map();
+    for (const { batchId } of fixed) {
+      if (batchId && !importLabels.has(batchId))
+        importLabels.set(batchId, '导入 ' + String(importLabels.size + 1).padStart(2, '0'));
+    }
     const DATA_ID = 'active-baseline',
       RULE_ID = 'SCENE-1';
     const localRef = (r) => r.releaseId || r.runId;
@@ -173,7 +176,6 @@ const scenarioSelection = (() => {
       rankOrder,
       rankTitle,
       kBlocked,
-      oldFail,
       kRule,
       ncValue,
       summaryName,
@@ -195,7 +197,7 @@ const scenarioSelection = (() => {
       onlineRef,
       people,
       kneeValidate,
-      calculate,
+      calculate: automaticResult,
       conditionString,
       configs,
       cmpLoad,
@@ -228,6 +230,201 @@ const scenarioSelection = (() => {
       states = { ask: base('ask'), supply: base('supply') },
       ctx = null;
     const st = () => states[mode];
+
+    // USER_INPUT is kept outside the evidence and the automatic selection rules.
+    const manualSaved = new Map(),
+      manualDraft = new Map();
+    const manualKey = (s, c, g) =>
+      JSON.stringify([s.sceneId, setup(configs[s.conf]), s.i, s.o, s.p, c.current?.id, String(s.g), g]);
+    function calculate(s) {
+      const c = automaticResult(s);
+      if (s.mode !== 'supply' || !s.sceneId || !c.rows.length) return c;
+      for (const a of c.pair) {
+        const key = manualKey(s, c, a.goal);
+        const choice =
+          s === st() && currentScene && manualDraft.has(key) ? manualDraft.get(key) : manualSaved.get(key);
+        if (!choice) continue;
+        // Re-resolve against the active slice. Never persist evidence, verdicts or Run identifiers.
+        const r = c.rows.find((x) => x.c === choice.c && x.g === choice.g && !c.check.issues.has(x));
+        if (!r) continue;
+        a.automatic = a.suggested;
+        a.manual = true;
+        a.suggested = r;
+        a.risk = manualRisk(r, a);
+        a.info =
+          a.risk ||
+          (a.differentImports
+            ? '跨导入批次，仅供趋势参考'
+            : a.problem
+              ? '低档超限后重新达标，需复测'
+              : a.invalid
+                ? a.invalid
+                : a.trendOnly
+                  ? '仅供趋势参考'
+                  : '通过预留后门限');
+      }
+      if (c.chosen.manual) c.focus = c.chosen.suggested;
+      return c;
+    }
+    const sceneApplyLabel = () => (book.method === mode ? '更新本行' : '切换并应用');
+    function manualRisk(r, a) {
+      const raw = status(r, a.L),
+        safe = status(r, a.safe);
+      return !raw.pass ? raw.reasons.join('、') : !safe.pass ? '预留后' + safe.reasons.join('、') : '';
+    }
+    function manualButton(r, a, c, detail = false) {
+      if (guest) return detail ? '' : detailBtn(r, a.goal, '详情');
+      if (c.check.issues.has(r))
+        return '<span class="manualPending" title="' + esc(c.check.issues.get(r)) + '">待核</span>';
+      const selected = a.manual && a.suggested === r;
+      const label = selected ? '已指定' : '设为建议并发';
+      if (selected) return '<span class="manualChosen" aria-current="true">✓ ' + label + '</span>';
+      const note = manualRisk(r, a);
+      return btn(
+        'manualChoose',
+        label,
+        detail ? 'primary' : 'link manualAction',
+        r.row,
+        'title="' +
+          esc(intentName(a.goal) + ' · ' + r.c + ' 并发' + (note ? ' · ' + note + '，需确认' : '')) +
+          '" aria-label="将 ' +
+          r.c +
+          ' 设为建议并发"'
+      );
+    }
+    function manualAdvice(a) {
+      const n = a.suggested?.c ?? '—';
+      if (!a.manual) return n;
+      return (
+        '<span class="manualNumber' +
+        (a.risk ? ' manualWarn' : '') +
+        '">' +
+        n +
+        '</span><small class="manualFlag">手动指定</small>'
+      );
+    }
+    function manualNote(s, a) {
+      const r = a.suggested;
+      const why = a.differentImports
+        ? '导入来源不同，实际测试批次待核。'
+        : a.mixed
+          ? '前缀数量随并发变化。'
+          : '';
+      const note = a.risk
+        ? a.risk + '，请核对门限。'
+        : a.problem || (a.invalid && !a.differentImports)
+          ? a.info + '。'
+          : '';
+      return (
+        '<div class="kEvidence r7audit manualNote"><div class="kEvidenceHead"><div><h3>' +
+        intentName(a.goal) +
+        ' · 手动指定 ' +
+        r.c +
+        ' 并发</h3></div>' +
+        btn('manualAuto', '恢复自动推荐', 'plain manualRestore', a.goal) +
+        '</div>' +
+        '<div class="r7explain">' +
+        (note ? '<b class="manualWarn">' + esc(note) + '</b> ' : '') +
+        esc(why) +
+        (a.trendOnly || a.invalid ? '手动选择仅供趋势参考。' : '') +
+        '选择只对本场景的当前工况和性能目标生效。</div>' +
+        onlineLine(s, a) +
+        '</div>'
+      );
+    }
+    function manualSummary(c) {
+      const a = c.chosen,
+        r = a.suggested;
+      return (
+        '<div class="insight manualSummary">' +
+        title('当前建议并发', tag('手动指定', 'teal')) +
+        '<div class="manualValue">' +
+        r.c +
+        ' <small>并发</small></div>' +
+        '<div class="manualKv"><span>输出吞吐</span><b>' +
+        fixedN(r.out) +
+        ' Token/s</b><span>TTFT P90</span><b>' +
+        number(seconds(r.f), 4) +
+        ' s</b><span>TPOT P90</span><b>' +
+        number(r.t, 3) +
+        ' ms</b></div>' +
+        '<p class="' +
+        (a.risk ? 'manualWarn' : '') +
+        '">' +
+        esc(a.risk || '该档通过当前门限及余量要求。') +
+        '</p>' +
+        '<p>恢复自动推荐后' +
+        (a.automatic ? '将显示 ' + a.automatic.c + ' 并发。' : '将显示「—」，当前规则未给出推荐值。') +
+        '</p></div>'
+      );
+    }
+    function applyManual(value, confirmed = false) {
+      const s = st();
+      if (!ctx || s.mode !== 'supply' || !currentScene || guest || !isLive() || !lcFresh()) return;
+      const a = ctx.chosen,
+        r = value == null ? null : ctx.rows.find((x) => String(x.row) === String(value));
+      if (value != null && (!r || ctx.check.issues.has(r))) return;
+      if (r && !confirmed && manualRisk(r, a)) {
+        openD(
+          '核对建议并发',
+          intro(
+            r.c + ' 并发 · ' + manualRisk(r, a),
+            '该档未通过当前门限或预留要求，手动指定后仍保留超限提示。',
+            'warn'
+          ) +
+            '<div class="manualKv manualConfirm"><span>场景</span><b>' +
+            esc(currentScene.name) +
+            ' · ' +
+            intentName(a.goal) +
+            '</b>' +
+            '<span>预留后时延上限</span><b>' +
+            gateName(a.safe) +
+            '</b><span>实测时延</span><b>' +
+            number(seconds(r.f), 4) +
+            ' s / ' +
+            number(r.t, 3) +
+            ' ms</b>' +
+            '<span>最低输出吞吐</span><b>' +
+            (a.safe.out ? number(a.safe.out, 2) + ' Token/s' : '不限') +
+            '</b><span>实测输出吞吐</span><b>' +
+            fixedN(r.out) +
+            ' Token/s</b></div>',
+          btn('close', '取消', 'plain') + btn('manualConfirm', '仍设为建议并发', 'primary', r.row)
+        );
+        return;
+      }
+      closeD();
+      const levels = $('evidence')?.querySelector('.levels');
+      const top = levels?.scrollTop || 0,
+        left = levels?.scrollLeft || 0,
+        work = $('workscroll').scrollTop;
+      manualDraft.set(manualKey(s, ctx, a.goal), r ? { c: r.c, g: r.g } : null);
+      refresh(false);
+      const table = $('evidence')?.querySelector('.levels');
+      if (table) {
+        const picked = table.querySelector('tr.manualPicked');
+        if (picked && levels) {
+          const y =
+            table.scrollTop + picked.getBoundingClientRect().top - table.getBoundingClientRect().top - top;
+          if (y >= table.querySelector('thead').clientHeight && y + picked.clientHeight <= table.clientHeight)
+            table.scrollTop = top;
+        }
+        table.scrollLeft = left;
+      }
+      $('workscroll').scrollTop = work;
+      const msg = r
+        ? '已手动指定 ' + r.c + ' 并发'
+        : '已恢复自动推荐' +
+          (ctx.chosen.suggested ? ' · ' + ctx.chosen.suggested.c + ' 并发' : ' · 当前暂无推荐值');
+      $('live').textContent = intentName(a.goal) + ' · ' + msg + '。点击「' + sceneApplyLabel() + '」保存。';
+      $('applyhint').textContent = $('live').textContent;
+      const dest =
+        table?.querySelector('tr.manualPicked') || $('checkCapacity').querySelector('[data-pair].activeRow');
+      if (dest) {
+        dest.setAttribute('tabindex', '-1');
+        dest.focus({ preventScroll: true });
+      }
+    }
 
     const esc = (v) =>
       String(v == null ? '' : v).replace(
@@ -380,7 +577,6 @@ const scenarioSelection = (() => {
       return (
         '<span class="opener">' +
         tag(c.list.length + '/' + c.exact.length + (kBlocked(c) ? ' 入选' : ' 通过'), kind) +
-        (oldFail(c.pick) ? '<small class="past5">原测试超限</small>' : '') +
         (small ? '<small>' + small + '</small>' : '') +
         (c.scans?.size && c.pick
           ? '<small class="kPill">' + esc(kShort(c.scans.get(c.pick), c.pick)) + '</small>'
@@ -483,7 +679,7 @@ const scenarioSelection = (() => {
         if (c.list.length > 1 && c.reps.length === 1)
           why = '有 ' + c.list.length + ' 条通过记录，均为同一套配置。';
         if (!c.pick && prev.length) why = uniq(prev.map((x) => summaryName(c, x))).join(' · ');
-        if (kBlocked(c)) why = c.rejected.length + ' 条通过原门限，受拐点规则限制。';
+        if (kBlocked(c)) why = c.rejected.length + ' 条通过当前门限，受拐点规则限制。';
         return (
           '<div class="decCard vacant"><b>' +
           (c.pick ? '暂无其他达标配置' : '暂无首选') +
@@ -499,7 +695,6 @@ const scenarioSelection = (() => {
         '</span><strong>' +
         esc(r.model) +
         '</strong>' +
-        (oldFail(r) ? '<span class="past5" title="' + esc(changedGate(r, c.L)) + '">原测试超限</span>' : '') +
         '<span class="decHW">' +
         r.cards +
         ' 卡 · ' +
@@ -674,7 +869,7 @@ const scenarioSelection = (() => {
     }
     function judgment(r, c) {
       if (c.why.has(r)) return c.why.get(r);
-      if (c.rejected?.includes(r)) return '原门限通过，' + c.excluded.get(r);
+      if (c.rejected?.includes(r)) return '当前门限通过，' + c.excluded.get(r);
       if (c.list.includes(r)) return '通过';
       const delta = [
         r.f > c.L.f + 1e-8 ? '首字超 ' + number((r.f - c.L.f) / 1000, 4) + ' s' : '',
@@ -764,35 +959,6 @@ const scenarioSelection = (() => {
         '</tbody></table></div>'
       );
     }
-    function changedGate(r, L) {
-      if (!(r.goalF > 0 && r.goalP > 0) || !meet(r, L)) return '';
-      const diffs = [];
-      if (r.f > r.goalF * 1000 + 1e-8)
-        diffs.push(
-          'TTFT ' +
-            number(seconds(r.f), 4) +
-            ' s 超过原上限 ' +
-            number(r.goalF, 4) +
-            ' s，本次上限 ' +
-            number(L.f / 1000, 4) +
-            ' s'
-        );
-      if (r.t > r.goalP + 1e-8)
-        diffs.push(
-          'TPOT ' +
-            number(r.t, 4) +
-            ' ms 超过原上限 ' +
-            number(r.goalP, 4) +
-            ' ms，本次上限 ' +
-            number(L.t, 4) +
-            ' ms'
-        );
-      return diffs.length ? '第 ' + r.row + ' 行的 ' + diffs.join('。') + '，按本次门限通过。' : '';
-    }
-    function recalcNote(c) {
-      const msgs = c.reps.map((r) => changedGate(r, c.L)).filter(Boolean);
-      return msgs.length ? '<div class="reeval"><b>按当前门限重评</b>　' + esc(msgs.join(' ')) + '</div>' : '';
-    }
     function demandView(s, c) {
       const none = !c.exact.length;
       const head = title(
@@ -820,7 +986,6 @@ const scenarioSelection = (() => {
             groupStrip(c, 'detail') +
             reason +
             detailChoices(s, c, 'detail') +
-            recalcNote(c) +
             '<div class="under"><span>点击记录查看该组实测依据。每套配置只占一个名次，未通过记录保留原值。</span>' +
             link('plan', '补测建议 ' + ico('arrow', 12)) +
             '</div>') +
@@ -920,6 +1085,7 @@ const scenarioSelection = (() => {
 
     function onlineGap(a) {
       if (!a) return '暂无建议并发，人数留空。';
+      if (a.manual) return a.risk ? '手动档未通过门限，不估算人数。' : '当前档位的可比性待核，不估算人数。';
       if (a.invalid || a.problem || a.held) return a.info + '。';
       if (!a.scan && a.trendOnly && a.observation && a.usable?.length > 1)
         return '还没有建议并发。可启用拐点候选规则核对多档趋势。';
@@ -1127,22 +1293,24 @@ const scenarioSelection = (() => {
               '</b></td><td>' +
               gateName(a.safe) +
               '</td><td>' +
-              (a.usable.length && !a.invalid ? a.usable.map((r) => r.c).join('、') : '—') +
+              (a.usable.length && a.eligiblePoints ? a.usable.map((r) => r.c).join('、') : '—') +
               '</td>' +
               (a.scan ? '<td>' + esc(spanText(a.scan)) + '</td>' : '') +
               '<td class="r7advice">' +
-              (a.suggested?.c ?? '—') +
+              manualAdvice(a) +
               '</td>' +
               (s.estimate ? '<td>' + onlineCell(s, a) + '</td>' : '') +
               '<td class="' +
-              (a.problem ? 'amber' : '') +
+              (a.manual ? (a.risk ? 'manualWarn' : '') : a.problem ? 'amber' : '') +
               '">' +
               esc(
-                a.problem
-                  ? '低档超限后又达标，请复测'
-                  : a.scan?.reason && a.scan.rows.length === 1 && a.observation
-                    ? '仅一档达标，缺相邻档'
-                    : a.info
+                a.manual
+                  ? a.info
+                  : a.problem
+                    ? '低档超限后又达标，请复测'
+                    : a.scan?.reason && a.scan.rows.length === 1 && a.observation
+                      ? '仅一档达标，缺相邻档'
+                      : a.info
               ) +
               '</td><td>' +
               link('analyseMode', '核对档位', a.goal, 'aria-label="核对' + intentName(a.goal) + '档位"') +
@@ -1152,42 +1320,51 @@ const scenarioSelection = (() => {
         '</tbody></table></div>'
       );
     }
+    function batchCell(r) {
+      const label = importLabels.get(r.batchId);
+      if (!label) return '<td title="缺少可关联的导入记录，实际测试批次待核">—</td>';
+      return '<td title="本页序号仅区分导入来源，实际测试批次待核">待核 · ' + label + '</td>';
+    }
     function pressureTable(s, c) {
       const ask = s.mode === 'ask',
         goal = ask ? s.goal : s.chartGoal,
         a = c.chosen;
       return (
         '<div class="scroll levels"><table class="grid r5Levels"><thead><tr><th>并发</th><th>G</th>' +
+        (ask ? '' : '<th class="batchSource">测试批次</th>') +
         th('输出吞吐', 'Token/s') +
         th('TTFT', 'P90 · s') +
         th('TPOT', 'P90 · ms') +
         th('QPS', 'req/s') +
         '<th>' +
-        (ask ? '本次判定' : '预留前') +
+        (ask ? '本次判定' : '<span title="按当前设置的时延门限判定">预留前</span>') +
         '</th>' +
-        (ask ? '' : '<th>预留后</th>') +
+        (ask ? '' : '<th title="按扣除时延余量后的目标判定">预留后</th>') +
         '<th>操作</th></tr></thead><tbody>' +
         c.trend
           .map(
             (r) =>
               '<tr class="' +
-              (!ask && a.problem && [a.problem.lo, a.problem.hi].includes(r)
-                ? 'r5Focus'
-                : c.focus === r
-                  ? 'activeRow'
-                  : '') +
+              (!ask && a.manual && a.suggested === r
+                ? 'activeRow manualPicked'
+                : !ask && a.problem && [a.problem.lo, a.problem.hi].includes(r)
+                  ? 'r5Focus'
+                  : c.focus === r
+                    ? 'activeRow'
+                    : '') +
               '"><td>' +
               detailBtn(r, goal, r.c) +
               '</td><td>' +
               (r.g ?? '—') +
               '</td>' +
+              (ask ? '' : batchCell(r)) +
               ['out', 'f', 't', 'qps'].map((k) => dMetric(r, k, ask ? c.L : a.safe)).join('') +
               '<td>' +
               pointJudgment(r, c.L, c.check?.issues) +
               '</td>' +
               (ask ? '' : '<td>' + pointJudgment(r, a.safe, c.check?.issues) + '</td>') +
               '<td>' +
-              (c.mixed ? link('lockG', '只看此 G', r.g) : detailBtn(r, goal, '详情')) +
+              (ask ? detailBtn(r, goal, '详情') : manualButton(r, a, c)) +
               '</td></tr>'
           )
           .join('') +
@@ -1266,7 +1443,7 @@ const scenarioSelection = (() => {
       const rows = variants
         .map(([key, label]) => {
           const trial = key === 'off' ? { ...s, gainOn: false, delayOn: false } : { ...on, kMode: key };
-          const result = calculate(trial);
+          const result = automaticResult(trial);
           return (
             '<tr' +
             (key === active ? ' class="activeRow"' : '') +
@@ -1322,7 +1499,7 @@ const scenarioSelection = (() => {
       const lines = variants
         .map(([k, name]) => {
           const p = k === 'off' ? { ...s, gainOn: false, delayOn: false } : { ...on, kMode: k };
-          const a = calculate(p).chosen;
+          const a = automaticResult(p).chosen;
           const why =
             a.invalid ||
             (a.problem && reverseText(a)) ||
@@ -1397,12 +1574,14 @@ const scenarioSelection = (() => {
       );
     }
     function capacityNotes(s, c) {
+      if (c.chosen.manual) return manualNote(s, c.chosen);
       const a = c.chosen;
       const aux = guest ? '' : link('checkTrial', '策略试算 ' + ico('arrow', 12));
       const knee = kEvidence(s, c);
       if (knee) return knee;
-      const msg =
-        a.invalid || a.problem
+      const msg = a.differentImports
+        ? gapText(a)
+        : a.invalid || a.problem
           ? ''
           : !a.highest || !a.observation
             ? a.info + '。'
@@ -1494,7 +1673,7 @@ const scenarioSelection = (() => {
       if (s.mode === 'ask') return demandView(s, c);
       const none = !c.rows.length;
       return `<section class="panel mainResult" id="checkCapacity">${caseTitle(c, s)}${sampleBar(s, c)}${none ? emptyView(s, c) : headline(c, s) + supplyTable(s, c) + capacityNotes(s, c)}
- ${!none ? `<div class="under"><span>${s.reserve ? '两项时延上限均收紧 ' + s.reserve + '%，最高实测达标并发按原门限计算。' : '最高达标并发按原门限计算，仅覆盖已测档位。'}</span>${link('plan', '补测建议 ' + ico('arrow', 12))}</div>` : ''}</section>
+ ${!none ? `<div class="under"><span>${s.reserve ? '两项时延上限均收紧 ' + s.reserve + '%，最高实测达标并发按预留前的门限计算。' : '最高达标并发按当前门限计算，仅覆盖已测档位。'}</span>${link('plan', '补测建议 ' + ico('arrow', 12))}</div>` : ''}</section>
  ${!none ? evidence(s, c) : ''}`;
     }
     function refresh(redrawForm = true) {
@@ -1505,6 +1684,18 @@ const scenarioSelection = (() => {
       }
       const err = validate(s);
       ctx = err ? null : calculate(s);
+      if (ctx && !guest && s.mode === 'supply' && currentScene && book.method === 'supply') {
+        const dirty = ctx.pair.filter((a) => manualDraft.has(manualKey(s, ctx, a.goal)));
+        $('applyhint').textContent = dirty.length
+          ? dirty
+              .map(
+                (a) =>
+                  intentName(a.goal) +
+                  (a.manual ? ' · 已指定 ' + a.suggested.c + ' 并发' : ' · 已恢复自动推荐')
+              )
+              .join('，') + '。点击「更新本行」保存。'
+          : '当前工况下，低时延和高吞吐的并发选择分别保存。' + localMsg() + '。';
+      }
       $('result').innerHTML = err ? intro('请核对输入', err, 'warn') : mainResults(s, ctx);
       if (!err)
         root.querySelectorAll('.mainResult .grid').forEach((table) => {
@@ -1517,16 +1708,30 @@ const scenarioSelection = (() => {
           table.querySelectorAll('tbody tr').forEach((tr) => {
             let n = 0;
             for (const el of tr.cells) {
-              el.dataset.col = el.colSpan > 1 ? '原门限情况' : labels[n];
+              el.dataset.col = el.colSpan > 1 ? '当前门限判定' : labels[n];
               n += el.colSpan;
             }
           });
         });
       $('tools').querySelector('[data-act="export"]').disabled = guest || !!err || !ctx;
+      if (ctx && s.mode === 'supply' && currentScene) {
+        const levels = $('evidence')?.querySelector('.levels'),
+          target = levels?.querySelector('tr.manualPicked, tr.activeRow');
+        if (target) {
+          const start =
+            target.previousElementSibling?.previousElementSibling || target.previousElementSibling || target;
+          levels.scrollTop = Math.max(
+            0,
+            start.getBoundingClientRect().top -
+              levels.getBoundingClientRect().top -
+              levels.querySelector('thead').getBoundingClientRect().height
+          );
+        }
+      }
       $('tools').querySelector('[data-act="deskApply"]').disabled = guest || !!err;
       if ($('convert')) $('convert').textContent = convertMsg(s, ctx?.chosen);
       $('foot').innerHTML =
-        `<span>${ico('info', 14)} 固定负载实测按当前门限重评，未核验联合达标率和独立复测。结果用于选型初筛。</span>${link('source', '数据范围与来源')}`;
+        `<span>${ico('info', 14)} 按当前门限判断固定负载实测结果，未核验联合达标率和独立复测。结果用于选型初筛。</span>${link('source', '数据范围与来源')}`;
       $('live').textContent =
         err ||
         (s.mode === 'ask'
@@ -1653,8 +1858,19 @@ const scenarioSelection = (() => {
         L = c.L,
         goal = ask ? s.goal : s.chartGoal;
       const no = !ask && !c.chosen.suggested;
+      if (!ask && c.chosen.manual) return manualSummary(c);
       if (c.mixed)
-        return `<div class="insight">${title('同工况实测')}<p>已测档位关联 ${c.gs.length} 种 G 值。各档 N/C 和请求速率相同，G 随并发变化。</p><p>可点“只看此 G”缩小范围，或切回“全部 G”核对整体趋势。</p>${link('sampling', '查看归组规则 ' + ico('arrow', 13))}</div>`;
+        return (
+          '<div class="insight">' +
+          title('同工况实测') +
+          '<p>G 是前缀数量。上方筛选框可限定 G，选择「全部 G」查看所有档位。</p><p>' +
+          (ask || guest
+            ? '点击并发值查看实测记录。'
+            : '点击「设为建议并发」选定当前目标的档位，再点「' + sceneApplyLabel() + '」保存。') +
+          '</p>' +
+          link('sampling', '查看归组规则 ' + ico('arrow', 13)) +
+          '</div>'
+        );
       if (no)
         return (
           '<div class="insight">' +
@@ -1687,7 +1903,7 @@ const scenarioSelection = (() => {
         : next && !meet(next, L)
           ? '相邻 ' + next.c + ' 并发档' + status(next, L).reasons.join('、') + '。'
           : next
-            ? '相邻 ' + next.c + ' 并发档也通过原门限。'
+            ? '相邻 ' + next.c + ' 并发档也通过预留前的门限。'
             : c.trend.length === 1
               ? '本组仅测一档，尚无相邻档位。'
               : '这是本组最高已测档，更高并发尚未验证。';
@@ -1759,7 +1975,7 @@ const scenarioSelection = (() => {
       return c.trendMixed
         ? '各档 G 随并发变化，仅供趋势参考。点击并发值核对原始记录。'
         : c.mixed
-          ? 'G 为前缀数量。点击并发值查看对应记录。'
+          ? '点击并发值查看实测记录。预留前按当前设置的时延门限判定，预留后按扣除余量的门限判定。'
           : '已测 ' +
             c.trend.length +
             ' 档 · ' +
@@ -1843,8 +2059,11 @@ const scenarioSelection = (() => {
         sampleOnly ? '采样条件' : '推荐规则',
         sampleOnly
           ? sampleHelp()
-          : intro('首选和备选均为优先验证方案。', '跨采样组只比较观察到的表现，不能单独归因于版本、路径或卡数。') +
-              '<h3>按需求选配置</h3><p>点击三级场景名称或初筛结果进入「方案对照」，查看首选、备选和排序依据。点选任一候选可查看该组实测。启用拐点规则后，可在详情内对照各策略的结果。</p><p>输入、输出、设计前缀和目标并发必须精确匹配。先应用资源及采样限制，再分别初筛，任何一项超限均不入选。原判定保留，按未四舍五入的数值重评，触及门限算通过。时延上限和最低输出吞吐可在全表设置修改。</p>' +
+          : intro(
+              '首选和备选均为优先验证方案。',
+              '跨采样组只比较观察到的表现，不能单独归因于版本、路径或卡数。'
+            ) +
+              '<h3>按需求选配置</h3><p>点击三级场景名称或初筛结果进入「方案对照」，查看首选、备选和排序依据。点选任一候选可查看该组实测。启用拐点规则后，可在详情内对照各策略的结果。</p><p>输入、输出、设计前缀和目标并发必须精确匹配。先应用资源及采样限制，再分别初筛，任何一项超限均不入选。按当前设置的门限和未经四舍五入的实测值判定，等于门限算通过。时延上限和最低输出吞吐可在全表设置修改。</p>' +
               kv([
                 [
                   '低时延',
@@ -1856,8 +2075,8 @@ const scenarioSelection = (() => {
               '<h3>哪些是不同方案</h3><p>合并所有通过项后，按模型、版本、路径、设备、卡数、PD、量化、并行等配置区分方案。同一配置跨组通过多次，保留排序最靠前的一条作代表，其他行只作证据。同组同配置有多条独立结果时标记待核对。</p><p>第 1 套为首选，其后依次为备选。达标组数和请求数不加分。指标相同按原行号稳定展示。选择明细只改变下方实测依据。一个配置在其他组未通过时，需关注采样敏感性。</p>' +
               sampleHelp() +
               kRuleHelp() +
-              '<h3>按资源查承载</h3><p>点击三级场景名称或初筛结果，在「承载核对」中查看低时延、高吞吐的实测结果和建议。点击对应行切换选档依据，点击「核对档位」查看各档实测。</p><p>先固定配置、负载、N/C 和请求速率。G 可选，变化时只计算实测达标档与趋势参考值。预留前后分别检查时延。低档未过而高档通过，暂停承载建议并提示复测。仅因最低输出不足的低档不触发时延复测。已核对同批次后，低时延取通过的最高实测并发，高吞吐取输出最高的通过点。</p><p>各档可追溯至 Run。测试批次或冻结配置未核验时仅供趋势参考，不推断连续承载。</p>' +
-              '<h3>使用边界</h3><p>分项 P90 通过不证明请求级联合达标。每名活跃用户仅一个在途请求时，人数乘同时请求占比向上取整为目标并发，反算向下取整。按资源查承载时，可在设置中启用「在线人数参考估算」，使用建议并发换算。仅供趋势参考的结果保留原提示，缺少建议并发时人数留空。场景描述只供检索。本地保存场景与本次条件，刷新后重新计算。游客仅限会话内查看。CSV 仅供授权范围使用。</p>',
+              '<h3>按资源查承载</h3><p>点击三级场景名称或初筛结果，在「承载核对」中查看低时延、高吞吐的实测结果和建议。点击对应行切换选档依据，点击「核对档位」查看各档实测。</p><p>先固定配置、负载、N/C 和请求速率。G 可选，变化时只计算实测达标档与趋势参考值。预留前后分别检查时延。低档未过而高档通过，暂停承载建议并提示复测。仅因最低输出不足的低档不触发时延复测。已核对同批次后，低时延取通过的最高实测并发，高吞吐取输出最高的通过点。</p><p>同一配置、负载、N/C 和请求速率下，不同导入批次的实测记录可以逐档判定，取预留前通过的最高实测并发。跨批次时不计算拐点、自动建议或在线人数。</p><h3>手动指定并发</h3><p>在「实测依据」点击「设为建议并发」，当前场景和性能目标将采用该档实测。上方 G 筛选不随操作改变。超限档须再次确认，指定后仍保留当前超限提示。点击「恢复自动推荐」后重新按现有规则计算，没有自动推荐值时显示「—」。点击「更新本行」保存当前工况下低时延和高吞吐的选择，点击「取消」则放弃本次修改。</p>' +
+              '<h3>使用边界</h3><p>分项 P90 通过不证明请求级联合达标。每名活跃用户仅一个在途请求时，人数乘同时请求占比向上取整为目标并发，反算向下取整。按资源查承载时，可在设置中启用「在线人数参考估算」，使用建议并发换算。仅供趋势参考的结果保留原提示，缺少建议并发时人数留空。场景描述只供检索。本机设置保存在当前浏览器，共享普通入口仅保存在当前标签页。游客只读。CSV 仅供授权范围使用。</p>',
         btn('source', '数据来源', 'plain') + btn('close', '知道了', 'primary')
       );
     }
@@ -1915,11 +2134,8 @@ const scenarioSelection = (() => {
         '</tbody></table></div>';
       t += kv([
         ['TTFT / TPOT 均值', number(seconds(r.avgF), 5) + ' s / ' + number(r.avgP, 5) + ' ms'],
-        ['原测试门限', number(r.goalF, 4) + ' s / ' + number(r.goalP, 4) + ' ms'],
-        ['原判定', r.status],
         ['当前时延余量', mode === 'supply' && s.reserve ? s.reserve + '% · 另用于建议档筛选' : '未额外预留'],
       ]);
-      if (ctx && changedGate(r, L)) t += intro('按当前门限重评', esc(changedGate(r, L)) + ' 原测试判定保留。');
       t +=
         '<h3>数据追溯</h3>' +
         kv([
@@ -1943,11 +2159,14 @@ const scenarioSelection = (() => {
           (ctx && currentScene
             ? btn(
                 mode === 'ask' ? 'toSupply' : 'toAsk',
-                mode === 'ask' ? '按此配置查承载' : '按此并发选配置',
-                'primary',
+                mode === 'ask' ? '按此配置查承载' : '按此并发选配置 ↗',
+                mode === 'ask' ? 'primary' : 'plain',
                 r.row,
                 'data-goal="' + goal + '"'
               )
+            : '') +
+          (mode === 'supply' && currentScene && ctx?.rows.includes(r) && goal === st().chartGoal
+            ? manualButton(r, ctx.chosen, ctx, true)
             : '')
       );
     }
@@ -2035,7 +2254,7 @@ const scenarioSelection = (() => {
             g: a.goal,
             L: a.L,
             n: intentName(a.goal),
-            state: esc(a.info),
+            state: esc((a.manual ? '手动指定 · ' : '') + a.info),
             hi: a.highest ? a.highest.c : '—',
             limit: '最高实测达标并发',
             ref: a.ref,
@@ -2055,8 +2274,6 @@ const scenarioSelection = (() => {
         prop('设备与部署', (r) => esc(hw(r))) +
         prop('P / D 卡数', (r) => (r.pc ? r.pc + ' / ' + r.dc : '混部')) +
         prop('建议并发', (r, a) => ((ask ? c.list.includes(r) : a.suggested) ? r.c : '—')) +
-        prop('原测试判定', (r) => esc(r.status)) +
-        prop('原测试时延上限', (r) => number(r.goalF, 4) + ' s / ' + number(r.goalP, 4) + ' ms') +
         prop('Run', (r) => esc(r.runId)) +
         line(arr[0].limit, (a) => a.hi) +
         (!ask && kneeOn(s) ? line('首次拐点候选区间', (a) => esc(spanText(a.scan))) : '') +
@@ -2163,7 +2380,7 @@ const scenarioSelection = (() => {
                   : a.held
                     ? '先核对拐点规则，保留门限通过点。'
                     : !a.pick
-                      ? '原门限存在通过档，预留后暂无通过档。建议补测更低并发。'
+                      ? '预留前有通过档，预留后暂无通过档。建议补测更低并发。'
                       : n && n.c > h.c + 1
                         ? '在 ' +
                           h.c +
@@ -2251,7 +2468,15 @@ const scenarioSelection = (() => {
             : c.pair.map((a) => [
                 a.suggested || a.observation,
                 a.goal,
-                a.pick ? '建议验证' : a.suggested ? '仅供趋势参考' : a.observation ? '实测参考' : '暂不推荐',
+                a.manual
+                  ? '手动指定'
+                  : a.pick
+                    ? '建议验证'
+                    : a.suggested
+                      ? '仅供趋势参考'
+                      : a.observation
+                        ? '实测参考'
+                        : '暂不推荐',
                 a.suggested?.c,
                 a.highest && a.highest.c,
                 a.info,
@@ -2303,10 +2528,9 @@ const scenarioSelection = (() => {
         '采样组',
         '采样范围',
         '组内排名',
-        '门限判断',
+        '当前门限判定',
         '达标记录',
         '达标配置',
-        '原判定',
         '排序规则',
         '最小相对余量 %',
       ];
@@ -2342,7 +2566,9 @@ const scenarioSelection = (() => {
               ? '客户输入'
               : online
                 ? '在线人数参考估算 · ' + online.scope + ' · ' + online.basis
-                : '无建议并发，未估算'
+                : choice
+                  ? '当前档位暂不估算人数'
+                  : '无建议并发，未估算'
             : '',
           share ? s.share + '%' : '',
           share ? (ask ? s.people : (online?.count ?? null)) : null,
@@ -2374,10 +2600,13 @@ const scenarioSelection = (() => {
           ask ? groupName(c, r) : '',
           ask ? conditionString(s) : '',
           ask && r ? groupOf(c, r).passed.indexOf(r) + 1 || null : '',
-          ask && r ? judgment(r, c) : '',
+          r
+            ? ask
+              ? judgment(r, c)
+              : c.check.issues.get(r) || status(r, limits(s, g)).reasons.join('、') || '通过'
+            : '',
           ask ? c.list.length + c.rejected.length : '',
           ask ? c.reps.length : '',
-          r ? r.status : '',
           ask ? orderText(s) : '',
           ask && r ? pctMargin(r, c.L) : null,
           ...auditValues(s, c, r, g, op),
@@ -2534,6 +2763,7 @@ const scenarioSelection = (() => {
           people: d.c * 5,
           preset: 'custom',
           sceneId: d.id,
+          chartTable: method === 'supply',
           goal,
           chartGoal: goal,
         },
@@ -2551,7 +2781,7 @@ const scenarioSelection = (() => {
         c = calculate(s),
         ask = s.mode === 'ask',
         a = c.chosen;
-      const reco = c.pick,
+      const reco = !ask && a.manual ? a.suggested : c.pick,
         target = ask ? c.target : null;
       let state = 'hit',
         reason = '通过初筛',
@@ -2582,6 +2812,9 @@ const scenarioSelection = (() => {
       } else if (!ask && !c.rows.length) {
         state = 'review';
         reason = '核对采样';
+      } else if (!ask && a.differentImports) {
+        state = a.highest ? 'review' : 'fail';
+        reason = a.highest ? '跨导入批次' : '未通过';
       } else if (!ask && c.mixed && !a.irregular && !a.invalid && a.observation) {
         state = 'review';
         reason = '仅供趋势参考';
@@ -2621,7 +2854,13 @@ const scenarioSelection = (() => {
         reason = '仅供趋势参考';
         kind = 'sand';
       }
-      if (state !== 'hit') kind = state === 'review' ? 'sand' : state === 'gap' ? 'muted' : 'no';
+      if (!ask && a.manual) {
+        state = a.risk ? 'review' : 'hit';
+        reason = a.risk || (a.trendOnly || a.invalid ? '仅供趋势参考' : '手动指定');
+        kind = a.risk ? 'no' : a.trendOnly || a.invalid ? 'sand' : 'teal';
+      }
+      if (state !== 'hit' && !a?.manual)
+        kind = state === 'review' ? 'sand' : state === 'gap' ? 'muted' : 'no';
       const point = reco;
       const n = ask ? target : reco ? reco.c : null;
       const online = onlineRef(s, a),
@@ -2797,9 +3036,10 @@ const scenarioSelection = (() => {
       return `<th scope="row" class="tier${kind}">${layerButton(is1 ? d.a : d.b, is1 ? d.A : d.B, true)}</th><td colspan="${(bookGoal() === 'both' ? 13 : 12) + Number(!boardAsk()) - kind}" class="shortsum">${btn('fold', '<span>' + esc(labels) + '</span><span>' + rows.filter((z) => (z.ask ? z.reco : z.c.chosen.suggested)).length + ' / ' + rows.length + ' 项有建议</span>', 'widefold', is1 ? d.a : d.b)}</td>`;
     }
 
-    // 同一个展示对象用于主表和客户 CSV。实测并发与建议档绑定，最高达标档见场景详情。
+    // 主表与场景表 CSV 共用逐行结果。建议档、展示指标对应的实测档和最高达标档可不同。
     function capacityNote(c) {
       const a = c.chosen;
+      if (a.differentImports) return '';
       if (!a.highest || a.suggested || a.irregular || !a.observation) return '';
       if (c.rows.length === 1) return '仅测一档';
       if (a.scan?.reason) return '拐点待核';
@@ -2874,8 +3114,8 @@ const scenarioSelection = (() => {
         device.join(' · ') || '—'
       );
       const highest = c.chosen?.highest?.c;
-      const note = ask ? '' : capacityNote(c);
-      const result = [x.reason];
+      const note = ask ? '' : c.chosen.manual && c.chosen.risk ? '请复核' : capacityNote(c);
+      const result = !ask && c.chosen.manual ? ['手动指定', c.chosen.info] : [x.reason];
       if (!ask) {
         rows.push(highest ?? '—', measured?.c ?? '—');
         if (!suggestion && c.rows.length && c.chosen.info) {
@@ -2884,7 +3124,6 @@ const scenarioSelection = (() => {
           else result.push(info);
         }
       }
-      if (oldFail(measured)) result.push('原测试超限');
       rows.push(result.join(' · '));
       return { shown, sub, load, prefix, model, device, numbers, measured, suggestion, candidate, evidence, rows, highest, note };
     }
@@ -2921,18 +3160,21 @@ const scenarioSelection = (() => {
         : c.chosen.info;
       const label = ask
         ? '目标并发请求数'
-        : v.suggestion
-          ? (c.chosen.trendOnly ? '建议并发仅供趋势参考' : '建议验证该档') +
-            ' · ' +
-            (q.online ? q.online.detail + ' ' : '') +
-            v.evidence
-          : '暂无建议并发，点击场景查看档位和依据';
-      const num = `<td class="bnum ${v.shown === '—' ? 'r8empty' : ''}" title="${esc(label)}">${v.shown}${v.sub ? '<small class="' + (q.online ? 'estCount' : '') + '">' + esc(v.sub) + '</small>' : ''}</td>`;
-      const result = ask && reco
-        ? resultLabel(c, reason, kind)
-        : v.note
-          ? '<span class="opener">' + tag(reason, kind) + '<small>' + esc(v.note) + '</small></span>'
-          : tag(reason, kind);
+        : c.chosen.manual
+          ? '手动指定 · ' + c.chosen.info + ' · ' + v.evidence
+          : v.suggestion
+            ? (c.chosen.trendOnly ? '建议并发仅供趋势参考' : '建议验证该档') +
+              ' · ' +
+              (q.online ? q.online.detail + ' ' : '') +
+              v.evidence
+            : '暂无建议并发，点击场景查看档位和依据';
+      const num = `<td class="bnum ${v.shown === '—' ? 'r8empty' : ''}" title="${esc(label)}">${v.shown}${!ask && c.chosen.manual ? '<small class="manualFlag">手动指定</small>' : ''}${v.sub ? '<small class="' + (q.online ? 'estCount' : '') + '">' + esc(v.sub) + '</small>' : ''}</td>`;
+      const result =
+        ask && reco
+          ? resultLabel(c, reason, kind)
+          : v.note
+            ? '<span class="opener">' + tag(reason, kind) + '<small>' + esc(v.note) + '</small></span>'
+            : tag(reason, kind);
       return (
         fixed +
         (two ? '<td class="glabel">' + tag(intentName(goal), goal === 'fast' ? 'teal' : 'blue') + '</td>' : '') +
@@ -3264,11 +3506,12 @@ const scenarioSelection = (() => {
           if (
             Object.keys(book.adjustments).length ||
             Object.keys(book.picks).length ||
+            manualSaved.size ||
             JSON.stringify(book.policy) !== JSON.stringify(baseFilters())
           )
             openD(
               '重置业务场景表',
-              '<p>将重置客户限制、时延门限、拐点规则、预留比例、负载调整、采样选择和全表筛选。自定义场景和已编辑的描述会保留。</p>',
+              '<p>将重置客户限制、时延门限、拐点规则、预留比例、负载调整、采样选择、手动指定的建议并发和全表筛选。自定义场景和已编辑的描述会保留。</p>',
               btn('close', '取消', 'plain') + btn('confirmReset', '恢复默认', 'primary')
             );
           else resetBoard();
@@ -3295,6 +3538,8 @@ const scenarioSelection = (() => {
       }
     }
     function resetBoard() {
+      manualSaved.clear();
+      manualDraft.clear();
       const method = book.method;
       book = blankBook();
       book.method = method;
@@ -3318,6 +3563,7 @@ const scenarioSelection = (() => {
     }
 
     function openScene(id, g, seed) {
+      manualDraft.clear();
       const d = findScene(id);
       if (!d || !isLive() || !configs.length) return;
       if ($('work').hidden) returnFocus = root.activeElement;
@@ -3343,6 +3589,7 @@ const scenarioSelection = (() => {
       $('desk').focus();
     }
     function closeScene() {
+      manualDraft.clear();
       closeD();
       $('work').hidden = true;
       workspace.classList.remove('working');
@@ -3353,6 +3600,7 @@ const scenarioSelection = (() => {
       returnFocus = null;
     }
     function resetScene() {
+      manualDraft.clear();
       const d = currentScene,
         s = st(),
         fresh = defaultFor(d, s.mode, s.mode === 'ask' ? s.goal : s.chartGoal);
@@ -3376,7 +3624,15 @@ const scenarioSelection = (() => {
     function saveScene() {
       const s = st(),
         d = currentScene;
-      if (!ctx || validate(s)) return;
+      if (!ctx || !d || guest || validate(s) || !isLive() || !lcFresh()) return;
+      if (s.mode === 'supply')
+        for (const a of ctx.pair) {
+          const key = manualKey(s, ctx, a.goal);
+          if (!manualDraft.has(key)) continue;
+          const value = manualDraft.get(key);
+          if (value) manualSaved.set(key, value);
+          else manualSaved.delete(key);
+        }
       const raw = { ...(book.adjustments[d.id] || {}) };
       applyKeys(raw, s, ['i', 'o', 'p']);
       if (s.mode === 'ask') {
@@ -3470,14 +3726,16 @@ const scenarioSelection = (() => {
       $('tools').innerHTML =
         btn('export', ico('download', 14) + '导出明细', 'plain') +
         btn('deskClose', '取消', 'plain') +
-        btn('deskApply', switching ? '切换并应用' : '更新本行', 'primary');
+        btn('deskApply', sceneApplyLabel(), 'primary');
       $('applyhint').textContent = guest
         ? '游客模式仅供查看，本行临时筛选不会保存。'
         : switching
           ? ask
             ? '切回按需求选配置，应用本行并发和负载。'
             : '按此配置查询全表承载，同时应用本行负载。'
-          : '仅更新本行的负载与采样条件。' + localMsg() + '。';
+          : (ask ? '仅更新本行的负载与采样条件。' : '点击「更新本行」保存负载、采样条件及并发选择。') +
+            localMsg() +
+            '。';
     }
     function queryForm() {
       const s = st(),
@@ -3676,6 +3934,7 @@ const scenarioSelection = (() => {
         notes: overrides,
         adjustments: book.adjustments,
         picks: book.picks,
+        manual: Object.fromEntries(manualSaved),
       };
     }
     // Older preferences may contain a blank or stale concurrency from the hidden input.
@@ -3693,7 +3952,29 @@ const scenarioSelection = (() => {
       rebuildTasks(clean ? state.custom : [initialScenario], (clean && state.notes) || {});
       book.adjustments = {};
       book.picks = {};
+      manualSaved.clear();
+      manualDraft.clear();
       if (!clean) return;
+      const setups = new Set(configs.map(setup));
+      for (const [key, choice] of Object.entries(state.manual || {})) {
+        // Older preferences have no overrides. Discard invalid entries independently.
+        let parts;
+        try {
+          parts = JSON.parse(key);
+        } catch {
+          continue;
+        }
+        if (!Array.isArray(parts) || parts.length !== 8 || !findScene(parts[0])) continue;
+        if (
+          !Number.isSafeInteger(choice?.c) ||
+          choice.c < 1 ||
+          !Number.isSafeInteger(choice.g) ||
+          choice.g < 0
+        )
+          continue;
+        if (!['fast', 'bulk'].includes(parts[7]) || !setups.has(parts[1])) continue;
+        manualSaved.set(key, { c: choice.c, g: choice.g });
+      }
       const q = state.policy,
         conf = configs.findIndex((r) => setup(r) === q.configKey);
       book.policy = { ...baseFilters(), ...q, conf };
@@ -4420,7 +4701,7 @@ const scenarioSelection = (() => {
         return;
       }
       const trial = { ...current.s, ...k },
-        data = calculate(trial);
+        data = automaticResult(trial);
       const scan = boardAsk() ? kScanFor(trial, data, data.focus, trial.goal) : data.chosen?.scan;
       tryEl.textContent =
         current.d.name +
@@ -4453,6 +4734,7 @@ const scenarioSelection = (() => {
             : '未触发';
     }
     function scopeNote(a) {
+      if (a.differentImports) return a.info + '。';
       if (a.invalid) return a.invalid + '。暂不合并这些记录。';
       if (a.problem) return reverseText(a);
       if (a.scan?.reason) return a.scan.reason + '。';
@@ -4464,7 +4746,10 @@ const scenarioSelection = (() => {
       return '同批次实测，仅判断已有档位。';
     }
     function headline(c, s) {
+      if (c.chosen.manual) return '';
       const a = c.chosen;
+      // The capacity table already explains the import mismatch in its 依据 column.
+      if (a.differentImports && a.info === a.invalid) return '';
       if (a.invalid) return intro('实测记录需核对', a.invalid + '。请查看下方原始记录。', 'warn');
       if (a.problem) return intro('低并发超限后重新达标', reverseText(a), 'warn');
       if (c.mixed)
@@ -4495,7 +4780,8 @@ const scenarioSelection = (() => {
     function gapText(a) {
       const h = a.highest,
         n = a.next;
-      if (a.invalid) return a.invalid + '。';
+      if (!a.eligiblePoints) return a.invalid + '。';
+      if (a.differentImports && !h) return '本次门限下没有达标的实测档。';
       if (!h) return failReason(a.scan?.rows || [], a.L) + '。';
       const f =
         n && n.f > a.L.f
@@ -4599,7 +4885,7 @@ const scenarioSelection = (() => {
         if (c.excluded?.has(f) && meet(f, c.L)) text += ' 严格模式下仅保留实测，不纳入推荐。';
         else if (c.list.includes(f) && state === 'risk') text += ' 该配置排在拐点前的达标项之后。';
         else if (c.list.includes(f) && t.trendOnly) text += ' 仅作初筛，建议复核同批次记录。';
-      } else if (a.fallback) text += ' 暂保留原门限下的候选供复测。';
+      } else if (a.fallback) text += ' 暂保留符合当前门限的候选供复测。';
       const intervals = t.spans.length
         ? `<details class="r7spans"><summary>查看 ${t.spans.length} 个相邻区间${t.first ? ' · ' + t.spans.filter((v) => v.flags.length).length + ' 个触发规则' : ''}</summary>${kTable(t, s, ask ? f.c : null)}${z ? '<div class="kMsg kTail">' + esc(kTest(t)) + '</div>' : ''}</details>`
         : '';
@@ -4607,7 +4893,8 @@ const scenarioSelection = (() => {
         const reasons = [];
         if (z.yieldFlag) reasons.push('并发增长收益率为 ' + kPercent(z.gain) + '，低于 ' + s.kGain + '%');
         if (z.delayFlag) reasons.push('TTFT P90 增长 ' + kPercent(z.delay) + '，超过 ' + s.kDelay + '%');
-        const high = a.highest && a.highest.c > a.suggested.c ? a.highest.c + ' 并发满足原时延门限。' : '';
+        const high =
+          a.highest && a.highest.c > a.suggested.c ? a.highest.c + ' 并发满足预留前的时延门限。' : '';
         const reason = '并发从 ' + z.x + ' 增至 ' + z.y + ' 时，' + reasons.join('。') + '。';
         const why = high + reason + '按当前策略，建议先验证 ' + a.suggested.c + ' 并发。';
         const detail = intervals.replace(
@@ -4625,7 +4912,7 @@ const scenarioSelection = (() => {
           '</div>'
         );
       }
-      return `<section class="${ask ? 'panel ' : ''}kEvidence r7audit">${auditHead}<div class="r7explain"><p>${esc(text)} ${unlock ? link('lockG', '查看全部 G', '*') : ''}</p>${ask ? (boundary ? '<p>' + esc(boundary) + '</p>' : '') : a.invalid ? '' : '<p>' + esc(gapText(a) + refReason(a)) + '</p>'}</div>${ask ? '' : onlineLine(s, a)}${intervals}</section>`;
+      return `<section class="${ask ? 'panel ' : ''}kEvidence r7audit">${auditHead}<div class="r7explain"><p>${esc(text)} ${unlock ? link('lockG', '查看全部 G', '*') : ''}</p>${ask ? (boundary ? '<p>' + esc(boundary) + '</p>' : '') : !a.eligiblePoints ? '' : '<p>' + esc(gapText(a) + refReason(a)) + '</p>'}</div>${ask ? '' : onlineLine(s, a)}${intervals}</section>`;
     }
 
     function kRuleHelp() {
@@ -4639,7 +4926,7 @@ const scenarioSelection = (() => {
           ['严格限制在拐点前', '首次触发区间的上端及更高档位保留实测并停止推荐。拐点待核时也暂缓推荐。'],
           [
             '建议并发',
-            '用于安排下一次验证。启用拐点规则后，在预留后达标且不超过首次候选区间起点的实测档中，低时延取并发最高档，高吞吐取输出最高档。未触发时按原目标选档。G 随并发变化或批次未核验时，建议值仅供趋势参考。单档不足以计算拐点。',
+            '用于安排下一次验证。启用拐点规则后，在预留后达标且不超过首次候选区间起点的实测档中，低时延取并发最高档，高吞吐取输出最高档。未触发时按当前性能目标选档。G 随并发变化或批次未核验时，建议值仅供趋势参考。单档不足以计算拐点。',
           ],
         ]) +
         '<p>单档、指标缺失、增幅起点为零或指标口径不同会提示具体原因。同来源基线可核对趋势，批次未核验或 G 变化时，建议并发仅供趋势参考。主动启用「在线人数参考估算」后，可按同时请求占比换算人数，不能据此确认持续承载能力。相邻实测档之间的真实转折位置仍需补测。</p>'
@@ -4719,7 +5006,7 @@ const scenarioSelection = (() => {
       '拐点规则来源',
       '拐点逐区间核对',
       '拐点补测建议',
-      '按原门限通过记录数',
+      '按当前门限通过记录数',
       '拐点受限记录',
       '趋势使用边界',
       '趋势依据或待核原因',
@@ -4809,9 +5096,6 @@ const scenarioSelection = (() => {
       '预留后TPOT上限(ms)',
       '预留后通过点',
       '建议限制原因',
-      '原测试TTFT上限(s)',
-      '原测试TPOT上限(ms)',
-      '原判定与本次判定',
       '同配置未通过或待核记录',
       '基线记录引用',
       'Run 标识',
@@ -4847,24 +5131,7 @@ const scenarioSelection = (() => {
       );
     }
     function proofList(rows) {
-      return rows
-        .map(
-          (r) =>
-            '第 ' +
-            r.row +
-            ' 行 · ' +
-            localRef(r) +
-            ' · ' +
-            sampleText(r) +
-            ' · 原 ' +
-            (r.status || '待核') +
-            '（' +
-            (r.goalF ?? '—') +
-            ' s / ' +
-            (r.goalP ?? '—') +
-            ' ms）'
-        )
-        .join(' | ');
+      return rows.map((r) => '第 ' + r.row + ' 行 · ' + localRef(r) + ' · ' + sampleText(r)).join(' | ');
     }
     function auditValues(s, c, r, goal, label) {
       const ask = s.mode === 'ask',
@@ -4886,7 +5153,7 @@ const scenarioSelection = (() => {
         users: ask && s.byUsers ? s.people : null,
         share: s.share,
       };
-      const eligiblePoints = !ask && !a.invalid;
+      const eligiblePoints = !ask && a.eligiblePoints;
       return [
         ...applied,
         s.min,
@@ -4904,9 +5171,6 @@ const scenarioSelection = (() => {
               ? diagnosis(s, c)
               : label
           : a.info,
-        r?.goalF,
-        r?.goalP,
-        r ? (r.status || '待核') + ' / 本次 ' + (ask ? judgment(r, c) : label) : label,
         warn.map((x) => '第 ' + x.row + ' 行 · ' + sampleText(x) + ' · ' + judgment(x, c)).join(' | '),
         r ? localRef(r) : '',
         r?.runId || '未提供',
@@ -4915,7 +5179,9 @@ const scenarioSelection = (() => {
           : a.batch === 'verified'
             ? '已核验'
             : a.batch === 'split'
-              ? '批次不一致'
+              ? a.differentImports
+                ? '导入批次不同'
+                : '批次不一致'
               : '批次待核',
         DATA_ID,
         RULE_ID,
@@ -4935,12 +5201,6 @@ const scenarioSelection = (() => {
                   localRef(p) +
                   ' · C ' +
                   p.c +
-                  ' · 原测试 ' +
-                  (p.goalF ?? '—') +
-                  ' s / ' +
-                  (p.goalP ?? '—') +
-                  ' ms ' +
-                  (p.status || '待核') +
                   ' · 实测 ' +
                   (seconds(p.f) ?? '—') +
                   ' s / ' +
@@ -5210,6 +5470,9 @@ const scenarioSelection = (() => {
           'addScene',
           'manageTask',
           'deskApply',
+          'manualChoose',
+          'manualConfirm',
+          'manualAuto',
           'applySettings',
           'settings',
           'applyRef',
@@ -5250,6 +5513,13 @@ const scenarioSelection = (() => {
 
       if (choiceActions(a, v) || managerClick(a, v) || boardClick(a, v, g) !== false) return;
       switch (a) {
+        case 'manualChoose':
+        case 'manualConfirm':
+          applyManual(v, a === 'manualConfirm');
+          return;
+        case 'manualAuto':
+          applyManual(null);
+          return;
         case 'close':
           closeD();
           return;
@@ -5375,7 +5645,7 @@ const scenarioSelection = (() => {
           ' ' +
           metrics[k][1] +
           '　·　' +
-          (meet(r, ctx.L) ? '通过原门限' : status(r, ctx.L).reasons.join('、')) +
+          (meet(r, ctx.L) ? '通过当前门限' : status(r, ctx.L).reasons.join('、')) +
           '　·　' +
           r.n +
           ' 个请求'

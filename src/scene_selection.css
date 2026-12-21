@@ -654,7 +654,7 @@ select.compact {
 }
 .grid .num,
 .demand th:nth-child(n + 3):nth-last-child(n + 3),
-.levels th:nth-child(n + 3):nth-last-child(n + 3),
+.levels th:nth-child(n + 3):nth-last-child(n + 3):not(.batchSource),
 .detail th:not(:first-child) {
   text-align: right;
 }
@@ -4023,24 +4023,9 @@ select.compact {
   }
 }
 
-.reeval {
-  font-size: 12px;
-  color: #486475;
-  border-bottom: 1px solid #e2edf2;
-  background: #f6fafb;
-  padding: 9px 16px;
-  line-height: 19px;
-}
-.reeval b {
-  font-weight: 600;
-  color: #0b6869;
-}
 @media (max-width: 580px) {
   .decMeta {
     font-size: 10.5px;
-  }
-  .reeval {
-    padding: 8px 11px;
   }
 }
 
@@ -4166,18 +4151,6 @@ select.compact {
 }
 .pagehead h1 {
   font-weight: 700;
-}
-.past5,
-.opener small.past5 {
-  color: #98500b;
-  font-size: 11.5px;
-  font-weight: 500;
-}
-.decLine .past5 {
-  padding: 1px 5px;
-  background: #fff3df;
-  border-radius: 4px;
-  white-space: nowrap;
 }
 .openCase .opener {
   line-height: 1.3;
@@ -4325,9 +4298,6 @@ select.compact {
   }
   .decLine strong {
     font-size: 13px;
-  }
-  .decLine .past5 {
-    font-size: 10px;
   }
   .decLine .decHW {
     font-size: 11px;
@@ -5410,4 +5380,188 @@ select.compact {
 #notice {
   color: #975012;
   padding: 6px 14px;
+}
+
+#work .manualFlag,
+.big td.bnum .manualFlag {
+  display: block;
+  color: var(--accent);
+  font-weight: 500;
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+#evidence .manualAction {
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 1px 3px;
+}
+.manualChosen {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-weight: 650;
+  font-size: 12px;
+  color: #006e76;
+  white-space: nowrap;
+}
+#evidence .r5Levels tr.manualPicked td {
+  background: #def4f2;
+  color: #075165;
+}
+#evidence .r5Levels tr.manualPicked td:first-child {
+  box-shadow: inset 3px 0 0 #00838f;
+}
+.manualPending {
+  color: var(--muted);
+}
+.manualWarn,
+#work .manualWarn {
+  color: #b63421;
+}
+#work .manualRestore {
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 12px;
+  padding: 5px 10px;
+  min-height: 28px;
+  white-space: nowrap;
+}
+#work .manualNote {
+  padding-block: 9px;
+}
+.manualValue {
+  font-size: 26px;
+  font-weight: 750;
+  color: #007782;
+  margin: 8px 0;
+}
+.manualValue small {
+  font-size: 12px;
+  font-weight: 500;
+  color: #62798d;
+}
+.manualKv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #50657a;
+}
+.manualKv b {
+  color: #19374a;
+  text-align: right;
+  font-weight: 600;
+}
+.manualConfirm {
+  margin-top: 20px;
+  gap: 15px;
+  font-size: 14px;
+}
+#work .manualSummary p {
+  margin: 10px 0 0;
+}
+#work .manualSummary {
+  padding: 16px;
+}
+#work #evidence .levels .grid th,
+#work #evidence .levels .grid td {
+  padding: 7px 5px;
+  white-space: nowrap;
+}
+#work #evidence .levels .grid td:nth-child(3) {
+  font-size: 11.5px;
+}
+#work #evidence .levels .grid {
+  min-width: 724px;
+}
+#work #checkDemand ~ #evidence .levels .grid {
+  min-width: 595px;
+}
+#work #checkDemand ~ #evidence .levels .grid td:nth-child(3) {
+  font-size: 12px;
+}
+#work #checkDemand ~ #evidence .levels .grid :is(th, td):nth-last-child(2) {
+  text-align: center;
+}
+#work #evidence .levels .grid td:last-child,
+#work #evidence .levels .grid th:last-child {
+  text-align: center;
+}
+#work #evidence .levels {
+  scrollbar-color: #b5c8d2 #f3f7fa;
+  scrollbar-width: thin;
+}
+#work #evidence:has(.batchSource) .split {
+  grid-template-columns: minmax(0, 1fr) 278px;
+}
+#work #evidence:has(.batchSource) .plot {
+  padding-inline: 12px;
+}
+@media (max-width: 1110px) {
+  #work #evidence:has(.batchSource) .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #work #evidence .insight {
+    padding: 12px 16px;
+  }
+}
+@media (max-width: 780px) {
+  #work #evidence .levels .grid td:last-child,
+  #work #evidence .levels .grid th:last-child {
+    position: sticky;
+    right: 0;
+    background: #f3f9fa;
+    box-shadow: -1px 0 0 #dce6ea;
+  }
+  #work #evidence .levels .grid th:last-child {
+    z-index: 4;
+  }
+}
+
+#work #evidence:has(.batchSource) .levels .grid :is(th, td):nth-last-child(-n + 3) {
+  text-align: center;
+}
+#work #evidence:has(.batchSource) .levels .grid th:nth-last-child(-n + 3) {
+  min-width: 54px;
+}
+#work #evidence .levels .grid [tabindex='-1']:focus {
+  outline: none;
+}
+#work #evidence .manualPicked td.over,
+#work #evidence .manualPicked td.red {
+  color: #af3223;
+}
+#work #evidence .levels .grid .manualAction:hover {
+  color: #00505a;
+  text-decoration: underline;
+}
+#work #checkCapacity .manualNumber.manualWarn {
+  color: #b53420;
+}
+#work #evidence .levels .grid th {
+  background: #f4f7fa;
+}
+
+#work #evidence .levels .r5Levels {
+  scroll-margin-top: 49px;
+}
+#work #evidence .levels tbody button {
+  scroll-margin-top: 54px;
+}
+@media (max-width: 800px) {
+  #work #evidence .levels .grid tr > :first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: #f4f8fa;
+    box-shadow: 1px 0 0 #dce6ea;
+  }
+  #work #evidence .levels .grid thead tr > :first-child {
+    z-index: 5;
+  }
+  #work #evidence .levels .grid tr.manualPicked td:is(:first-child, :last-child) {
+    background: #def4f2;
+  }
 }

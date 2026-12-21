@@ -86,6 +86,8 @@ def verify_rules(page):
         const only = rules.calculate({...settings,g:'32'}).chosen;
         const lock = rules.calculate({...settings,kMode:'strict'}).chosen;
         return {
+            currentOnly:rows.every(x=>!('status' in x || 'goalF' in x || 'goalP' in x)) &&
+                ask([r,{...r,status:'P90超限',goalF:1,goalP:1}]) === 'PICK',
             published:rows.length, original:ask(rows), mixed:rows.filter(x=>x.deploy==='PD混部' &&
                 !rules.facts.issues.has(x)).length,
             conflicts:[changed({f:null}),changed({g:null}),changed({rate:null}),changed({p:null}),
@@ -104,6 +106,7 @@ def verify_rules(page):
         }
     }""")
     assert checks == {
+        "currentOnly": True,
         "published": 13,
         "original": "PICK",
         "mixed": 1,
@@ -258,6 +261,213 @@ def verify_book(page):
     )
 
 
+def verify_current_limits_and_manual(browser, db, errors):
+    """Exercise the actual cards, saved preferences and CSV on both sides of a gate."""
+    with browser.new_page(viewport={"width": 1395, "height": 974}) as page:
+        page.on("pageerror", lambda exc: errors.append(exc))
+        page.set_default_timeout(5000)
+        page.add_init_script(
+            f"localStorage.setItem({json.dumps(STORAGE)}, {json.dumps(json.dumps(db))})"
+        )
+        page.goto((ROOT / "dist/index.html").as_uri() + "?view=scenarioSelection")
+        loc = page.locator
+
+        def control(action, scope="", item=None):
+            selector = f'{scope} [data-act="{action}"]'
+            if item:
+                selector += f'[data-id="{item}"]'
+            return loc(selector).first
+
+        def gate(value):
+            field = loc('#bFilter [data-gate="bulkF"]')
+            field.fill(str(value))
+            field.press("Tab")
+
+        def export(action="export", scope="#workspace #tools"):
+            with page.expect_download() as event:
+                control(action, scope).click()
+            with event.value.path().open(encoding="utf-8-sig", newline="") as src:
+                rows = list(csv.DictReader(src))
+            assert rows and all(None not in row and None not in row.values() for row in rows)
+            assert not any(word in str(rows) for word in ("原测试", "原门限", "原判定"))
+            return rows
+
+        def repair():
+            control("scene", "#matrix .tier3", "repair").click()
+
+        def close():
+            page.keyboard.press("Escape")
+
+        def choose(c):
+            loc(f'#evidence [aria-label="将 {c} 设为建议并发"]').click()
+
+        control("bGoal", "#bFilter", "bulk").click()
+        gate(20)
+        control("scene", "#matrix .tier3", "repo").click()
+        assert "3 套达标配置" in loc("#checkDemand").inner_text()
+        assert not loc(".past5").count() and "原测试" not in loc("#work").inner_text()
+        control("row", "#checkDemand .newRank").click()
+        assert "当前门限" in loc("#workspace #drawerbody").inner_text()
+        assert "原测试" not in loc("#workspace #drawerbody").inner_text()
+        close()
+        assert all("超" not in r["当前门限判定"] for r in export())
+        close()
+        gate(1.5)
+        control("scene", "#matrix .tier3", "repo").click()
+        assert all("首字超" in r["当前门限判定"] for r in export())
+        close()
+        gate(5)
+        control("bookMode", item="supply").click()
+        loc("#bConf").select_option(label=next(v for v in loc("#bConf option").all_inner_texts() if "模型甲" in v))
+        control("bGoal", "#bFilter", "bulk").click()
+        control("settings", "#bFilter").click()
+        loc("#zgainOn").check()
+        loc("#zkGain").fill("50")
+        loc("#zestimate").check()
+        control("applySettings", "#workspace #drawerfoot").click()
+        row = loc('#matrix .sceneLine[data-scene="repair"]')
+        cap = loc("#checkCapacity")
+        advice = cap.locator(".r7advice")
+        assert "80" in row.locator(".bnum").inner_text()
+        repair()
+        assert "只看此 G" not in loc("#evidence").inner_text()
+        choose(64)
+        assert "64" in advice.last.inner_text() and "手动指定" not in advice.first.inner_text()
+        assert cap.locator("#g").input_value() == "*"
+        cap.locator("#g").select_option("32")
+        assert "手动指定" not in cap.inner_text()
+        cap.locator("#g").select_option("*")
+        assert "64" in advice.last.inner_text()
+        control("deskClose", "#tools").click()
+        assert "手动指定" not in row.inner_text()
+        repair()
+        control("row", "#evidence .r5Levels").click()
+        assert control("toAsk", "#workspace #drawerfoot").is_visible()
+        control("manualChoose", "#workspace #drawerfoot").click()
+        assert cap.is_visible() and "手动指定" in advice.last.inner_text()
+        choose(64)
+        exported = export()[1]
+        assert exported["建议并发"] == exported["实测并发"] == "64"
+        assert exported["选型意见"] == "手动指定" and exported["最高实测达标并发"] == "96"
+        control("deskApply", "#tools").click()
+        page.reload()
+        assert "手动指定" in row.inner_text() and "约 320 人" in row.inner_text()
+        assert row.locator(".bpeak").inner_text() == "96"
+        saved = page.evaluate("""() => JSON.parse(localStorage.getItem(
+            Object.keys(localStorage).find(k => k.startsWith('performanceLAB.scene.'))))""")
+        assert list(saved["manual"].values()) == [{"c": 64, "g": 64}]
+        assert "RUN-" not in str(saved) and "QA-private" not in str(saved)
+        item = next(r for r in export("exportBook", "#boardtools") if "跨文件修复" in r.values())
+        assert item["指标对应并发"] == "64" and "手动指定" in item["初筛结果"]
+        gate(1.5)
+        assert "首字超限" in row.inner_text() and "约 320" not in row.inner_text()
+        repair()
+        choose(96)
+        assert "首字超限" in loc("#workspace #drawerbody").inner_text()
+        close()
+        assert "64" in advice.last.inner_text()
+        choose(96)
+        control("manualConfirm", "#workspace #drawerfoot").click()
+        assert "96" in advice.last.inner_text() and "首字超限" in cap.inner_text()
+        assert export()[1]["当前门限判定"] == "首字超限"
+        close()
+        gate(5)
+        repair()
+        control("manualAuto", "#checkCapacity").click()
+        assert advice.last.inner_text() == "80"
+        control("deskApply", "#tools").click()
+        page.reload()
+        assert "手动指定" not in row.inner_text() and "约 400 人" in row.inner_text()
+    print("PASS current gates only, manual levels, isolation, cancel, persistence, risks, CSV and automatic restore")
+
+
+def verify_import_evidence(browser, db):
+    """Keep level verdicts across imports without extrapolating a trend or recommendation."""
+    records = json.loads(json.dumps(db))
+    suite = records["suites"][0]["id"]
+    ids = ["QA-import-A", "QA-import-B"]
+    records["imports"] = [{"id": name, "suiteId": suite} for name in ids]
+    for run in records["results"]:
+        if run["suiteId"] == suite:
+            run["importId"] = ids[int(run["id"] == "RUN-96")]
+            if run["id"] == "RUN-8":
+                run["importId"] = "unmatched"
+    with browser.new_page(viewport={"width": 1448, "height": 974}) as page:
+        page.set_default_timeout(5000)
+        page.add_init_script(
+            f"localStorage.setItem({json.dumps(STORAGE)}, {json.dumps(json.dumps(records))})"
+        )
+        page.goto((ROOT / "dist/index.html").as_uri() + "?view=scenarioSelection")
+        loc = page.locator
+        loc('[data-act="bookMode"][data-id="supply"]').first.click()
+        loc("#bConf").select_option(label=next(v for v in loc("#bConf option").all_inner_texts() if "模型甲" in v))
+        loc('#bFilter [data-act="bGoal"][data-id="bulk"]').click()
+        loc('#matrix .tier3 [data-id="repair"]').first.click()
+        cap = loc("#checkCapacity")
+        table = loc("#evidence .r5Levels")
+        assert "导入批次不同" in cap.locator(".r5Cap").inner_text()
+        assert not cap.locator(".intro.warn").count()
+        assert cap.locator(".r5Cap tbody td:nth-child(2)").all_inner_texts() == ["96", "96"]
+        assert cap.locator(".r5Cap tr.activeRow td").nth(3).inner_text() == "8、16、24、32、48、64、80、96"
+        assert loc('#matrix .sceneLine[data-scene="repair"] .bpeak').first.inner_text() == "96"
+        with page.expect_download() as event:
+            loc('#workspace #tools [data-act="export"]').click()
+        with event.value.path().open(encoding="utf-8-sig", newline="") as src:
+            detail = list(csv.DictReader(src))
+        assert len(detail) == 2 and all(row["最高实测达标并发"] == "96" for row in detail)
+        assert all(row["预留后通过点"].endswith("、96") and not row["建议并发"] for row in detail)
+        assert set(cap.locator(".r7advice").all_inner_texts()) == {"—"}
+        assert table.locator("th").nth(2).inner_text() == "测试批次"
+        batches = table.locator("tbody td:nth-child(3)").all_inner_texts()
+        assert batches[0] == "—" and len(set(batches[1:-1])) == 1 and batches[1] != batches[-1]
+        assert all("待核" in value and "导入" in value for value in batches[1:])
+        assert "QA-import" not in table.inner_html() and "QA-private" not in table.inner_html()
+        cap.locator("#g").select_option("96")
+        assert table.locator("tbody td:nth-child(3)").all_inner_texts() == [batches[-1]]
+        assert "导入批次不同" not in cap.inner_text()
+        cap.locator("#g").select_option("*")
+        assert table.locator("tbody tr").count() == 8
+        table.locator('[aria-label="将 80 设为建议并发"]').click()
+        assert "80" in cap.locator(".r7advice").last.inner_text() and "跨导入批次" in cap.inner_text()
+        assert cap.locator(".r5Cap tbody td:nth-child(2)").all_inner_texts() == ["96", "96"]
+        cap.locator('[data-act="manualAuto"]').click()
+        assert set(cap.locator(".r7advice").all_inner_texts()) == {"—"}
+        # A new import may belong to a new suite. The deployment, load and N/C must still match.
+        audit = page.evaluate("""() => {
+          const seed = sceneBaselineRows().find(r => r.runId === 'RUN-16');
+          const data = [[16, 3500, 19], [24, 4500, 21], [176, 14000, 28],
+                        [192, 18000, 28], [208, 44000, 27]].map(([c, f, t], index) => ({
+            ...seed, row:index+1, runId:'TEST-'+c, c, n:c*10, g:c, f, t, out:c*10,
+            batchId:c<100?'first':'second', frozenId:c<100?'s1':'s2', file:c<100?'a':'b'
+          }));
+          const run = (rows, settings={}) => {
+            const z = createSceneRules(rows);
+            const s = {...z.base('supply'), conf:z.ident(rows[0]), i:65536, p:.6,
+              chartGoal:'bulk', fastF:20, bulkF:20, estimate:true, gainOn:true, ...settings};
+            const {chosen:a, pair} = z.calculate(s);
+            return [pair[0].highest?.c ?? null, a.highest?.c ?? null, a.usable.at(-1)?.c ?? null,
+              !!(a.suggested || a.pick || z.onlineRef(s,a) || a.scan?.first || a.scan?.spans.length)];
+          };
+          const edit = fields => data.map(r=>r.c===192 ? {...r,...fields} : r);
+          return {
+            reversed:run([...data].reverse()),
+            reserve:run(data,{reserve:20}),
+            noPass:run(data,{min:99999}),
+            separate:['n','rate','i','quant'].map((key,i)=>run(edit({[key]:[192*4,1,16384,'W4A8'][i]}))[1]),
+            bad:[run(edit({f:null})),run(edit({configConflict:true})),
+                 run([...data,{...data[3],runId:'dup'}])].every(x=>x[1]===null)
+          };
+        }""")
+        assert audit == {
+            "reversed": [16, 192, 192, False],
+            "reserve": [16, 192, 176, False],
+            "noPass": [None, None, None, False],
+            "separate": [176] * 4,
+            "bad": True,
+        }, audit
+    print("PASS cross-import levels, reserves, CSV, eligibility, G filters and no cross-import recommendation")
+
+
 def verify_people_restore(page):
     """Changing the demand unit must not persist the discarded concurrency."""
     loc = page.locator
@@ -331,6 +541,14 @@ def shared_checks(browser, folder, errors):
                 page.keyboard.press("Escape")
                 page.keyboard.press("Escape")
                 loc('[data-act="bookMode"][data-id="supply"]').first.click()
+                loc("#bConf").select_option(label=next(v for v in loc("#bConf option").all_inner_texts() if "模型甲" in v))
+                loc('#matrix .tier3 [data-id="repair"]').first.click()
+                assert loc("#evidence .r5Levels tbody tr").count() == 8
+                assert loc('#evidence [data-act="manualChoose"]').count() == (0 if guest else 8)
+                if not guest:
+                    loc('#evidence [aria-label="将 48 设为建议并发"]').click()
+                    loc('#tools [data-act="deskApply"]').click()
+                    assert "手动指定" in loc("#matrix").inner_text()
                 assert page.evaluate("""() => [localStorage,sessionStorage].map(store=>
                     Object.keys(store).some(k=>k.startsWith('performanceLAB.scene.')))""") == [
                     base == local,
@@ -385,6 +603,8 @@ def run():
                 page.goto((ROOT / "dist/index.html").as_uri() + "?view=scenarioSelection")
                 assert "暂无可用于选型的基线" in page.locator("#workspace").inner_text()
                 assert not page.locator('#boardtools [data-act="exportBook"]').count()
+            verify_current_limits_and_manual(browser, db, errors)
+            verify_import_evidence(browser, db)
             shared_checks(browser, folder, errors)
             assert not errors, errors
         finally:

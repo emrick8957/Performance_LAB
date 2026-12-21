@@ -2,7 +2,6 @@
 function createSceneRules(fixed) {
   const seconds = (ms) => (Number.isFinite(ms) ? Number((ms / 1000).toPrecision(14)) : null);
   const compactDev = (r) => String(r.dev || '设备待核').replace(/^Atlas 800I /, '');
-  const oldFail = (r) => r && String(r.status || '').includes('超限');
   function checkFact(r) {
     const pos = (n) => Number.isSafeInteger(n) && n > 0,
       ok = (v) => typeof v === 'string' && !!v.trim() && !/^(?:unknown|未知|待核|—|缺失|未填写)$/i.test(v.trim());
@@ -53,7 +52,6 @@ function createSceneRules(fixed) {
         r.file,
         r.batchId,
         r.frozenId,
-        r.status,
         checkFact(r),
       ]);
     for (const refs of pack(input, (r) => r.runId)) {
@@ -280,7 +278,7 @@ function createSceneRules(fixed) {
       )
       .sort((a, b) => a.c - b.c);
   }
-  function seriesIssue(rows, check) {
+  function pointIssue(rows, check) {
     const first = rows[0];
     if (!first) return '找不到对应工况的实测记录';
     for (const r of rows) {
@@ -344,18 +342,21 @@ function createSceneRules(fixed) {
     }
     const dup = rows.find((r, i) => i && r.c === rows[i - 1].c);
     if (dup) return dup.c + ' 并发有多条实测，请限定 G 或核对该档的代表记录';
-    const src = batchState(rows);
-    if (src === 'split') {
-      const label =
-        uniq(rows.map((r) => r.batchId).filter(Boolean)).length > 1
-          ? '测试批次'
-          : uniq(rows.map((r) => r.frozenId).filter(Boolean)).length > 1
-            ? '冻结配置'
-            : '来源文件';
-      return label + '不同，请按相同' + label + '分别核对';
-    }
-    if (src === 'missing') return '缺少实测来源，请核对文件或 Run 编号';
     return '';
+  }
+
+  // A different import prevents a joint trend, but does not change the verdict of a
+  // unique, valid measured level. Reject mismatched conditions and duplicates first.
+  function checkSeries(rows, check, batch) {
+    const issue = pointIssue(rows, check);
+    if (issue) return { reason: issue };
+    if (batch === 'split') {
+      if (uniq(rows.map((r) => r.batchId).filter(Boolean)).length > 1)
+        return { reason: '导入批次不同，仅逐档统计', differentImports: true };
+      const label = uniq(rows.map((r) => r.frozenId).filter(Boolean)).length > 1 ? '冻结配置' : '来源文件';
+      return { reason: label + '不同，请按相同' + label + '分别核对' };
+    }
+    return { reason: batch === 'missing' ? '缺少实测来源，请核对文件或 Run 编号' : '' };
   }
   function kneeScan(s, points, check, mixed = false) {
     if (!kneeOn(s)) return null;
@@ -374,7 +375,8 @@ function createSceneRules(fixed) {
       firstDelay: null,
     };
     t.trendOnly = t.mixed || batch !== 'verified';
-    t.reason = seriesIssue(rows, check);
+    const series = checkSeries(rows, check, batch);
+    t.reason = series.differentImports ? '导入批次不同，无法跨批次判定拐点' : series.reason;
     if (t.reason) return t;
     if (rows.length < 2) {
       const locked =
@@ -452,16 +454,17 @@ function createSceneRules(fixed) {
       usable = trusted.filter((r) => meet(r, safe));
     const batch = batchState(trusted),
       mixed = c.mixed || uniq(rows.map((r) => r.g)).length > 1;
-    const invalid = seriesIssue(rows, check),
-      inconsistent = !!invalid;
+    const { reason: invalid, differentImports = false } = checkSeries(rows, check, batch);
+    const inconsistent = !!invalid,
+      eligiblePoints = !inconsistent || differentImports;
     const rawBreak = inconsistent ? null : reversal(trusted, L),
       safeBreak = inconsistent ? null : reversal(trusted, safe);
     const problem = rawBreak || safeBreak,
       irregular = !!problem;
-    const highest = inconsistent ? null : pass.at(-1) || null;
+    const highest = eligiblePoints ? pass.at(-1) || null : null;
     const best = (arr) =>
       arr.slice().sort((a, b) => (g === 'fast' ? b.c - a.c : b.out - a.out) || a.c - b.c)[0] || null;
-    const observation = inconsistent ? null : best(usable);
+    const observation = eligiblePoints ? best(usable) : null;
     const trendOnly = mixed || batch !== 'verified',
       blocked = inconsistent || trendOnly || irregular;
     const scan = kneeScan(s, rows, check, mixed);
@@ -506,6 +509,8 @@ function createSceneRules(fixed) {
       trendOnly,
       mixed,
       invalid,
+      differentImports,
+      eligiblePoints,
       held,
       fallback,
       goal: g,
@@ -918,7 +923,7 @@ function createSceneRules(fixed) {
     if (!p && kBlocked(c))
       return (
         c.rejected.length +
-        ' 条记录通过原门限。' +
+        ' 条记录通过当前门限。' +
         uniq(c.rejected.map((r) => c.excluded.get(r))).join('，') +
         '。'
       );
@@ -967,7 +972,15 @@ function createSceneRules(fixed) {
     );
   }
   function onlineRef(s, a) {
-    if (s.mode !== 'supply' || s.estimate !== true || !a?.suggested || a.invalid || a.problem || a.held)
+    if (
+      s.mode !== 'supply' ||
+      s.estimate !== true ||
+      !a?.suggested ||
+      a.risk ||
+      a.invalid ||
+      a.problem ||
+      a.held
+    )
       return null;
     const n = a.suggested.c;
     if (!(Number.isSafeInteger(n) && n > 0 && Number.isFinite(s.share) && s.share > 0 && s.share <= 100))
@@ -1017,7 +1030,6 @@ function createSceneRules(fixed) {
     rankOrder,
     rankTitle,
     kBlocked,
-    oldFail,
     kRule,
     ncValue,
     summaryName,
