@@ -251,17 +251,16 @@ const scenarioSelection = (() => {
         a.manual = true;
         a.suggested = r;
         a.risk = manualRisk(r, a);
+        const batchNote = a.differentImports ? '跨导入批次，仅供趋势参考' : '';
         a.info =
-          a.risk ||
-          (a.differentImports
-            ? '跨导入批次，仅供趋势参考'
-            : a.problem
-              ? '低档超限后重新达标，需复测'
-              : a.invalid
-                ? a.invalid
-                : a.trendOnly
-                  ? '仅供趋势参考'
-                  : '通过预留后门限');
+          [a.risk, batchNote].filter(Boolean).join(' · ') ||
+          (a.problem
+            ? '低档超限后重新达标，需复测'
+            : a.invalid
+              ? a.invalid
+              : a.trendOnly
+                ? '仅供趋势参考'
+                : '通过预留后门限');
       }
       if (c.chosen.manual) c.focus = c.chosen.suggested;
       return c;
@@ -1195,8 +1194,8 @@ const scenarioSelection = (() => {
         trial.textContent = '请先核对性能目标和拐点规则。';
         return;
       }
-      const c = calculate(s),
-        a = c.chosen,
+      // Only the share changes in the row preview. Keep the draft choice and its gate verdict.
+      const a = onRow ? ctx?.chosen : calculate(s).chosen,
         ref = onlineRef(s, a);
       const head = `<span>试算场景　${esc(row.d.name)} · ${intentName(row.goal)}</span>`;
       trial.innerHTML = ref

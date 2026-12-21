@@ -301,6 +301,14 @@ def verify_current_limits_and_manual(browser, db, errors):
         def choose(c):
             loc(f'#evidence [aria-label="将 {c} 设为建议并发"]').click()
 
+        def check_trial(expected, share=None):
+            control("refSettings", "#checkCapacity").click()
+            if share is not None:
+                loc("#zshare").fill(str(share))
+            trial = loc("#onlineTry").inner_text()
+            assert expected in trial, trial
+            close()
+
         control("bGoal", "#bFilter", "bulk").click()
         gate(20)
         control("scene", "#matrix .tier3", "repo").click()
@@ -333,6 +341,9 @@ def verify_current_limits_and_manual(browser, db, errors):
         assert "只看此 G" not in loc("#evidence").inner_text()
         choose(64)
         assert "64" in advice.last.inner_text() and "手动指定" not in advice.first.inner_text()
+        check_trial("64 ÷ 20% = 320 人")
+        check_trial("64 ÷ 25% = 256 人", 25)
+        assert "约 400 人" in row.inner_text()
         assert cap.locator("#g").input_value() == "*"
         cap.locator("#g").select_option("32")
         assert "手动指定" not in cap.inner_text()
@@ -369,12 +380,15 @@ def verify_current_limits_and_manual(browser, db, errors):
         choose(96)
         control("manualConfirm", "#workspace #drawerfoot").click()
         assert "96" in advice.last.inner_text() and "首字超限" in cap.inner_text()
+        check_trial("手动档未通过门限，不估算人数")
         assert export()[1]["当前门限判定"] == "首字超限"
         close()
         gate(5)
         repair()
         control("manualAuto", "#checkCapacity").click()
         assert advice.last.inner_text() == "80"
+        check_trial("80 ÷ 20% = 400 人")
+        assert "约 320 人" in row.inner_text()
         control("deskApply", "#tools").click()
         page.reload()
         assert "手动指定" not in row.inner_text() and "约 400 人" in row.inner_text()
@@ -432,6 +446,17 @@ def verify_import_evidence(browser, db):
         assert cap.locator(".r5Cap tbody td:nth-child(2)").all_inner_texts() == ["96", "96"]
         cap.locator('[data-act="manualAuto"]').click()
         assert set(cap.locator(".r7advice").all_inner_texts()) == {"—"}
+        table.locator('[aria-label="将 80 设为建议并发"]').click()
+        loc('#workspace #tools [data-act="deskApply"]').click()
+        gate = loc('#bFilter [data-gate="bulkF"]')
+        gate.fill("1.5")
+        gate.press("Tab")
+        with page.expect_download() as event:
+            loc('#boardtools [data-act="exportBook"]').click()
+        with event.value.path().open(encoding="utf-8-sig", newline="") as src:
+            row = next(r for r in csv.DictReader(src) if r["三级场景"] == "跨文件修复")
+        assert row["建议并发"] == "80"
+        assert row["初筛结果"] == "手动指定 · 首字超限 · 跨导入批次，仅供趋势参考", row["初筛结果"]
         # A new import may belong to a new suite. The deployment, load and N/C must still match.
         audit = page.evaluate("""() => {
           const seed = sceneBaselineRows().find(r => r.runId === 'RUN-16');
