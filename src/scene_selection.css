@@ -1900,8 +1900,8 @@ select.compact {
   text-align: left;
   font-size: 13px;
 }
-.big .task:hover,
-.big .loadlink:hover,
+.big button.task:hover,
+.big button.loadlink:hover,
 .big .fold:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -1975,13 +1975,15 @@ select.compact {
 }
 .big .sceneLine {
   height: 44px;
+}
+.big .sceneLine[data-scene] {
   cursor: pointer;
 }
 .big .sceneLine:hover td,
 .big .sceneLine:hover .tier3 {
   background: #f0f8fb;
 }
-.big .sceneLine:hover .task,
+.big .sceneLine[data-scene]:hover .task,
 .big .openCase:hover .ic {
   color: #057f90;
 }
@@ -2572,7 +2574,7 @@ select.compact {
     gap: 6px;
     align-items: center;
   }
-  .big .bload button.loadlink {
+  .big .bload :is(button, span).loadlink {
     flex-direction: row !important;
     margin: 0;
     font-size: 12px;
@@ -2641,7 +2643,7 @@ select.compact {
     justify-content: flex-end;
     padding: 1px 8px 7px;
   }
-  .big .baction .openCase:before {
+  .big .baction button.openCase:before {
     content: '查看详情';
     font-size: 12px;
     font-weight: 400;
@@ -2846,7 +2848,7 @@ select.compact {
 .big button.groupAdd:hover {
   text-decoration: underline;
 }
-.big button.task {
+.big :is(button, span).task {
   white-space: normal;
   text-align: left;
   display: inline !important;
@@ -2871,7 +2873,7 @@ select.compact {
   padding: 4px 8px;
   max-width: 0;
 }
-.big button.inlineNote {
+.big :is(button, span).inlineNote {
   padding: 0 1px 0 0;
   border: none;
   border-radius: 4px;
@@ -2900,8 +2902,8 @@ select.compact {
 .inlineNote .ic {
   color: #869ca8;
 }
-.big .inlineNote:hover,
-.big .inlineNote:hover .ic {
+.big button.inlineNote:hover,
+.big button.inlineNote:hover .ic {
   color: #007788;
 }
 .big button.noteEmpty {
@@ -3181,7 +3183,7 @@ select.compact {
     padding-right: 8px;
     font-size: 12px;
   }
-  .matrix .big button.inlineNote {
+  .matrix .big :is(button, span).inlineNote {
     font-size: 11.5px;
   }
   .matrix .big .baction .tag {
@@ -3210,13 +3212,13 @@ select.compact {
     max-width: none;
     padding: 1px 10px 6px;
   }
-  .big button.inlineNote {
+  .big :is(button, span).inlineNote {
     width: 100%;
     padding: 0;
     align-items: center;
     gap: 8px;
   }
-  .big button.inlineNote span {
+  .big :is(button, span).inlineNote span {
     -webkit-line-clamp: 2;
   }
   .big button.groupAdd {
@@ -4215,28 +4217,6 @@ select.compact {
   fill: #087c8b10;
   stroke: #99c6ce;
 }
-.is-guest
-  :is(
-    [data-act='addScene'],
-    [data-act='manageTask'],
-    [data-act='saveNote'],
-    [data-act='removeTask'],
-    [data-act='exportBook'],
-    [data-act='export'],
-    [data-act='deskApply'],
-    [data-act='savePlan'],
-    [data-act='settings'],
-    .inlineNote svg
-  ) {
-  display: none !important;
-}
-.is-guest [data-act='noteEdit'] {
-  pointer-events: none;
-  cursor: default;
-}
-.is-guest #sceneHelp [data-act='noteEdit'] {
-  display: none;
-}
 @media (min-width: 1280px) {
   .pagehead {
     min-height: 40px;
@@ -4334,10 +4314,6 @@ select.compact {
 }
 #work .r5Levels td {
   font-size: 12px;
-}
-.is-guest #sceneHelp [data-act='noteEdit'],
-.is-guest [data-act='noteEdit']:not(.inlineNote) {
-  display: none !important;
 }
 #bControls .bmeta {
   max-width: 325px;
@@ -4441,9 +4417,6 @@ select.compact {
   }
   .matrix table.big.condensed5 .task {
     text-align: left;
-  }
-  .is-guest .smallNote5 {
-    display: none !important;
   }
 }
 .kHdr,

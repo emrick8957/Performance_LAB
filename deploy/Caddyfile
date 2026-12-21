@@ -57,7 +57,8 @@
 
 		reverse_proxy 127.0.0.1:{$LAB_EDITOR_PORT:8766} {
 			header_up -Authorization
-			header_up -X-Performance-LAB-Access
+			# Always replace client input with the authenticated account.
+			header_up X-Performance-LAB-Access {http.auth.user.id}
 			header_up -X-Performance-LAB-Admin-TLS
 			header_up -X-Performance-LAB-Admin-Client
 		}

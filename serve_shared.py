@@ -104,8 +104,10 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
     pages = {"/", "/admin.html" if admin else "/index.html"}
     guest_parts = navigation_page(dist, "guest", None) if mode == "public" else None
 
-    def lab_page(guest, query, grant):
-        prefix, variants, suffix = guest_parts if guest else (before, shells, after)
+    def lab_page(access, query, grant):
+        prefix, variants, suffix = guest_parts if access == "guest" else (before, shells, after)
+        if access in {"lab", "guest"}:
+            prefix = prefix.replace(b"<body ", b'<body data-scene-summary="true" ', 1)
         default = "published" if admin else "overview"
         view = parse_qs(query, keep_blank_values=True).get("view", [default])[0]
         if not admin and view in {"caseCompare", "heatmap"}:
@@ -138,11 +140,11 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         grant = env.get("lab.super_admin") if remote else None
         if (remote and grant is None) or (not remote and (admin or publisher) and not local_host(host)):
             return reply(start, "403 Forbidden", {"error": "管理入口仅限本机"}, method)
-        guest = mode == "public" and env.get("HTTP_X_PERFORMANCE_LAB_ACCESS") == "guest"
-        if guest and (method not in {"GET", "HEAD"} or path not in {"/", "/index.html", "/api/workspace"}):
+        access = env.get("HTTP_X_PERFORMANCE_LAB_ACCESS") if mode == "public" else None
+        if access == "guest" and (method not in {"GET", "HEAD"} or path not in {"/", "/index.html", "/api/workspace"}):
             return reply(start, "403 Forbidden", {"error": "游客账号仅可浏览"}, method)
         if method in {"GET", "HEAD"} and path in pages:
-            return reply(start, "200 OK", lab_page(guest, env.get("QUERY_STRING", ""), grant), method,
+            return reply(start, "200 OK", lab_page(access, env.get("QUERY_STRING", ""), grant), method,
                          "text/html; charset=utf-8", referrer_policy="same-origin" if grant else "no-referrer")
         if method in {"GET", "HEAD"}:
             if admin and path == "/index.html" and normal_url:

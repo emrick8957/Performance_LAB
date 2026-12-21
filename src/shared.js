@@ -2,6 +2,7 @@
 const LAB_SHARED = (() => {
  const mode=document.body.dataset.sharedLab||'', publicEntry=mode==='public';
  const guest=publicEntry&&document.body.dataset.guest==='true';
+ const sceneSummaryOnly=guest||(publicEntry&&document.body.dataset.sceneSummary==='true');
  const api=document.body.dataset.labApi||'', csrf=document.body.dataset.labCsrf;
  const drafts=()=>api?sessionStorage:localStorage;
  const draftKey='performance-lab-batch12-draft';
@@ -128,6 +129,6 @@ const LAB_SHARED = (() => {
   return reply;
  }
  function isLocked(id){return publicEntry&&(server?.lockedSuites||[]).includes(id);}
- return {mode,publicEntry,guest,load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,
+ return {mode,publicEntry,guest,get sceneSummaryOnly(){return sceneSummaryOnly;},load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,
   revision:()=>server?.revision, comparison:()=>server?.dualPath};
 })();

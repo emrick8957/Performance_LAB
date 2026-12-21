@@ -93,7 +93,7 @@ def open_suite(page, suite_id):
     hit(page, "open-suite", suite_id)
 
 
-def test_browser(site, local, credentials, guest_credentials, engine):
+def test_browser(site, local, credentials, guest_credentials, reviewer_credentials, engine):
     issues = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=engine, headless=True,
@@ -108,7 +108,7 @@ def test_browser(site, local, credentials, guest_credentials, engine):
             page.set_default_timeout(10000)
         for page in (operator, viewer):
             assert page.goto(site).ok
-            assert page.evaluate("LAB_SHARED.publicEntry && DB.suites.length===0")
+            assert page.evaluate("LAB_SHARED.publicEntry && LAB_SHARED.sceneSummaryOnly && !LAB_SHARED.guest && DB.suites.length===0")
             assert page.locator('a[href="admin.html"]').count() == 0
 
         nav(operator, "design")
@@ -173,16 +173,33 @@ def test_browser(site, local, credentials, guest_credentials, engine):
         assert admin.evaluate("baselineTable103().length") == 1, admin.locator("#toast").inner_text()
         viewer.reload()
         assert viewer.evaluate("baselineTable103().length") == 1
+        guest = browser.new_page(http_credentials=guest_credentials)
+        reviewer = browser.new_page(http_credentials=reviewer_credentials)
+        for page in (guest, reviewer):
+            page.on("pageerror", lambda error: issues.append(str(error)))
+            page.set_default_timeout(10000)
+            assert page.goto(site + "/index.html?view=scenarioSelection").ok
+        nav(viewer, "scenarioSelection")
+        for page in (viewer, guest):
+            assert page.locator("#matrix .sceneLine").count() == 13
+            page.locator("#matrix .tier3").first.click()
+            assert not page.locator('#workspace :is([role=dialog],[data-act="scene"])').count()
+            with page.expect_download() as download:
+                page.locator('#boardtools [data-act="exportBook"]').click()
+            assert "业务场景表" in download.value.suggested_filename
+        assert reviewer.evaluate("!LAB_SHARED.sceneSummaryOnly && !LAB_SHARED.guest")
+        reviewer.locator('#matrix .tier3 [data-act="scene"]').first.click()
+        assert reviewer.locator("#work").is_visible()
+        reviewer.close()
+        print("PASS authenticated lab/guest CSV and table only, reviewer details", flush=True)
         assert admin.goto(local + "/admin.html").ok
         admin.evaluate("(id)=>lcAsk('withdraw',[id])", run_id)
         admin.locator("#lc-reason").fill("QA shared withdrawal")
         admin.locator('button[data-lc="confirm-lc"]').click()
         viewer.reload()
         assert viewer.evaluate("DB.results.length===1 && baselineTable103().length===0")
-        guest = browser.new_context(http_credentials=guest_credentials).new_page()
-        guest.on("pageerror", lambda error: issues.append(str(error)))
         assert guest.goto(site + "/?view=design").ok
-        assert guest.evaluate("LAB_SHARED.guest && S.view==='overview' && DB.results.length===1")
+        assert guest.evaluate("LAB_SHARED.guest && LAB_SHARED.sceneSummaryOnly && S.view==='overview' && DB.results.length===1")
         assert guest.get_by_text("游客 · 只读", exact=True).is_visible()
         assert guest.locator('.nav[data-view="design"], a[href="admin.html"]').count() == 0
         nav(guest, "cases")
@@ -229,7 +246,7 @@ def main():
         guest_hash = subprocess.check_output([str(caddy), "hash-password", "--plaintext", guest_password],
                                              text=True).strip()
         guest_auth = Path(directory) / "guest-account.caddy"
-        guest_auth.write_text("guest " + guest_hash + "\n", encoding="utf-8")
+        guest_auth.write_text(f"guest {guest_hash}\nreviewer {hashed}\n", encoding="utf-8")
         env["LAB_GUEST_AUTH_IMPORT"] = str(guest_auth)
         extra_site = Path(directory) / "lab-http.caddy"
         extra_site.write_text(secondary + " {\n bind 127.0.0.1\n import lab_workbench\n}\n", encoding="utf-8")
@@ -311,10 +328,23 @@ def main():
                     assert error.code == 403, (target, method, error.code)
                 else:
                     raise AssertionError(f"Guest access was allowed: {method} {target}")
-            with urlopen(Request(site, headers={**headers, "X-Performance-LAB-Access": "guest"}), timeout=8) as page:
-                assert b'<body data-shared-lab="public">' in page.read()
+            # All public listeners must use the login, not the access header sent by a client.
+            reviewer = {"Authorization": "Basic " + base64.b64encode(f"reviewer:{password}".encode()).decode()}
+            for base in (site, secondary, compat):
+                for login, spoofed, is_guest, summary in ((headers, "guest", False, True),
+                                                          (guest_headers, "reviewer", True, True),
+                                                          (reviewer, "lab", False, False)):
+                    request = Request(base + "/index.html?view=scenarioSelection",
+                                      headers={**login, "X-Performance-LAB-Access": spoofed})
+                    with urlopen(request, timeout=8) as page:
+                        body = page.read().split(b"<body ", 1)[1].split(b">", 1)[0]
+                        assert b'data-shared-lab="public"' in body
+                        assert (b'data-guest="true"' in body) == is_guest
+                        assert (b'data-scene-summary="true"' in body) == summary
+            print("PASS authenticated scene access on all gateway listeners", flush=True)
             test_browser(site, local, {"username": username, "password": password},
-                         {"username": "guest", "password": guest_password}, engine)
+                         {"username": "guest", "password": guest_password},
+                         {"username": "reviewer", "password": password}, engine)
         except Exception:
             for log in (api_log, gateway_log):
                 log.flush()

@@ -122,7 +122,7 @@ const scenarioSelection = (() => {
     const workspace = $('workspace');
     const controller = new AbortController(),
       { signal } = controller;
-    const guest = LAB_SHARED.guest,
+    const summaryOnly = LAB_SHARED.sceneSummaryOnly,
       publicEntry = LAB_SHARED.publicEntry;
     const fixed = sceneBaselineRows();
     // Assign opaque labels once per visible data set so filtering by G cannot renumber imports.
@@ -135,7 +135,7 @@ const scenarioSelection = (() => {
       RULE_ID = 'SCENE-1';
     const localRef = (r) => r.releaseId || r.runId;
     const cnMode = () => (mode === 'ask' ? '按需求选配置' : '按资源查承载');
-    const mayExport = () => !guest && isLive() && lcFresh();
+    const mayExport = (scope) => (!summaryOnly || scope === 'book') && isLive() && lcFresh();
     const db = DB,
       revision = LAB_SHARED.revision();
     let lockedRestore = false,
@@ -143,7 +143,7 @@ const scenarioSelection = (() => {
       storeError = '';
     function isLive() {
       if (signal.aborted || !host.isConnected || S.view !== 'scenarioSelection') return false;
-      if (db !== DB || revision !== LAB_SHARED.revision() || guest !== LAB_SHARED.guest) {
+      if (db !== DB || revision !== LAB_SHARED.revision() || summaryOnly !== LAB_SHARED.sceneSummaryOnly) {
         render();
         return false;
       }
@@ -154,11 +154,12 @@ const scenarioSelection = (() => {
       clearTimeout(notify.timer);
       host.remove();
     };
-    workspace.classList.toggle('is-guest', guest);
     if (!fixed.length) {
       $('content').innerHTML =
         '<div class="pagehead"><h1>场景选型推荐</h1></div><section class="panel"><div class="empty"><h3>暂无可用于选型的基线</h3><p>请先在基线查询中确认是否有已发布的固定负载、完整 PD 原始结果。</p><button type="button">查看基线查询</button></div></section>';
-      $('content').querySelector('button').onclick = () => go('history');
+      const jump = $('content').querySelector('button');
+      if (summaryOnly) jump.remove();
+      else jump.onclick = () => go('history');
       return;
     }
     const {
@@ -272,7 +273,6 @@ const scenarioSelection = (() => {
       return !raw.pass ? raw.reasons.join('、') : !safe.pass ? '预留后' + safe.reasons.join('、') : '';
     }
     function manualButton(r, a, c, detail = false) {
-      if (guest) return detail ? '' : detailBtn(r, a.goal, '详情');
       if (c.check.issues.has(r))
         return '<span class="manualPending" title="' + esc(c.check.issues.get(r)) + '">待核</span>';
       const selected = a.manual && a.suggested === r;
@@ -359,7 +359,7 @@ const scenarioSelection = (() => {
     }
     function applyManual(value, confirmed = false) {
       const s = st();
-      if (!ctx || s.mode !== 'supply' || !currentScene || guest || !isLive() || !lcFresh()) return;
+      if (!ctx || s.mode !== 'supply' || !currentScene || summaryOnly || !isLive() || !lcFresh()) return;
       const a = ctx.chosen,
         r = value == null ? null : ctx.rows.find((x) => String(x.row) === String(value));
       if (value != null && (!r || ctx.check.issues.has(r))) return;
@@ -584,6 +584,7 @@ const scenarioSelection = (() => {
       );
     }
     function boardLimits(p, tier, duty) {
+      if (summaryOnly) return '<span class="bothcap">' + esc(duty) + '</span>';
       const ctl = (k, name, u) =>
         '<label>' +
         name +
@@ -1382,7 +1383,7 @@ const scenarioSelection = (() => {
       );
     }
     function referenceSettings() {
-      if (guest || $('work').hidden || mode !== 'supply') return;
+      if (summaryOnly || $('work').hidden || mode !== 'supply') return;
       const s = st();
       openD(
         '估算设置',
@@ -1394,7 +1395,7 @@ const scenarioSelection = (() => {
       $('zestimate').focus({ preventScroll: true });
     }
     function applyReference() {
-      if (guest || $('work').hidden || mode !== 'supply' || !$('zestimate')) return;
+      if (summaryOnly || $('work').hidden || mode !== 'supply' || !$('zestimate')) return;
       const estimate = $('zestimate').checked,
         share = estimate ? $('zshare').valueAsNumber : st().share;
       if (estimate && shareIssue(share)) {
@@ -1485,7 +1486,7 @@ const scenarioSelection = (() => {
     }
     function decisionTrial() {
       const s = st();
-      if (guest || $('work').hidden || !ctx || !currentScene || !(s.mode === 'ask' ? ctx.exact : ctx.rows).length)
+      if (summaryOnly || $('work').hidden || !ctx || !currentScene || !(s.mode === 'ask' ? ctx.exact : ctx.rows).length)
         return;
       const active = kneeOn(s) ? s.kMode : 'off';
       const on = kneeOn(s) ? s : { ...s, gainOn: true, delayOn: true };
@@ -1575,7 +1576,7 @@ const scenarioSelection = (() => {
     function capacityNotes(s, c) {
       if (c.chosen.manual) return manualNote(s, c.chosen);
       const a = c.chosen;
-      const aux = guest ? '' : link('checkTrial', '策略试算 ' + ico('arrow', 12));
+      const aux = link('checkTrial', '策略试算 ' + ico('arrow', 12));
       const knee = kEvidence(s, c);
       if (knee) return knee;
       const msg = a.differentImports
@@ -1604,9 +1605,7 @@ const scenarioSelection = (() => {
     }
 
     function caseTitle(c, s) {
-      const quick = guest
-        ? ''
-        : btn('refSettings', ico('users', 15) + (s.estimate ? '估算设置' : '在线人数参考估算'), 'link refLink');
+      const quick = btn('refSettings', ico('users', 15) + (s.estimate ? '估算设置' : '在线人数参考估算'), 'link refLink');
       const right = quick + (c.rows.length ? btn('compare', ico('compare') + '对比明细', 'plain') : '');
       return title(
         '承载核对',
@@ -1683,7 +1682,7 @@ const scenarioSelection = (() => {
       }
       const err = validate(s);
       ctx = err ? null : calculate(s);
-      if (ctx && !guest && s.mode === 'supply' && currentScene && book.method === 'supply') {
+      if (ctx && s.mode === 'supply' && currentScene && book.method === 'supply') {
         const dirty = ctx.pair.filter((a) => manualDraft.has(manualKey(s, ctx, a.goal)));
         $('applyhint').textContent = dirty.length
           ? dirty
@@ -1712,7 +1711,7 @@ const scenarioSelection = (() => {
             }
           });
         });
-      $('tools').querySelector('[data-act="export"]').disabled = guest || !!err || !ctx;
+      $('tools').querySelector('[data-act="export"]').disabled = !!err || !ctx;
       if (ctx && s.mode === 'supply' && currentScene) {
         const levels = $('evidence')?.querySelector('.levels'),
           target = levels?.querySelector('tr.manualPicked, tr.activeRow');
@@ -1727,7 +1726,7 @@ const scenarioSelection = (() => {
           );
         }
       }
-      $('tools').querySelector('[data-act="deskApply"]').disabled = guest || !!err;
+      $('tools').querySelector('[data-act="deskApply"]').disabled = !!err;
       if ($('convert')) $('convert').textContent = convertMsg(s, ctx?.chosen);
       $('foot').innerHTML =
         `<span>${ico('info', 14)} 按当前门限判断固定负载实测结果，未核验联合达标率和独立复测。结果用于选型初筛。</span>${link('source', '数据范围与来源')}`;
@@ -1863,7 +1862,7 @@ const scenarioSelection = (() => {
           '<div class="insight">' +
           title('同工况实测') +
           '<p>G 是前缀数量。上方筛选框可限定 G，选择「全部 G」查看所有档位。</p><p>' +
-          (ask || guest
+          (ask
             ? '点击并发值查看实测记录。'
             : '点击「设为建议并发」选定当前目标的档位，再点「' + sceneApplyLabel() + '」保存。') +
           '</p>' +
@@ -1987,6 +1986,7 @@ const scenarioSelection = (() => {
 
     let priorFocus = null;
     function openD(name, body, foot = '', wide = false) {
+      if (summaryOnly) return;
       if ($('modal').hidden) priorFocus = root.activeElement;
       $('drawerhead').innerHTML =
         '<h2 id="dtitle">' + esc(name) + '</h2>' + btn('close', ico('close', 20), 'bare', '', 'aria-label="关闭"');
@@ -2075,7 +2075,7 @@ const scenarioSelection = (() => {
               sampleHelp() +
               kRuleHelp() +
               '<h3>按资源查承载</h3><p>点击三级场景名称或初筛结果，在「承载核对」中查看低时延、高吞吐的实测结果和建议。点击对应行切换选档依据，点击「核对档位」查看各档实测。</p><p>先固定配置、负载、N/C 和请求速率。G 可选，变化时只计算实测达标档与趋势参考值。预留前后分别检查时延。低档未过而高档通过，暂停承载建议并提示复测。仅因最低输出不足的低档不触发时延复测。已核对同批次后，低时延取通过的最高实测并发，高吞吐取输出最高的通过点。</p><p>同一配置、负载、N/C 和请求速率下，不同导入批次的实测记录可以逐档判定，取预留前通过的最高实测并发。跨批次时不计算拐点、自动建议或在线人数。</p><h3>手动指定并发</h3><p>在「实测依据」点击「设为建议并发」，当前场景和性能目标将采用该档实测。上方 G 筛选不随操作改变。超限档须再次确认，指定后仍保留当前超限提示。点击「恢复自动推荐」后重新按现有规则计算，没有自动推荐值时显示「—」。点击「更新本行」保存当前工况下低时延和高吞吐的选择，点击「取消」则放弃本次修改。</p>' +
-              '<h3>使用边界</h3><p>分项 P90 通过不证明请求级联合达标。每名活跃用户仅一个在途请求时，人数乘同时请求占比向上取整为目标并发，反算向下取整。按资源查承载时，可在设置中启用「在线人数参考估算」，使用建议并发换算。仅供趋势参考的结果保留原提示，缺少建议并发时人数留空。场景描述只供检索。本机设置保存在当前浏览器，共享普通入口仅保存在当前标签页。游客只读。CSV 仅供授权范围使用。</p>',
+              '<h3>使用边界</h3><p>分项 P90 通过不证明请求级联合达标。每名活跃用户仅一个在途请求时，人数乘同时请求占比向上取整为目标并发，反算向下取整。按资源查承载时，可在设置中启用「在线人数参考估算」，使用建议并发换算。仅供趋势参考的结果保留原提示，缺少建议并发时人数留空。场景描述只供检索。本机设置保存在当前浏览器，共享入口仅保存在当前标签页。CSV 仅供授权范围使用。</p>',
         btn('source', '数据来源', 'plain') + btn('close', '知道了', 'primary')
       );
     }
@@ -2433,8 +2433,8 @@ const scenarioSelection = (() => {
         btn('close', '关闭', 'plain') + btn('savePlan', ico('download') + '保存建议', 'primary')
       );
     }
-    function downloadFile(name, content, type) {
-      if (!mayExport()) {
+    function downloadFile(name, content, type, scope = 'detail') {
+      if (!mayExport(scope)) {
         notify('当前访问范围不允许导出。');
         return;
       }
@@ -2906,18 +2906,20 @@ const scenarioSelection = (() => {
       return out;
     }
     function bootBoard() {
-      $('boardtools').innerHTML =
-        btn('help', ico('book') + '推荐规则', 'plain') +
-        btn('taxonomy', ico('layers') + '场景定义', 'plain') +
-        btn(
-          'exportBook',
-          ico('download') + '导出场景表',
-          'plain',
-          '',
-          'title="导出筛选范围内的场景、负载、测试数据和建议配置，包含折叠行。请从场景详情导出核对依据。"'
-        ) +
-        btn('addScene', ico('plus', 17) + '新增业务场景', 'primary');
-
+      const exportButton = btn(
+        'exportBook',
+        ico('download') + '导出场景表',
+        'plain',
+        '',
+        'title="导出筛选范围内的场景、负载、测试数据和建议配置，包含折叠行。' +
+          (summaryOnly ? '' : '请从场景详情导出核对依据。') + '"'
+      );
+      $('boardtools').innerHTML = summaryOnly
+        ? exportButton
+        : btn('help', ico('book') + '推荐规则', 'plain') +
+          btn('taxonomy', ico('layers') + '场景定义', 'plain') +
+          exportButton +
+          btn('addScene', ico('plus', 17) + '新增业务场景', 'primary');
       drawBoard();
     }
     const capLimit = (p, g) => number(p[g + 'F'], 4) + ' s / ' + number(p[g + 'P'], 4) + ' ms';
@@ -2943,33 +2945,39 @@ const scenarioSelection = (() => {
             .filter((v) => v !== '*')
             .join(' · ')
         : '';
-      const side = ask
-        ? `${select(
-            'boardRank',
-            '方案排序',
-            [
-              ['balanced', '随目标排序'],
-              ['cards', '少用卡优先'],
-              ['eff', '单卡效率优先'],
-            ],
-            p.ranking,
-            'compact'
-          )}<button data-act="settings" class="bmeta flat" title="设置全表约束">${esc(summary || '模型与卡数不限')}${ico('down', 12)}</button>`
-        : `<div class="bres">${select(
-            'bConf',
-            '现有模型、版本与硬件配置',
-            configs.map((r, i) => [i, configName(r)]),
-            p.conf,
-            'compact'
-          )}${select(
-            'bReserve',
-            '预留时延余量',
-            [0, 5, 10, 15, 20, 25].map((n) => [n, n ? '时延余量 ' + n + '%' : '不预留时延余量']),
-            p.reserve,
-            'compact'
-          )}</div>`;
+      let side = '';
+      if (!ask) {
+        const resource = select(
+          'bConf',
+          '现有模型、版本与硬件配置',
+          configs.map((r, i) => [i, configName(r)]),
+          p.conf,
+          'compact'
+        );
+        const reserve = summaryOnly ? '' : select(
+          'bReserve',
+          '预留时延余量',
+          [0, 5, 10, 15, 20, 25].map((n) => [n, n ? '时延余量 ' + n + '%' : '不预留时延余量']),
+          p.reserve,
+          'compact'
+        );
+        side = `<div class="bres">${resource}${reserve}</div>`;
+      } else if (!summaryOnly) {
+        const rank = select(
+          'boardRank',
+          '方案排序',
+          [
+            ['balanced', '随目标排序'],
+            ['cards', '少用卡优先'],
+            ['eff', '单卡效率优先'],
+          ],
+          p.ranking,
+          'compact'
+        );
+        side = `${rank}<button data-act="settings" class="bmeta flat" title="设置全表约束">${esc(summary || '模型与卡数不限')}${ico('down', 12)}</button>`;
+      }
       $('bControls').innerHTML =
-        `<div class="tabbar btab"><div class="modes">${modes}</div><div class="bopt ${ask ? '' : 'supp'}">${side}${btn('resetBoard', ico('reset', 14) + '重置', 'flat')}</div></div>`;
+        `<div class="tabbar btab"><div class="modes">${modes}</div><div class="bopt ${ask ? '' : 'supp'}">${side}${summaryOnly ? '' : btn('resetBoard', ico('reset', 14) + '重置', 'flat')}</div></div>`;
       $('bFilter').innerHTML = `<div class="bfilters"><div class="bgroup">
  ${seg(
    'bGoal',
@@ -3011,7 +3019,7 @@ const scenarioSelection = (() => {
       const cell = (a, b = '') => '<th scope="col">' + a + (b ? '<small>' + b + '</small>' : '') + '</th>';
       return `<colgroup><col class="a1"><col class="a2"><col class="a3"><col class="descCol"><col class="loadcol">${two ? '<col class="gcol">' : ''}${ask ? '' : '<col class="peakcol">'}<col class="ncol"><col class="outcol"><col class="fcol"><col class="tcol"><col class="modelcol"><col class="cardcol"><col class="lastcol"></colgroup>
  <thead><tr class="h1"><th colspan="4" scope="colgroup">业务场景</th><th colspan="${2 + Number(two) + Number(!ask)}" scope="colgroup">${ask ? '客户需求' : '业务负载与承载'}</th><th colspan="3" scope="colgroup">测试数据</th><th colspan="2" scope="colgroup" title="${ask ? '当前门限下的首选配置' : '标注已选的行只显示指定资源，尚无建议并发'}">建议配置</th><th rowspan="2" class="action" scope="col">初筛结果</th></tr>
- <tr class="h2">${cell('一级场景') + cell('二级场景') + cell('三级场景') + cell('场景描述 ' + ico('pen', 12)) + cell('输入 / 输出', '公共前缀') + (two ? cell('模式') : '') + (ask ? '' : '<th scope="col" title="预留余量前，满足本次门限的最高实测并发">最高实测<small>达标并发</small></th>') + cell(ask ? '目标并发' : '建议并发', !ask && book.policy.estimate ? '参考在线人数' : '') + cell('输出吞吐', 'Token/s') + cell('TTFT', 'P90 · s') + cell('TPOT', 'P90 · ms') + cell('模型 / 版本') + cell('卡型 / PD')}</tr></thead>`;
+ <tr class="h2">${cell('一级场景') + cell('二级场景') + cell('三级场景') + cell(summaryOnly ? '场景描述' : '场景描述 ' + ico('pen', 12)) + cell('输入 / 输出', '公共前缀') + (two ? cell('模式') : '') + (ask ? '' : '<th scope="col" title="预留余量前，满足本次门限的最高实测并发">最高实测<small>达标并发</small></th>') + cell(ask ? '目标并发' : '建议并发', !ask && book.policy.estimate ? '参考在线人数' : '') + cell('输出吞吐', 'Token/s') + cell('TTFT', 'P90 · s') + cell('TPOT', 'P90 · ms') + cell('模型 / 版本') + cell('卡型 / PD')}</tr></thead>`;
     }
     const tagsOf = (d) =>
       d.custom
@@ -3019,7 +3027,7 @@ const scenarioSelection = (() => {
         : book.adjustments[d.id]
           ? '<span class="mod-dot" title="本行负载已调整" aria-label="本行负载已调整"></span>'
           : '';
-    const openAttr = (r) => 'data-scene="' + r.d.id + '" data-goal="' + r.goal + '"';
+    const openAttr = (r) => summaryOnly ? '' : 'data-scene="' + r.d.id + '" data-goal="' + r.goal + '"';
     const layerButton = (key, t, close, extra = '') =>
       btn(
         'fold',
@@ -3130,17 +3138,22 @@ const scenarioSelection = (() => {
       const { s, c, d, goal, ask, reco, kind, reason } = q;
       const v = sceneCells(q),
         two = bookGoal() === 'both';
-      const fixed = span
-        ? `<th scope="row" class="tier3" rowspan="${span}">${btn('scene', esc(d.name) + tagsOf(d), 'task', d.id, 'data-goal="' + goal + '" title="' + (ask ? '查看方案对照' : '查看承载核对') + ' · ' + esc(d.note) + '"')}</th>
+      const fixed = !span
+        ? ''
+        : summaryOnly
+          ? `<th scope="row" class="tier3" rowspan="${span}"><span class="task" title="${esc(d.note || '')}">${esc(d.name)}${tagsOf(d)}</span></th>
+  <td class="noteCell" rowspan="${span}"><span class="inlineNote" title="${esc(d.note || '')}"><span>${esc(d.note || '—')}</span></span></td>
+  <td class="bload" rowspan="${span}"><span class="loadlink"><span>${v.load}</span><small>${v.prefix}</small></span></td>`
+          : `<th scope="row" class="tier3" rowspan="${span}">${btn('scene', esc(d.name) + tagsOf(d), 'task', d.id, 'data-goal="' + goal + '" title="' + (ask ? '查看方案对照' : '查看承载核对') + ' · ' + esc(d.note) + '"')}</th>
   <td class="noteCell" rowspan="${span}">${btn('noteEdit', '<span>' + esc(d.note || '添加描述') + '</span>' + ico('pen', 13), 'inlineNote' + (!d.note ? ' noteEmpty' : ''), d.id, 'aria-label="编辑' + esc(d.name) + '的场景描述" title="' + esc(d.note || '添加描述') + '"')}</td>
-  <td class="bload" rowspan="${span}">${btn('scene', '<span>' + v.load + '</span><small>' + v.prefix + '</small>', 'loadlink', d.id, 'data-goal="' + goal + '" title="调整输入、输出和公共前缀"')}</td>`
-        : '';
+  <td class="bload" rowspan="${span}">${btn('scene', '<span>' + v.load + '</span><small>' + v.prefix + '</small>', 'loadlink', d.id, 'data-goal="' + goal + '" title="调整输入、输出和公共前缀"')}</td>`;
       const peak = ask ? '' : `<td class="bpeak${v.highest ? '' : ' r8empty'}" title="预留余量前的最高实测达标并发，不代表持续承载能力">${v.highest ?? '—'}</td>`;
       const observed = !ask && v.measured && !v.suggestion && v.measured.c !== v.highest;
+      const detailTitle = (text) => summaryOnly ? '' : ` title="${esc(text)}"`;
       const test = ['out', 'f', 't']
         .map(
           (key, i) =>
-            `<td class="meas ${v.measured ? riskColor(v.measured, c.L, key) : 'r8empty'}" title="${esc(v.evidence)}">${v.numbers[i]}${observed && i === 0 ? '<small>' + v.measured.c + ' 并发</small>' : ''}</td>`
+            `<td class="meas ${v.measured ? riskColor(v.measured, c.L, key) : 'r8empty'}"${detailTitle(v.evidence)}>${v.numbers[i]}${observed && i === 0 ? '<small>' + v.measured.c + ' 并发</small>' : ''}</td>`
         )
         .join('');
       const descr = v.candidate
@@ -3149,7 +3162,7 @@ const scenarioSelection = (() => {
             : !ask && c.chosen.trendOnly
               ? '仅供趋势参考。'
               : '') + configName(v.candidate)
-        : '暂无可建议配置，点击初筛结果核对';
+        : '暂无可建议配置' + (summaryOnly ? '' : '，点击初筛结果核对');
       const config = (cls, parts) =>
         `<td class="${cls} ${parts.length ? '' : 'r8empty'}" title="${esc(descr)}">${parts.length ? esc(parts[0]) + '<small>' + esc(parts[1]) + '</small>' : '—'}</td>`;
       const step = ask
@@ -3167,7 +3180,7 @@ const scenarioSelection = (() => {
               (q.online ? q.online.detail + ' ' : '') +
               v.evidence
             : '暂无建议并发，点击场景查看档位和依据';
-      const num = `<td class="bnum ${v.shown === '—' ? 'r8empty' : ''}" title="${esc(label)}">${v.shown}${!ask && c.chosen.manual ? '<small class="manualFlag">手动指定</small>' : ''}${v.sub ? '<small class="' + (q.online ? 'estCount' : '') + '">' + esc(v.sub) + '</small>' : ''}</td>`;
+      const num = `<td class="bnum ${v.shown === '—' ? 'r8empty' : ''}"${detailTitle(label)}>${v.shown}${!ask && c.chosen.manual ? '<small class="manualFlag">手动指定</small>' : ''}${v.sub ? '<small class="' + (q.online ? 'estCount' : '') + '">' + esc(v.sub) + '</small>' : ''}</td>`;
       const result =
         ask && reco
           ? resultLabel(c, reason, kind)
@@ -3182,7 +3195,7 @@ const scenarioSelection = (() => {
         test +
         config('bmodel', v.model) +
         config('bcard', v.device) +
-        `<td class="baction">${btn('scene', result + ico('arrow', 13), 'openCase', d.id, 'data-goal="' + goal + '" aria-label="' + esc(d.name) + ' ' + intentName(goal) + ' ' + reason + (ask ? ' 查看方案对照' : ' 查看承载核对') + '" title="' + esc(step) + '"')}</td>`
+        `<td class="baction">${summaryOnly ? '<span class="openCase">' + result + '</span>' : btn('scene', result + ico('arrow', 13), 'openCase', d.id, 'data-goal="' + goal + '" aria-label="' + esc(d.name) + ' ' + intentName(goal) + ' ' + reason + (ask ? ' 查看方案对照' : ' 查看承载核对') + '" title="' + esc(step) + '"')}</td>`
       );
     }
 
@@ -3202,7 +3215,7 @@ const scenarioSelection = (() => {
           const b = ls[0].d,
             closed = book.collapsed.has(b.b);
           const aCell = first
-            ? `<th class="tier1" scope="rowgroup" rowspan="${n}">${layerButton(d.a, d.A, false)}${btn('addScene', ico('plus', 12) + '新增', 'groupAdd', d.a, 'aria-label="在' + esc(d.A) + '下新增场景"')}</th>`
+            ? `<th class="tier1" scope="rowgroup" rowspan="${n}">${layerButton(d.a, d.A, false)}${summaryOnly ? '' : btn('addScene', ico('plus', 12) + '新增', 'groupAdd', d.a, 'aria-label="在' + esc(d.A) + '下新增场景"')}</th>`
             : '';
           first = false;
           if (closed) {
@@ -3248,6 +3261,7 @@ const scenarioSelection = (() => {
         head2.cells[3].remove();
         t.querySelector('.descCol').remove();
         t.querySelectorAll('.noteCell').forEach((td) => {
+          if (summaryOnly) return td.remove();
           const btn = td.querySelector('button');
           btn.title = btn.innerText || '编辑描述';
           btn.className = 'smallNote5';
@@ -3273,7 +3287,7 @@ const scenarioSelection = (() => {
 
       $('foldAll').innerHTML = book.collapsed.size ? ico('down', 14) + '展开全部' : ico('arrow', 14) + '收起全部';
       $('foldAll').disabled = !rendered.length;
-      $('boardtools').querySelector('[data-act="exportBook"]').disabled = guest || !rendered.length;
+      $('boardtools').querySelector('[data-act="exportBook"]').disabled = !rendered.length;
       m.innerHTML = rendered.length
         ? `<table class="big ${boardAsk() ? '' : book.policy.estimate ? 'supply estOn' : 'supply'} ${bookGoal() === 'both' ? 'twins' : ''}" aria-label="三级业务场景、负载、测试数据与建议配置">${headOfBook()}${renderBody(rendered)}</table>`
         : `<div class="empty"><div class="emptyIcon">${ico('search', 24)}</div><h3>当前筛选没有匹配的场景</h3><p>可用场景名、模型名或输入输出长度检索。</p>${btn('clearSearch', '清除筛选', 'plain')}</div>`;
@@ -3286,8 +3300,9 @@ const scenarioSelection = (() => {
         m.scrollLeft = 0;
       }
 
-      $('rowHint').textContent =
-        '点击三级场景查看' + (boardAsk() ? '方案对照' : '承载核对') + (guest ? '' : '，点击描述可编辑');
+      $('rowHint').textContent = summaryOnly
+        ? '导出场景表包含筛选结果中的折叠场景'
+        : '点击三级场景查看' + (boardAsk() ? '方案对照' : '承载核对') + '，点击描述可编辑';
       const distinct = uniq(rendered.map((r) => r.d.id)).length;
       const counts = ['hit', 'fail', 'gap', 'review'].map((k, i) => [
         k,
@@ -3311,7 +3326,7 @@ const scenarioSelection = (() => {
         ' 仅供初筛。' +
         esc(localMsg()) +
         '。</span><span class="bottomActions">' +
-        link('source', '数据说明') +
+        (summaryOnly ? '' : link('source', '数据说明')) +
         '</span>';
     }
     function drawBoard(keep = false) {
@@ -3320,7 +3335,7 @@ const scenarioSelection = (() => {
       persist();
       updateMessage();
       drawRows(keep);
-      if ($('work').hidden) syncContext();
+      if (!summaryOnly && $('work').hidden) syncContext();
     }
     function syncContext() {
       mode = book.method;
@@ -3421,14 +3436,14 @@ const scenarioSelection = (() => {
       ]);
     }
     function exportBook() {
-      if (!rendered.length || !mayExport()) return;
+      if (!rendered.length || !mayExport('book')) return;
       const h = bookHeaders(),
         data = rendered.map((x) => sceneCells(x).rows);
       const scene = boardAsk() ? '按需求选配置' : '按资源查承载';
       const tier = bookGoal() === 'both' ? '两种对照' : intentName(bookGoal());
       const trend = !boardAsk() && rendered.some((x) => x.c.chosen.trendOnly && x.c.chosen.suggested);
       const name = ['Performance_LAB', '业务场景表', scene, tier, trend ? '仅供趋势参考' : '选型初筛'].join('_');
-      downloadFile(name + '.csv', [h, ...data].map((a) => a.map(exportValue).join(',')).join('\r\n'), 'text/csv');
+      downloadFile(name + '.csv', [h, ...data].map((a) => a.map(exportValue).join(',')).join('\r\n'), 'text/csv', 'book');
       notify(
         '已导出 ' +
           data.length +
@@ -3562,6 +3577,7 @@ const scenarioSelection = (() => {
     }
 
     function openScene(id, g, seed) {
+      if (summaryOnly) return;
       manualDraft.clear();
       const d = findScene(id);
       if (!d || !isLive() || !configs.length) return;
@@ -3623,7 +3639,7 @@ const scenarioSelection = (() => {
     function saveScene() {
       const s = st(),
         d = currentScene;
-      if (!ctx || !d || guest || validate(s) || !isLive() || !lcFresh()) return;
+      if (!ctx || !d || summaryOnly || validate(s) || !isLive() || !lcFresh()) return;
       if (s.mode === 'supply')
         for (const a of ctx.pair) {
           const key = manualKey(s, ctx, a.goal);
@@ -3726,15 +3742,13 @@ const scenarioSelection = (() => {
         btn('export', ico('download', 14) + '导出明细', 'plain') +
         btn('deskClose', '取消', 'plain') +
         btn('deskApply', sceneApplyLabel(), 'primary');
-      $('applyhint').textContent = guest
-        ? '游客模式仅供查看，本行临时筛选不会保存。'
-        : switching
-          ? ask
-            ? '切回按需求选配置，应用本行并发和负载。'
-            : '按此配置查询全表承载，同时应用本行负载。'
-          : (ask ? '仅更新本行的负载与采样条件。' : '点击「更新本行」保存负载、采样条件及并发选择。') +
-            localMsg() +
-            '。';
+      $('applyhint').textContent = switching
+        ? ask
+          ? '切回按需求选配置，应用本行并发和负载。'
+          : '按此配置查询全表承载，同时应用本行负载。'
+        : (ask ? '仅更新本行的负载与采样条件。' : '点击「更新本行」保存负载、采样条件及并发选择。') +
+          localMsg() +
+          '。';
     }
     function queryForm() {
       const s = st(),
@@ -4078,11 +4092,11 @@ const scenarioSelection = (() => {
       return true;
     }
     // Persist user inputs and scenario definitions only. Shared browser sessions
-    // on the public endpoint use tab-local preferences; guests never write them.
+    // on the public endpoint use tab-local preferences; summary-only accounts neither load nor save them.
     function startStore() {
       storeKey = ['performanceLAB.scene.v1', LAB_SHARED.mode || 'offline', location.pathname].join('.');
       restoreState(null);
-      if (guest) return;
+      if (summaryOnly) return;
       let saved;
       try {
         storage = publicEntry ? sessionStorage : localStorage;
@@ -4114,7 +4128,7 @@ const scenarioSelection = (() => {
       }
     }
     function persist() {
-      if (guest || !storage || !isLive()) return;
+      if (summaryOnly || !storage || !isLive()) return;
       try {
         const next = JSON.stringify(sceneState());
         if (next !== lastStored) {
@@ -4133,8 +4147,8 @@ const scenarioSelection = (() => {
       }
     }
     const localMsg = () =>
-      guest
-        ? '游客只读，筛选仅本次有效'
+      summaryOnly
+        ? '主表只读，筛选仅本次有效'
         : canKeep
           ? publicEntry
             ? '场景和选型条件仅保存在当前标签页'
@@ -4844,7 +4858,7 @@ const scenarioSelection = (() => {
           '</b><span>' +
           esc(kRule(s)) +
           '</span>' +
-          (guest ? '' : link('checkTrial', '策略试算 ' + ico('arrow', 12))) +
+          link('checkTrial', '策略试算 ' + ico('arrow', 12)) +
           '</div></div>';
       const boundary = ask && !t.reason && t.trendOnly ? kBoundary(t) + '。' : '';
 
@@ -4946,7 +4960,7 @@ const scenarioSelection = (() => {
         s.mode === 'ask' && r && t.first
           ? ' · ' + r.c + ' 并发' + (r.c <= t.first.x ? '在区间前' : '已达区间上端或更高')
           : '';
-      const act = where === 'detail' && !guest ? link('checkTrial', '策略试算 ' + ico('arrow', 12)) : '';
+      const act = where === 'detail' ? link('checkTrial', '策略试算 ' + ico('arrow', 12)) : '';
 
       return `<div class="kNote">${tag(kneeMode(s), 'teal')}<strong>${esc(marker)}</strong><span>${esc(reason + target)}</span>${act}</div>`;
     }
@@ -5330,6 +5344,32 @@ const scenarioSelection = (() => {
         '</svg></div></div>'
       );
     }
+    function searchBook(keyword) {
+      book.keyword = keyword;
+      book.collapsed.clear();
+      drawRows();
+    }
+
+    // Only the table is interactive in summary mode. Do not bind any detail or edit handlers.
+    if (summaryOnly) {
+      $('work').remove();
+      $('modal').remove();
+      const allowed = new Set(['bookMode', 'bGoal', 'fold', 'foldAll', 'clearSearch', 'exportBook']);
+      workspace.addEventListener('click', (e) => {
+        const el = e.target.closest('[data-act]');
+        if (allowed.has(el?.dataset.act) && isLive()) boardClick(el.dataset.act, el.dataset.id);
+      });
+      workspace.addEventListener('input', ({ target }) => {
+        if (target.id === 'bSearch' && isLive()) searchBook(target.value);
+      });
+      workspace.addEventListener('change', ({ target }) => {
+        if ((target.id === 'bStatus' || target.id === 'bConf') && isLive()) boardChange(target);
+      });
+      startStore();
+      bootBoard();
+      return;
+    }
+
     root.addEventListener('keydown', (e) => {
       if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.dot5')) {
         e.preventDefault();
@@ -5362,12 +5402,7 @@ const scenarioSelection = (() => {
         if (id === 'zshare') $('drawerbody').scrollTop = $('drawerbody').scrollHeight;
         return;
       }
-      if (id === 'bSearch') {
-        book.keyword = el.value;
-        book.collapsed.clear();
-        drawRows();
-        return;
-      }
+      if (id === 'bSearch') return searchBook(el.value);
       if (id === 'finder') {
         browseState.kw = el.value;
         browseState.page = 0;
@@ -5447,7 +5482,7 @@ const scenarioSelection = (() => {
         return;
       }
       if (el?.dataset.act === 'kChoice') {
-        if (!guest && $('kSelector')) {
+        if ($('kSelector')) {
           $('kSelector').dataset.mode = el.dataset.id;
           kSync(true);
           $('kSelector').querySelector('[aria-pressed=true]').focus({ preventScroll: true });
@@ -5455,34 +5490,6 @@ const scenarioSelection = (() => {
         return;
       }
 
-      if (
-        guest &&
-        [
-          'savePlan',
-          'exportBook',
-          'export',
-          'saveNote',
-          'noteEdit',
-          'removeTask',
-          'confirmRemove',
-          'commitTask',
-          'addScene',
-          'manageTask',
-          'deskApply',
-          'manualChoose',
-          'manualConfirm',
-          'manualAuto',
-          'applySettings',
-          'settings',
-          'applyRef',
-          'load128',
-          'draftGoal',
-          'draftSet',
-        ].includes(el?.dataset.act)
-      ) {
-        notify('游客仅可浏览');
-        return;
-      }
       if (e.target === $('work')) {
         closeScene();
         return;

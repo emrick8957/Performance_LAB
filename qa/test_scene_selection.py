@@ -532,6 +532,67 @@ def verify_people_restore(page):
     print("PASS scene demand unit switch, old preferences, unaffected rows and invalid share protection")
 
 
+def verify_summary(page, user):
+    loc = page.locator
+    export = loc('#boardtools [data-act="exportBook"]')
+    assert loc('#boardtools button').count() == 1 and export.is_enabled()
+    assert loc('.nav[data-view="design"]').is_visible() == (user == "lab")
+    for mode in ("ask", "supply"):
+        loc(f'#bControls [data-id="{mode}"]').click()
+        if mode == "supply":
+            page.set_viewport_size({"width": 1085, "height": 850})
+            loc("#bConf").select_option(label=next(v for v in loc("#bConf option").all_inner_texts() if "模型甲" in v))
+        assert not loc('#workspace :is([data-gate], #boardRank, #bReserve, [data-scene], [role=dialog])').count()
+        actions = loc('#workspace [data-act]').evaluate_all("els=>els.map(e=>e.dataset.act)")
+        assert set(actions) == {"exportBook", "fold", "foldAll", "bookMode", "bGoal"}
+        assert loc('#matrix :is(.tier3,.bload,.baction,.noteCell) :is(button,a,[tabindex])').count() == 0
+        for goal in ("fast", "bulk", "both"):
+            loc(f'#bFilter [data-id="{goal}"]').click()
+            assert loc('#matrix .sceneLine').count() == (26 if goal == "both" else 13)
+        loc("#bStatus").select_option(label="待补测")
+        assert 0 < loc('#matrix .sceneLine').count() < 26
+        loc("#bStatus").select_option(label="全部结果")
+        loc("#bSearch").fill("没有该场景")
+        assert export.is_disabled()
+        loc('#matrix [data-act="clearSearch"]').click()
+        loc("#bSearch").fill("跨文件修复")
+        assert loc("#matrix .sceneLine").count() == 2
+        for cell in (".tier3", ".bload", ".bnum", ".meas", ".baction"):
+            loc("#matrix " + cell).first.click()
+        loc("#matrix").press("Enter")
+        # A stale UI action must not reach a detail/edit handler even when dispatched directly.
+        loc("#matrix").evaluate("""matrix => {
+          const b = document.createElement('button');
+          matrix.append(b);
+          b.dataset.id='repair';
+          for (const act of ['scene','noteEdit','addScene','settings','source','export']) {
+            b.dataset.act=act;
+            b.click();
+          }
+          b.remove();
+        }""")
+        assert not loc('#workspace :is(#work,#modal,#evidence,#result,#drawerbody)').count()
+        loc("#foldAll").click()
+        assert not loc("#matrix .sceneLine").count()
+        with page.expect_download() as download:
+            export.click()
+        file = download.value
+        assert "业务场景表" in file.suggested_filename and file.suggested_filename.endswith(".csv")
+        with file.path().open(encoding="utf-8-sig", newline="") as src:
+            rows = list(csv.DictReader(src))
+        assert len(rows) == 2 and all(r["三级场景"] == "跨文件修复" for r in rows)
+        assert {r["模式"] for r in rows} == {"低时延", "高吞吐"}
+        assert ("目标并发" if mode == "ask" else "建议并发") in rows[0]
+        assert all(key not in str(rows) for key in ("QA-private", "TS-QA", "RUN-", "测试批次"))
+        loc("#foldAll").click()
+        loc("#bSearch").clear()
+    loc('.nav[data-view="overview"]').click()
+    loc('.nav[data-view="scenarioSelection"]').click()
+    assert loc('#matrix .sceneLine').count() == 13 and export.is_enabled()
+    assert not loc('#workspace [data-act="scene"]').count()
+    print(f"PASS {user}: table-only navigation, both tabs, filters, folded CSV, no details or editing")
+
+
 def shared_checks(browser, folder, errors):
     database = folder / "scenes.sqlite"
     store = WorkspaceStore(database)
@@ -546,8 +607,9 @@ def shared_checks(browser, folder, errors):
             route.continue_()
 
     with actual_service(folder, database) as (public, local, admin, _):
-        for base, guest in [(public, True), (public, False), (local, False)]:
-            headers = {"X-Performance-LAB-Access": "guest"} if guest else {}
+        for base, user in [(public, "guest"), (public, "lab"), (public, "reviewer"), (public, ""), (local, "lab")]:
+            headers = {"X-Performance-LAB-Access": user} if user else {}
+            summary = base == public and user in {"guest", "lab"}
             with browser.new_context(extra_http_headers=headers) as context:
                 context.route("**/*", readonly)
                 page = context.new_page()
@@ -555,10 +617,22 @@ def shared_checks(browser, folder, errors):
                 page.set_default_timeout(6000)
                 loc = page.locator
                 assert page.goto(base + "/?view=scenarioSelection").ok
-                assert page.evaluate("LAB_SHARED.guest") == guest
+                assert page.evaluate("LAB_SHARED.guest") == (user == "guest")
+                assert page.evaluate("LAB_SHARED.sceneSummaryOnly") == summary
                 assert loc("#matrix .sceneLine").count() == 13
-                for action in ["exportBook", "addScene"]:
-                    assert loc(f'#boardtools [data-act="{action}"]').is_visible() != guest
+                if summary:
+                    verify_summary(page, user)
+                    assert not page.evaluate("""() => [localStorage, sessionStorage].some(store=>
+                        Object.keys(store).some(k=>k.startsWith('performanceLAB.scene.')))""")
+                    # A restricted login must ignore and preserve data left by an earlier user.
+                    pref = "performanceLAB.scene.v1.public./"
+                    page.evaluate("k=>sessionStorage.setItem(k,'prior-account')", pref)
+                    page.reload()
+                    assert loc("#matrix .sceneLine").count() == 13 and not loc("#work").count()
+                    assert page.evaluate("k=>sessionStorage.getItem(k)", pref) == "prior-account"
+                    continue
+                for action in ["exportBook", "addScene", "taxonomy", "help"]:
+                    assert loc(f'#boardtools [data-act="{action}"]').is_visible()
                 loc('#matrix .tier3 [data-id="repo"]').first.click()
                 loc('#checkDemand .newRank [data-act="row"]').first.click()
                 assert ("QA-private" in loc("#workspace #drawerbody").inner_text()) == (base == local)
@@ -569,15 +643,14 @@ def shared_checks(browser, folder, errors):
                 loc("#bConf").select_option(label=next(v for v in loc("#bConf option").all_inner_texts() if "模型甲" in v))
                 loc('#matrix .tier3 [data-id="repair"]').first.click()
                 assert loc("#evidence .r5Levels tbody tr").count() == 8
-                assert loc('#evidence [data-act="manualChoose"]').count() == (0 if guest else 8)
-                if not guest:
-                    loc('#evidence [aria-label="将 48 设为建议并发"]').click()
-                    loc('#tools [data-act="deskApply"]').click()
-                    assert "手动指定" in loc("#matrix").inner_text()
+                assert loc('#evidence [data-act="manualChoose"]').count() == 8
+                loc('#evidence [aria-label="将 48 设为建议并发"]').click()
+                loc('#tools [data-act="deskApply"]').click()
+                assert "手动指定" in loc("#matrix").inner_text()
                 assert page.evaluate("""() => [localStorage,sessionStorage].map(store=>
                     Object.keys(store).some(k=>k.startsWith('performanceLAB.scene.')))""") == [
                     base == local,
-                    base == public and not guest,
+                    base == public,
                 ]
         assert not writes and before == store.get(admin=True), writes
         with browser.new_page() as page:
@@ -588,7 +661,15 @@ def shared_checks(browser, folder, errors):
             # An export on a stale tab must refresh first and must not contain withdrawn data.
             downloads = []
             page.on("download", lambda file: downloads.append(file.suggested_filename))
-            publish(store, "withdraw", ["PICK"])
+            with browser.new_page(extra_http_headers={"X-Performance-LAB-Access": "lab"}) as summary_page:
+                summary_page.on("pageerror", lambda e: errors.append(e))
+                summary_page.on("download", lambda file: downloads.append(file.suggested_filename))
+                assert summary_page.goto(public + "/?view=scenarioSelection").ok
+                assert summary_page.evaluate("sceneBaselineRows().some(r=>r.runId==='PICK')")
+                publish(store, "withdraw", ["PICK"])
+                summary_page.locator('#boardtools [data-act="exportBook"]').click()
+                summary_page.wait_for_function("!sceneBaselineRows().some(r=>r.runId==='PICK')", timeout=6000)
+                assert not summary_page.locator('#workspace [data-act="scene"]').count()
             page.locator('#boardtools [data-act="exportBook"]').click()
             page.wait_for_function("!sceneBaselineRows().some(r=>r.runId==='PICK')", timeout=6000)
             assert not downloads, downloads
