@@ -1,5 +1,9 @@
 # Performance LAB
 
+V1.1.35 在「测试套与结果」的发布抽屉中增加基线对比。所选工况已有基线时，可按列查看当前记录和候选的 QPS、TTFT P90、TPOT P90 及原测试评价。候选值下方同时显示差值和变化率。点击「来源详情」可核对各条记录的来源与配置差异。
+
+已有基线默认保留。选择「改用候选」后填写替换原因。没有当前基线的工况按原规则新增。确认前可在抽屉底部核对新增、替换和保留数量。详见[发布对比规则](docs/系统设计与数据契约.md#v1135--发布前基线对比)。
+
 V1.1.34 在「模型性能基线」下增加「场景选型推荐」，入口为 `?view=scenarioSelection`。按需求选配置时，先选低时延或高吞吐，再点击三级场景核对目标并发、首选和备选。按资源查承载时，先选择模型与部署配置，再进入场景核对实测档位。主表只显示选型结果，方案对照与承载核对均在场景详情内。
 
 按资源查承载时，「最高实测达标并发」表示预留时延余量前通过本次门限的最高实测档。「建议并发」还要考虑余量、策略和证据。没有建议时可点击初筛结果查看原因。场景表 CSV 逐行标明原测试超限、仅供趋势参考等限制。
@@ -129,6 +133,7 @@ python -X utf8 qa/test_port_restart.py
 python -X utf8 qa/test_http.py
 python -X utf8 qa/test_token_filters.py
 python -X utf8 qa/test_scene_selection.py
+python -X utf8 qa/test_baseline_browser.py
 node qa/test_pa_algorithm.js
 node qa/test_pa_contracts.js
 python -X utf8 qa/test_pa_charts.py --screens qa/output/pa-charts
@@ -137,6 +142,8 @@ python -X utf8 qa/test_pa_browser.py
 python -X utf8 qa/test_pa_intervals.py
 python -X utf8 qa/test_compare_pa_v122.py --screens qa/output/compare-pa
 ```
+
+基线浏览器回归包含发布前对比、热力图和场景选型。请先安装 `requirements-shared.txt` 中的依赖，并将工程根目录加入 `PYTHONPATH`。可单独运行 `python -X utf8 qa/test_publish_comparison.py` 验证发布前对比，测试只使用隔离的合成工作区和临时 SQLite。
 
 「版本与硬件分析」回归使用隔离的浏览器工作区及临时共享服务。安装 `requirements-shared.txt` 中的依赖，将工程根目录加入 `PYTHONPATH` 后运行 `python -X utf8 qa/test_report_charts.py`。可加 `--screens qa/output/reports` 保存截图。用 `python -X utf8 qa/test_baseline_query_fields.py --previous "<上一版 dist 目录>"` 核对前后版本的指标与原标签。
 

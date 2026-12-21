@@ -379,7 +379,7 @@ function baselineMetrics(run) {
   return ['QPS ' + fmt(v.qps,4), 'TTFT P90 ' + fmt(v.ttft_p90,2), 'TPOT P90 ' + fmt(v.tpot_p90,2)].join(' · ');
 }
 
-function baselineExtras(group) {
+function baselineExtraDifferences(group, runs) {
   const compared = [...(group.current ? [group.current] : []), ...group.candidates];
   const fields = {weights:'权重版本',tokenizer:'Tokenizer',build:'镜像',cann:'CANN',driver:'驱动',firmware:'固件',
     product_combination:'产品组合',parallel:'并行策略',features:'特性与调度',cacheMethod:'缓存构造',dMechanism:'纯D机制',
@@ -387,17 +387,33 @@ function baselineExtras(group) {
     ref_ttft:'参考 TTFT',ref_tpot:'参考 TPOT',scanMinN:'摸高最少请求',scanFactor:'每并发请求数',
     scanRepeat:'摸高重复次数',scanConfirmRepeat:'复测次数',scanRateSeconds:'速率采样时长',
     scanRateCap:'速率采样并发上限',sequenceContext:'W07 有效上下文',sequenceReserve:'W07 Token 预留'};
+  if (runs) Object.assign(fields, {targetTTFT:'TTFT 目标 (s)',targetTPOT:'TPOT 目标 (ms)'});
   const sources = compared.map(item => {
     try {
-      const {suite,row} = baselineRunConfig(DB.results.find(run => run.id === item.runId));
-      return {...suite.profile,...row,sequenceContext:row.maxSequence?.effectiveContext,
+      const {suite,row} = baselineRunConfig(runs ? runs.get(item.runId) : DB.results.find(run => run.id === item.runId));
+      const values = {...suite.profile,...row,sequenceContext:row.maxSequence?.effectiveContext,
         sequenceReserve:row.maxSequence?.reserve};
+      if (runs) {
+        values.targetTTFT = targetApplicable(row,'ttft') ? executionTarget(row,'ttft') : '不适用';
+        values.targetTPOT = targetApplicable(row,'tpot') ? executionTarget(row,'tpot') : '不适用';
+      }
+      return values;
     } catch { return {}; }
   });
   return Object.entries(fields).flatMap(([name,label]) => {
     const values = sources.map(s => String(s[name] ?? '').trim() || '未登记');
-    return new Set(values).size > 1 ? [label + '：' + values.join(' / ')] : [];
-  }).join(' · ');
+    return new Set(values).size > 1 ? [{label,values}] : [];
+  });
+}
+
+function baselineExtras(group) {
+  return baselineExtraDifferences(group).map(({label,values})=>label+'：'+values.join(' / ')).join(' · ');
+}
+
+function baselineReviewFields(group,index) {
+  if (group.current?.kind !== 'final' || !group.candidates.some(item=>item.kind==='existing')) return '';
+  return '<label class="checkline"><input type="checkbox" data-bg-approval="'+index+'"> 管理员已完成专项审核</label>'+
+    '<input class="finput" type="text" maxlength="2000" data-bg-evidence="'+index+'" placeholder="实际证据引用">';
 }
 
 function baselineOpen(request, alreadyConfirmed = false) {
@@ -413,13 +429,13 @@ function baselineOpen(request, alreadyConfirmed = false) {
       baselineSubmit(request,preview,crypto.randomUUID(),choices).catch(error=>toast(error.message));
       return;
     }
-    baselineDialog = {request,preview,requestId:crypto.randomUUID()};
     const migration = request.operation === 'migrate';
     const heading = migration?'核对历史发布':withdrawal?'确认移除当前基线':'选择要发布的测试结果';
     const total=preview.groups.reduce((count,g)=>count+g.candidates.length,0);
     const summary = total+' 条可选记录 · '+preview.groups.length+' 个工况 · '+
       preview.groups.filter(group=>group.current).length+' 个工况已有基线 · '+preview.blocked.length+' 条暂不可选';
-    const groups = preview.groups.map((group,index) => {
+    const compare = request.operation === 'publish' && preview.groups.some(group=>group.current);
+    const groups = compare ? publishComparison.render(preview.groups) : preview.groups.map((group,index) => {
       const [,w,env,path] = JSON.parse(group.key);
       const spec = [env[0],env[1],env[2],env[3]+'卡',env[4],env[5],routeText(path),w[1],
         w[2]+'/'+w[3]+' Token','前缀 '+w[4],w[0]==='fixed'?'N/C/R '+w.slice(5,8).join('/'):'TTFT/TPOT '+w.slice(8,10).join('/')+' · '+w.slice(10,13).join(' / ')].join(' · ');
@@ -435,9 +451,7 @@ function baselineOpen(request, alreadyConfirmed = false) {
       }).join('');
       const preserve = prior && !withdrawal ? '<label class="checkline"><input type="radio" name="bg-'+index+'" value="" checked> 保留当前基线（不变更）</label>' : '';
       const notes = prior || withdrawal ? '<input class="finput" type="text" maxlength="2000" data-bg-reason="'+index+'" placeholder="替换或撤销原因">' : '';
-      const review = prior && !withdrawal && group.current.kind === 'final' && group.candidates.some(item=>item.kind==='existing') ?
-        '<label class="checkline"><input type="checkbox" data-bg-approval="'+index+'"> 管理员已完成专项审核</label>'+
-        '<input class="finput" type="text" maxlength="2000" data-bg-evidence="'+index+'" placeholder="实际证据引用">' : '';
+      const review = prior && !withdrawal ? baselineReviewFields(group,index) : '';
       const extras = baselineExtras(group);
       return '<section class="panel"><div class="panelbody"><p>'+esc(spec)+'</p>'+old+preserve+candidates+
         (extras?'<p class="muted">其他配置差异 '+esc(extras)+'</p>':'')+notes+review+'</div></section>';
@@ -445,8 +459,12 @@ function baselineOpen(request, alreadyConfirmed = false) {
     const blocked = preview.blocked.length ? note(preview.blocked.map(item=>esc(item.runId+' · '+baselineIssue(item))).join('<br>'),'warning') : '';
     const acknowledge = migration && preview.blocked.length ?
       '<label class="checkline"><input id="bg-pending" type="checkbox"> 保留 '+preview.blocked.length+' 条待核旧发布的历史</label>' : '';
-    openDrawer(heading,summary,groups+blocked+acknowledge+'<p id="bg-status" role="status"></p>',b6('取消','close6')+
+    const status = '<p id="bg-status" role="status"></p>';
+    baselineDialog = {request,preview,requestId:crypto.randomUUID()};
+    openDrawer(heading,summary,groups+blocked+acknowledge+(compare?'':status),
+      (compare?status:'')+b6('取消','close6')+
       '<button class="primary" type="button" id="bg-confirm" data-v6="publish-now" disabled>确认发布</button>');
+    if (compare) publishComparison.bind($('drawerbody').querySelector('.bg-compare'));
     baselineSelection();
   } catch (error) { toast(error.message); }
 }

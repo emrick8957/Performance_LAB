@@ -1,0 +1,94 @@
+/* Only the publish preview uses this layout. The drawer body stays the sole scroll container. */
+.drawer:has(.bg-compare) {width:min(990px,96vw)}
+.drawer:has(.bg-compare) .drawerbody {padding-top:0;scroll-padding-block:65px 12px}
+.drawer:has(.bg-compare) .drawerfoot {align-items:center}
+.drawer:has(.bg-compare) #bg-status {margin:0 auto 0 0;font-size:13px;line-height:1.6}
+.drawer:has(.bg-compare) .drawerfoot button {flex:none}
+.bg-compare {--bg-muted:#52697a;--bg-border:#d7e2e9;--bg-warn:#92500a;color:var(--ink);margin-block:14px;font-size:13px}
+.bg-compare [hidden] {display:none}
+.bg-specs,.bg-legend {display:flex;flex-wrap:wrap;align-items:baseline;gap:5px 14px;color:var(--bg-muted)}
+.bg-specs>* {overflow-wrap:anywhere;min-width:0}
+.bg-specs strong {font-size:16px;color:var(--ink)}
+.bg-legend {margin:14px 0 8px;font-size:12px}
+.bg-legend span {white-space:nowrap}
+.bg-legend span:first-child {margin-left:auto}
+.bg-legend span::before {content:'';display:inline-block;vertical-align:2px;width:6px;height:6px;background:currentColor;border-radius:50%;margin-right:5px}
+.bg-compare table {table-layout:fixed;border:1px solid var(--bg-border);border-radius:7px;font-size:13px;font-variant-numeric:tabular-nums}
+.bg-compare th,.bg-compare td {padding:10px 12px;white-space:normal;overflow-wrap:anywhere;vertical-align:middle;line-height:1.45}
+.bg-compare thead th {background:#f2f6f9;color:#294456;font-size:14px;top:0;z-index:2}
+.bg-compare thead th:nth-child(2) {width:18%}
+.bg-compare small {display:block;font-size:12px;color:var(--bg-muted);font-weight:400;margin-top:3px}
+.bg-compare .bg-number {text-align:right}
+.bg-compare .bg-eval {text-align:center}
+.bg-compare tbody+tbody tr:first-child>* {border-top:2px solid #ccdae3}
+.bg-compare .bg-work {position:static;background:#f8fafc;border-right:1px solid var(--line);color:var(--bg-muted);font-size:12px;font-weight:400}
+.bg-work strong {display:block;color:var(--ink);font-size:15px;margin-bottom:4px}
+.bg-work button {display:block;padding:2px 5px 2px 0;margin-top:7px;border:none;background:transparent;color:#086c83;font-size:13px}
+.bg-work button::after {content:'';display:inline-block;height:5px;width:5px;margin:0 0 3px 7px;transform:rotate(45deg);border:solid currentColor;border-width:0 1.5px 1.5px 0}
+.bg-work button[aria-expanded=true]::after {transform:rotate(225deg);margin-bottom:0}
+.bg-option td {cursor:pointer;background:white}
+.bg-option:hover td {background:#f5f9fc}
+.bg-option:has(:checked) td {background:#eff9fa}
+.bg-option:has(:checked) .bg-choice {box-shadow:inset 3px 0 var(--accent);color:#086778;font-weight:650}
+.bg-choice label {display:flex;align-items:center;gap:9px;font-size:14px;cursor:pointer;color:inherit}
+.bg-choice input {width:16px;height:16px;margin:0;accent-color:var(--accent);flex:none}
+.bg-choice span {min-width:0}
+.bg-compare td.bg-number {font-size:16px;font-weight:600}
+.bg-delta {display:block;color:var(--bg-muted);font-weight:500;margin-top:2px;font-size:12.5px}
+.bg-rate {white-space:nowrap}
+.bg-rate::before {content:' · ';opacity:.7}
+.bg-compare .bg-better {color:#13734e}
+.bg-compare .bg-worse {color:#ba3b39}
+.bg-warning {display:inline-block;background:#fff2dc;color:var(--bg-warn);font-weight:600;padding:3px 6px;border-radius:5px;font-size:12px}
+.bg-compare .bg-subhead td {background:#f7f9fb;padding:7px 12px}
+.bg-subhead span {color:var(--bg-warn)}
+.bg-replace td,.bg-details td {background:#f7fbfc}
+.bg-replace label,.bg-review {display:flex;align-items:center;gap:8px}
+.bg-replace label {font-weight:600}
+.bg-replace .finput {flex:1;min-width:0;font-weight:400}
+.bg-review {margin-top:7px}
+.bg-details dl {margin:0;display:grid;grid-template-columns:minmax(80px,17%) 1fr;gap:6px 12px}
+.bg-details dt {color:var(--bg-muted)}
+.bg-details dd {margin:0}
+.bg-compare :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:930px){
+  .bg-compare th,.bg-compare td {padding:9px 7px}
+  .bg-choice label {gap:5px;font-size:13px}
+  .bg-compare td.bg-number {font-size:15px}
+  .bg-delta {font-size:12px}
+}
+@media(max-width:800px){
+  .bg-rate {display:block}
+  .bg-rate::before {content:''}
+}
+@media(max-width:710px){
+  .drawer:has(.bg-compare) {width:100vw}
+  .drawer:has(.bg-compare) .drawerfoot {flex-wrap:wrap}
+  .drawer:has(.bg-compare) #bg-status {width:100%;font-size:12px}
+  .drawer:has(.bg-compare) .drawerbody {scroll-padding-top:12px}
+  .bg-compare {font-size:12px}
+  .bg-specs,.bg-legend {gap:3px 10px}
+  .bg-legend span:first-child {margin-left:0}
+  .drawer:has(.bg-compare) .drawerhead {flex-wrap:wrap}
+  .drawer:has(.bg-compare) .drawerhead>div {flex:1;min-width:0}
+  .drawer:has(.bg-compare) .drawerhead button {flex:none}
+  .bg-compare table,.bg-compare tbody,.bg-compare tr,.bg-compare td {display:block;border:0}
+  .bg-compare thead {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .bg-compare tbody {border:1px solid var(--bg-border);border-radius:7px;overflow:clip;margin-bottom:9px}
+  .bg-compare tbody+tbody tr:first-child>* {border-top:0}
+  .bg-compare .bg-option {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .bg-option+.bg-option {border-top:1px solid var(--line)}
+  .bg-compare .bg-work {display:flex;grid-column:1/-1;gap:8px;align-items:center;border:0;background:#eef3f7}
+  .bg-work strong {margin:0;font-size:14px;flex-shrink:0}
+  .bg-work button {margin:0 0 0 auto;flex:none}
+  .bg-compare .bg-choice {grid-column:1/3;padding-bottom:5px}
+  .bg-choice small {display:inline-block;font-size:11px;margin:0 0 0 6px}
+  .bg-compare .bg-eval {grid-row:1;grid-column:3;text-align:right;align-self:stretch;font-size:12px;padding-bottom:5px}
+  .bg-compare .bg-option:has(.bg-work) .bg-eval {grid-row:2}
+  .bg-compare td.bg-number {text-align:left;font-size:14px;padding:4px 3px 9px 7px}
+  .bg-number::before {content:attr(data-label);display:block;font-weight:400;font-size:11px;color:var(--bg-muted);margin-bottom:3px}
+  .bg-option:has(:checked) [data-bg-metric=qps] {box-shadow:inset 3px 0 var(--accent)}
+  .bg-replace label,.bg-review {flex-wrap:wrap}
+  .bg-review .finput {flex-basis:100%}
+  .bg-details dl {grid-template-columns:1fr;gap:4px}
+}
