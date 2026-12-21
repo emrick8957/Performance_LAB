@@ -66,16 +66,58 @@ const publishComparison = (() => {
     return result + (item.certificate ? `<small>Goodput ${fmt(item.certificate.representative_goodput,4)}</small>` : '');
   }
 
-  function renderGroup(group,index,config,common,runs) {
+  // The SLO key describes the search strategy, not the load reached by a Run.
+  function observedLoad(run) {
+    return ['total_req','max_concurrency','request_rate'].map(field=>{
+      const raw = run.values?.[field];
+      const n = typeof raw==='string' ? numericCompareText(raw.trim()) : raw;
+      return Number.isFinite(n) && n>=0 ? n : null;
+    });
+  }
+
+  function loadLabel(load) {
+    if (!load) return '';
+    const [total,concurrency,rate] = load;
+    return `<span class="bg-load">请求数 ${total??'未登记'}<br>最大并发 ${concurrency??'未登记'}<br>`+
+      `发送速率 ${rate==null?'未登记':rate+' req/s'}</span>`;
+  }
+
+  function loadNotice(loads) {
+    if (!loads.length) return '';
+    const fields = ['请求数','最大并发','发送速率'].filter((_,k)=>
+      new Set(loads.map(row=>row[k]).filter(x=>x!=null)).size>1);
+    return [fields.length ? '实测负载不同（'+fields.join('、')+'），请结合负载解读变化率' : '',
+      loads.some(row=>row.includes(null)) ? '部分实测负载未登记' : ''].filter(Boolean).join(' · ');
+  }
+
+  function releaseHistory(runs) {
+    const ids = new Map();
+    function add(runId,releaseId) {
+      if (!runId || !releaseId) return;
+      if (!ids.has(runId)) ids.set(runId,new Set());
+      ids.get(runId).add(releaseId);
+    }
+    for (const run of runs.values()) add(run.id,run.releaseId);
+    // A Run can have several releases. The original Run alone does not list them all.
+    for (const event of DB.baselineGovernance?.events || []) {
+      add(event.previousRunId,event.previousReleaseId);
+      add(event.runId,event.releaseId);
+    }
+    return ids;
+  }
+
+  function renderGroup(group,index,config,common,runs,history) {
     const current = group.current;
     const prior = current && runs.get(current.runId);
     const entries = current ? [current,...group.candidates] : group.candidates;
+    const loads = config.work[0]==='slo' ? entries.map(item=>observedLoad(runs.get(item.runId))) : [];
     const differences = baselineExtraDifferences(group,runs);
     const unique = config.specs.filter((s,k)=>s && !common[k]);
     const differencesNote = differences.length ?
       '配置有差异，请核对'+differences.map(d=>d.label).join('、') : '';
-    const subhead = unique.length || differences.length ? `<tr class="bg-subhead"><td colspan="6">
-      ${esc(unique.join(' · '))} <span>${esc(differencesNote)}</span></td></tr>` : '';
+    const notice = [loadNotice(loads),differencesNote].filter(Boolean).join(' · ');
+    const subhead = unique.length || notice ? `<tr class="bg-subhead"><td colspan="6">
+      ${esc(unique.join(' · '))} <span>${esc(notice)}</span></td></tr>` : '';
     const heading = `<th scope="rowgroup" rowspan="${entries.length}" class="bg-work">
       <strong>${esc(config.name)}</strong><span>${esc(config.load)}</span>
       <button type="button" aria-expanded="false" aria-controls="bg-details-${index}" data-bg-details>来源详情</button></th>`;
@@ -89,13 +131,16 @@ const publishComparison = (() => {
           <input type="radio" name="bg-${index}" value="${keep?'':esc(item.runId)}"${checked?' checked':''}
             aria-label="${esc([config.name,config.load,action,item.runId].join(' '))}" data-kind="${esc(item.kind)}">
           <span>${action}<small>${esc(item.runId)}</small></span>
-        </label></td>
+        </label>${loadLabel(loads[i])}</td>
         ${metrics.map(m=>metricCell(m,run,keep?null:prior,config.work)).join('')}
         <td class="bg-eval">${evaluation(item,run)}</td></tr>`;
     }).join('');
     const details = entries.map((item,i)=>{
       const run = runs.get(item.runId);
-      const source = [run.baselineSource || run.file,item.releaseId].filter(Boolean);
+      const ids = history.get(item.runId);
+      const publication = item===current ? '当前发布编号 '+item.releaseId :
+        ids?.size ? '历史发布编号 '+[...ids].join('、') : '';
+      const source = [run.baselineSource || run.file,publication].filter(Boolean);
       const extra = differences.map(({label,values})=>label+' '+values[i]);
       return `<dt>${esc(item.runId)}</dt><dd>${esc([...source,...extra].join(' · ')||'—')}</dd>`;
     }).join('');
@@ -117,6 +162,7 @@ const publishComparison = (() => {
       }
     }
     const configs = groups.map(conditions);
+    const history = releaseHistory(runs);
     const common = configs[0].specs.map((value,k)=>configs.every(c=>c.specs[k]===value) ? value : '');
     const header = common.map((value,k)=>value ? (k===0?`<strong>${esc(value)}</strong>`:`<span>${esc(value)}</span>`) : '').join('');
     const titles = metrics.map(m=>`<th scope="col" class="bg-number">${m.title}
@@ -129,16 +175,38 @@ const publishComparison = (() => {
         <thead><tr><th scope="col" title="N 请求数，C 最大并发，R 请求速率">工况</th>
           <th scope="col">发布选择<small>每组单选</small></th>${titles}
           <th scope="col" class="bg-eval">原测试评价<small>按各自目标</small></th></tr></thead>
-        ${groups.map((g,i)=>renderGroup(g,i,configs[i],common,runs)).join('')}
+        ${groups.map((g,i)=>renderGroup(g,i,configs[i],common,runs,history)).join('')}
       </table>
     </div>`;
   }
 
-  // Drafts live only in this drawer. Switching candidates must not reuse another Run's reason or approval.
-  function bind(root) {
+  // Resolve only the submit list, excluding retained representatives and unselected candidates.
+  function bindWarnings() {
     // Keep the navigation signature within the launcher's first 128 KiB. Move the style only once.
     const styles = $('bg-style-template').content;
     if (styles.firstChild) document.head.append(styles);
+    const button = $('bg-locate');
+    const exceeded = new Set(DB.results.filter(run=>/P90\s*超限/i.test(run.slo)).map(run=>run.id));
+    const inputs = new Map(Array.from($('drawerbody').querySelectorAll('input[name^="bg-"]'),el=>[el.value,el]));
+    let targets = [], next = 0;
+    button.addEventListener('click',()=>{
+      if (!targets.length) return;
+      const target = targets[next];
+      next = (next+1)%targets.length;
+      target.focus({preventScroll:true});
+      (target.closest('.bg-option') || target.closest('label')).scrollIntoView({block:'center'});
+    });
+    return choices=>{
+      const selected = choices.filter(c=>exceeded.has(c.runId)).map(c=>inputs.get(c.runId)).filter(Boolean);
+      if (selected.length!==targets.length || selected.some((el,i)=>targets[i]!==el)) next = 0;
+      targets = selected;
+      button.hidden = !targets.length;
+      button.textContent = 'P90 超限 '+targets.length+' 条 · 定位';
+    };
+  }
+
+  // Drafts live only in this drawer. Never reuse another Run's reason or approval.
+  function bind(root) {
     const drafts = new Map();
     function sync(event) {
       const selected = event.target;
@@ -179,5 +247,5 @@ const publishComparison = (() => {
     });
   }
 
-  return {render,bind};
+  return {render,bind,bindWarnings};
 })();

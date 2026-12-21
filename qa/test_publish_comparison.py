@@ -56,6 +56,7 @@ def verify_drawer(page):
     assert page.locator('#bg-confirm').is_disabled()
     assert page.locator('.bg-replace:visible').count() == 0
     assert '保留 2 条' in page.locator('#bg-status').inner_text()
+    assert page.locator('#bg-locate').is_hidden()
     values = page.locator(f'{TABLE} .bg-delta').evaluate_all(
         'els=>els.map(el=>[el.textContent.trim(),el.className.split(" ").pop()])')
     assert values == [['+0.1000+5.00%','bg-better'], ['−50.0−1.00%','bg-better'], ['持平','bg-delta'],
@@ -79,8 +80,21 @@ def verify_drawer(page):
     reason.fill('测试替换')
     assert page.locator('#bg-confirm').is_enabled()
     assert '替换 1 条 · 保留 1 条' in page.locator('#bg-status').inner_text()
+    locate_exceeded(page,['NEW-32'])
     page.locator('input[name=bg-0][value=""]').check()
     assert page.locator('#bg-confirm').is_disabled() and not reason.is_visible()
+    assert page.locator('#bg-locate').is_hidden()
+
+
+def locate_exceeded(page, ids):
+    button = page.locator('#bg-locate')
+    assert button.is_visible() and f'P90 超限 {len(ids)} 条' in button.inner_text()
+    before = page.evaluate('baselineSelection()')
+    for identity in [*ids,ids[0]]:
+        button.click()
+        assert page.evaluate('document.activeElement.value') == identity
+        assert page.evaluate('document.activeElement.checked')
+        assert page.evaluate('baselineSelection()') == before
 
 
 def shared(browser, stack, folder):
@@ -147,6 +161,19 @@ def shared(browser, stack, folder):
         viewer.goto(public+'/?view=results')
         viewer.evaluate("doPublish(['ALT-32'])")
         assert not viewer.locator(TABLE).count() and store.get(admin=True)==newer
+        # Publish OLD-32 again, then replace it. A Run keeps its first ID in shared storage.
+        repeat = publish(store,'publish',['OLD-32'])['receipt']['publications'][0]
+        current = publish(store,'publish',['NEW-32'])['receipt']['publications'][0]
+        page.reload()
+        page.evaluate("doPublish(['OLD-32','ALT-32'])")
+        page.locator('[data-bg-details]').click()
+        prior, historical, unused = page.locator('.bg-details dd').all_text_contents()
+        assert '当前发布编号 '+current in prior
+        assert '历史发布编号' in historical and current not in historical
+        for release in (releases['OLD-32']['releaseId'],repeat):
+            assert historical.count(release)==1
+        assert '发布编号' not in unused
+        assert page.locator('#bg-confirm').is_disabled()
         assert not errors,errors
     print('PASS shared selection and cancellation, one replacement, original records, conflict and public boundary')
 
@@ -160,6 +187,9 @@ def offline(browser, stack):
     page = ctx.new_page()
     page.add_init_script(f'localStorage.setItem("{STORAGE}",{json.dumps(json.dumps(state))})')
     page.goto(origin+'/index.html')
+    page.evaluate("doPublish(['NEW-32','NEW-48'])")
+    locate_exceeded(page,['NEW-32','NEW-48'])
+    page.locator('#drawerfoot [data-v6=close6]').click()
     page.evaluate("doPublish(['OLD-32','OLD-48'])")
     assert not page.locator(TABLE).count()
     assert page.locator('#drawerbody .checkline input:checked').count()==2
@@ -170,6 +200,7 @@ def offline(browser, stack):
     assert '1 条暂不可选' in page.locator('#drawerhead').inner_text()
     assert '当前代表' in page.locator('#drawerbody').inner_text()
     assert page.locator(f'{TABLE} input:checked').evaluate_all('els=>els.map(e=>e.value)')==['','','NEW-64']
+    locate_exceeded(page,['NEW-64'])
     assert page.locator('#bg-confirm').is_disabled()
     assert not page.locator(f'{TABLE} tbody').nth(2).locator('.bg-delta').count()
     # Both candidates must be compared to the current representative, never to each other.
@@ -185,6 +216,7 @@ def offline(browser, stack):
     select(page,'NEW-32')
     assert reason.input_value()=='第一个候选'
     assert '新增 2 条 · 替换 1 条 · 保留 1 条' in page.locator('#bg-status').inner_text()
+    locate_exceeded(page,['NEW-32','NEW-64','ALT-80'])
     assert snapshot == page.evaluate("()=>[localStorage.getItem(STORAGE),localStorage.getItem(BASELINE_STORAGE)]")
     page.locator('#bg-confirm').click()
     page.wait_for_function("()=>DB.baselineGovernance.active.length===4")
@@ -193,6 +225,9 @@ def offline(browser, stack):
     assert {v['runId'] for v in active['active']}=={'NEW-32','OLD-48','NEW-64','ALT-80'}
     assert len(active['events'])==5 and active['events'][2]['reason']=='第一个候选'
     assert page.evaluate("()=>DB.results.length")==len(state['results'])
+    page.evaluate("doPublish(['OLD-32'])")
+    page.locator('[data-bg-details]').click()
+    assert active['events'][0]['releaseId'] in page.locator('.bg-details dd').last.inner_text()
     assert not errors,errors
     print('PASS offline first publish, blocked, multi-candidate drafts, mixed changes, original storage')
 
@@ -239,6 +274,46 @@ def metric_edges(browser, stack):
     assert not zero.locator('.bg-details b').count()
     assert not errors,errors
     print('PASS applicability, missing, invalid, zero, target differences and escaped sources')
+
+
+def slo_loads(browser,stack,folder):
+    state = empty_workspace()
+    for name,axis,concurrency,rate in [
+        ('R1','request_rate',64,13),('R2','request_rate',64,19),
+        ('C1','concurrency',64,0),('C2','concurrency',96,0),
+        ('C3','concurrency',64,0),('C4','concurrency',None,None)]:
+        suite, runs = scan_fixture(name,64,True)
+        suite.update(standard='Unified',created='2026-12-01T00:00:00Z')
+        run = runs[0]
+        run['baselineBinding']['externalScanStrategy'] = dict(axis=axis,value=64 if axis=='request_rate' else 0)
+        run['values'].update(total_req=640,max_concurrency=concurrency,request_rate=rate)
+        state['suites'].append(suite)
+        state['results'].append(run)
+    db = folder/'loads.sqlite'
+    store = WorkspaceStore(db)
+    store.save(0,state,admin=True,seed=True)
+    publish(store,'publish',['R1-external','C1-external'])
+    before = store.get(admin=True)
+    errors = []
+    with actual_service(folder,db,name='loads') as (_,local,_,_):
+        page = new_context(stack,browser,errors).new_page()
+        page.goto(local+'/?view=results')
+        page.evaluate("doPublish(['R2-external','C2-external'])")
+        rate, concurrency = page.locator(f'{TABLE} tbody').all()
+        assert '实测负载不同（发送速率）' in rate.inner_text()
+        assert '实测负载不同（最大并发）' in concurrency.inner_text()
+        for group, values in [(rate,[(64,13),(64,19)]),(concurrency,[(64,0),(96,0)])]:
+            loads = group.locator('.bg-load').all_inner_texts()
+            assert len(loads)==2
+            for text,(c,r) in zip(loads,values):
+                assert '请求数 640' in text and f'最大并发 {c}' in text and f'发送速率 {r} req/s' in text
+        page.locator('#drawerfoot [data-v6=close6]').click()
+        page.evaluate("doPublish(['C3-external','C4-external'])")
+        text = page.locator(TABLE).inner_text()
+        assert '实测负载不同' not in text and '部分实测负载未登记' in text
+        assert '发送速率 未登记' in text and '最大并发 未登记' in text
+        assert store.get(admin=True)==before and not errors, errors
+    print('PASS SLO load levels, zero and missing values, history IDs and selected P90 navigation')
 
 
 def review_gate(browser,stack,folder):
@@ -288,6 +363,7 @@ def run():
         metric_edges(browser,stack)
         review_gate(browser,stack,Path(temp))
         shared(browser,stack,Path(temp))
+        slo_loads(browser,stack,Path(temp))
 
 
 if __name__=='__main__':

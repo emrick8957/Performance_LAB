@@ -434,7 +434,8 @@ function baselineOpen(request, alreadyConfirmed = false) {
     const total=preview.groups.reduce((count,g)=>count+g.candidates.length,0);
     const summary = total+' 条可选记录 · '+preview.groups.length+' 个工况 · '+
       preview.groups.filter(group=>group.current).length+' 个工况已有基线 · '+preview.blocked.length+' 条暂不可选';
-    const compare = request.operation === 'publish' && preview.groups.some(group=>group.current);
+    const publishing = request.operation === 'publish';
+    const compare = publishing && preview.groups.some(group=>group.current);
     const groups = compare ? publishComparison.render(preview.groups) : preview.groups.map((group,index) => {
       const [,w,env,path] = JSON.parse(group.key);
       const spec = [env[0],env[1],env[2],env[3]+'卡',env[4],env[5],routeText(path),w[1],
@@ -460,10 +461,13 @@ function baselineOpen(request, alreadyConfirmed = false) {
     const acknowledge = migration && preview.blocked.length ?
       '<label class="checkline"><input id="bg-pending" type="checkbox"> 保留 '+preview.blocked.length+' 条待核旧发布的历史</label>' : '';
     const status = '<p id="bg-status" role="status"></p>';
+    const summaryBar = '<div class="bg-summary">'+status+
+      '<button type="button" id="bg-locate" title="逐条定位本次提交中 P90 超限的结果" hidden></button></div>';
     baselineDialog = {request,preview,requestId:crypto.randomUUID()};
-    openDrawer(heading,summary,groups+blocked+acknowledge+(compare?'':status),
-      (compare?status:'')+b6('取消','close6')+
+    openDrawer(heading,summary,groups+blocked+acknowledge+(publishing?'':status),
+      (publishing?summaryBar:'')+b6('取消','close6')+
       '<button class="primary" type="button" id="bg-confirm" data-v6="publish-now" disabled>确认发布</button>');
+    if (publishing) baselineDialog.updateWarnings = publishComparison.bindWarnings();
     if (compare) publishComparison.bind($('drawerbody').querySelector('.bg-compare'));
     baselineSelection();
   } catch (error) { toast(error.message); }
@@ -534,6 +538,7 @@ function baselineSelection() {
   if(!n&&!(migration&&preview.blocked.length))problems.add(kept?'当前选择不会变更基线':'没有可提交的记录');
   const summary=removing?'移除 '+n+' 条':'新增 '+(n-replacing)+' 条 · 替换 '+replacing+' 条 · 保留 '+kept+' 条';
   $('bg-status').textContent=[summary,...problems].join('。');
+  baselineDialog.updateWarnings?.(choices);
   button.disabled=!!busy||problems.size>0;
   button.textContent=migration?'确认核对':(removing?'确认移除':'确认发布')+'（'+(problems.size?0:n)+' 条）';
   return button.disabled?null:choices;

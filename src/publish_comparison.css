@@ -1,9 +1,14 @@
 /* Only the publish preview uses this layout. The drawer body stays the sole scroll container. */
 .drawer:has(.bg-compare) {width:min(990px,96vw)}
 .drawer:has(.bg-compare) .drawerbody {padding-top:0;scroll-padding-block:65px 12px}
-.drawer:has(.bg-compare) .drawerfoot {align-items:center}
-.drawer:has(.bg-compare) #bg-status {margin:0 auto 0 0;font-size:13px;line-height:1.6}
-.drawer:has(.bg-compare) .drawerfoot button {flex:none}
+.drawerfoot:has(.bg-summary) {align-items:center;flex-wrap:wrap}
+.bg-summary {display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;flex:1 1 260px;min-width:0;margin-right:auto}
+.bg-summary #bg-status {margin:0;font-size:13px;line-height:1.6}
+.drawerfoot:has(.bg-summary) button {flex:none}
+#bg-locate {background:#fff2dc;color:#874308;border:1px solid #e8c593;padding:3px 8px;font-size:12px}
+#bg-locate[hidden] {display:none}
+.drawer:has(.bg-summary) input[name^="bg-"]:focus {outline:3px solid #086c83;outline-offset:3px}
+.bg-load {display:block;color:var(--bg-muted);margin-top:5px;font-size:12px;font-weight:400}
 .bg-compare {--bg-muted:#52697a;--bg-border:#d7e2e9;--bg-warn:#92500a;color:var(--ink);margin-block:14px;font-size:13px}
 .bg-compare [hidden] {display:none}
 .bg-specs,.bg-legend {display:flex;flex-wrap:wrap;align-items:baseline;gap:5px 14px;color:var(--bg-muted)}
@@ -63,8 +68,8 @@
 }
 @media(max-width:710px){
   .drawer:has(.bg-compare) {width:100vw}
-  .drawer:has(.bg-compare) .drawerfoot {flex-wrap:wrap}
-  .drawer:has(.bg-compare) #bg-status {width:100%;font-size:12px}
+  .bg-summary {flex-basis:100%}
+  .bg-summary #bg-status {font-size:12px}
   .drawer:has(.bg-compare) .drawerbody {scroll-padding-top:12px}
   .bg-compare {font-size:12px}
   .bg-specs,.bg-legend {gap:3px 10px}
