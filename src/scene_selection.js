@@ -2623,7 +2623,7 @@ const scenarioSelection = (() => {
       });
       const enc = exportValue;
       if (!downloadFile(
-        'Performance_LAB_场景建议表_' + cnMode() + '.csv',
+        'Performance_LAB_场景建议表_' + cnMode() + '_' + limitFileTag(s) + '.csv',
         [cols, ...rows].map((row) => row.map(enc).join(',')).join('\r\n'),
         'text/csv'
       )) return;
@@ -2712,6 +2712,12 @@ const scenarioSelection = (() => {
     const limitKeys = ['fastF', 'fastP', 'bulkF', 'bulkP'];
     const limitsOf = (p) => Object.fromEntries(limitKeys.map((k) => [k, p[k]]));
     const activeLimits = () => published?.limits || limitsOf(base('ask'));
+    const trialLimits = (policy) => limitKeys.some((k) => policy[k] !== published.limits[k]);
+    function limitFileTag(policy) {
+      if (!published) return '离线试算';
+      const version = published.revision ? 'v' + published.revision + '-' + published.versionId : 'v0-系统默认';
+      return (trialLimits(policy) ? '本地试算_基于' : '') + '公网门限' + version;
+    }
     const baseFilters = () => ({
       ...kneeDefaults(),
       ...activeLimits(),
@@ -3361,7 +3367,8 @@ const scenarioSelection = (() => {
     function freshLimits() {
       if (!published) return true;
       try {
-        if (LAB_SHARED.sceneLimits().revision === published.revision) return true;
+        const latest = LAB_SHARED.sceneLimits();
+        if (latest.revision === published.revision && latest.versionId === published.versionId) return true;
         render();
         toast('公网门限已更新，请核对新的选型结果后再导出。');
       } catch {
@@ -3388,8 +3395,8 @@ const scenarioSelection = (() => {
     function reviewLimits(source) {
       if (!canPublishLimits || !$('limitFields')) return;
       const rollback = source !== undefined;
-      const next = rollback ? published.history.find((v) => v.revision === source)?.limits
-        : limitsOf(boardPolicyDraft());
+      const target = rollback && published.history.find((v) => v.revision === source);
+      const next = rollback ? target?.limits : limitsOf(boardPolicyDraft());
       if (!next) return;
       for (const k of limitKeys) {
         if (!Number.isFinite(next[k]) || next[k] <= 0 || next[k] > 1e7) {
@@ -3403,7 +3410,11 @@ const scenarioSelection = (() => {
         $('limitError').scrollIntoView({ block: 'nearest' });
         return;
       }
-      pendingLimits = { revision: published.revision, ...(rollback ? { restoreFrom: source } : { limits: next }) };
+      pendingLimits = {
+        revision: published.revision,
+        versionId: published.versionId,
+        ...(rollback ? { restoreFrom: source, restoreVersionId: target.versionId } : { limits: next }),
+      };
       const title = rollback ? (source ? '回退到 v' + source : '恢复系统默认门限') : '发布到公网';
       $('limitFields').hidden = true;
       $('limitReview').hidden = false;
@@ -3424,7 +3435,7 @@ const scenarioSelection = (() => {
         published = LAB_SHARED.sceneLimits(pendingLimits);
       } catch (err) {
         $('limitFailure').textContent = err.code === 'REVISION_STALE'
-          ? '其他管理员已更新公网门限。本次未保存，请刷新页面后重新核对。' : err.message;
+          ? '公网门限或历史记录已变更，可能有其他管理员操作或备份恢复。本次未保存，请刷新后重新核对。' : err.message;
         return;
       }
       pendingLimits = null;
@@ -3534,7 +3545,8 @@ const scenarioSelection = (() => {
       const scene = boardAsk() ? '按需求选配置' : '按资源查承载';
       const tier = bookGoal() === 'both' ? '两种对照' : intentName(bookGoal());
       const trend = !boardAsk() && rendered.some((x) => x.c.chosen.trendOnly && x.c.chosen.suggested);
-      const name = ['Performance_LAB', '业务场景表', scene, tier, trend ? '仅供趋势参考' : '选型初筛'].join('_');
+      const name = ['Performance_LAB', '业务场景表', scene, tier, trend ? '仅供趋势参考' : '选型初筛',
+        limitFileTag(book.policy)].join('_');
       if (!downloadFile(name + '.csv', [h, ...data].map((a) => a.map(exportValue).join(',')).join('\r\n'), 'text/csv', 'book')) return;
       notify(
         '已导出 ' +
@@ -4048,6 +4060,7 @@ const scenarioSelection = (() => {
         dataId: DATA_ID,
         ruleId: RULE_ID,
         limitRevision: published?.revision,
+        limitVersionId: published?.versionId,
         policy: policySnapshot(),
         method: book.method,
         askGoal: book.askGoal,
@@ -4105,8 +4118,12 @@ const scenarioSelection = (() => {
         conf = configs.findIndex((r) => setup(r) === q.configKey);
       book.policy = { ...baseFilters(), ...q, conf };
       // Keep unrelated preferences and manual choices across a new publication.
-      if (published && ((publicEntry && published.revision > 0) || (state.limitRevision ?? 0) !== published.revision))
+      // Pre-publication preferences without an ID are only valid against the original defaults.
+      if (published && ((publicEntry && published.revision > 0) ||
+          (state.limitRevision ?? 0) !== published.revision ||
+          (state.limitVersionId ?? 'default') !== published.versionId)) {
         Object.assign(book.policy, published.limits);
+      }
       delete book.policy.configKey;
       book.method = state.method;
       book.askGoal = state.askGoal;
@@ -4281,7 +4298,7 @@ const scenarioSelection = (() => {
     function updateMessage() {
       if (published) {
         const stamp = $('limitStamp');
-        const trial = limitKeys.some((key) => book.policy[key] !== published.limits[key]);
+        const trial = trialLimits(book.policy);
         stamp.hidden = false;
         stamp.classList.toggle('trial', trial);
         stamp.textContent = (trial ? '本地试算 · ' : '') + limitStamp(published);

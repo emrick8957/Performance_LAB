@@ -976,9 +976,20 @@ class WorkspaceStore:
                     limits TEXT NOT NULL,
                     published_at TEXT NOT NULL,
                     actor TEXT NOT NULL,
-                    restored_from INTEGER
+                    restored_from INTEGER,
+                    version_id TEXT NOT NULL
                 );
             """)
+            # An older backup may reuse revision numbers. Persist an identity for
+            # each publication, including rows from the original five-column table.
+            connection.execute("BEGIN IMMEDIATE")
+            if "version_id" not in {row[1] for row in connection.execute("PRAGMA table_info(scene_limit_versions)")}:
+                connection.execute("ALTER TABLE scene_limit_versions ADD COLUMN version_id TEXT NOT NULL DEFAULT ''")
+                existing = connection.execute("SELECT revision FROM scene_limit_versions").fetchall()
+                connection.executemany("UPDATE scene_limit_versions SET version_id=? WHERE revision=?",
+                                       ((uuid4().hex, rev) for rev, in existing))
+            connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS scene_limit_version_id "
+                               "ON scene_limit_versions(version_id)")
             meta = {key: value for key, value in empty_workspace().items()
                     if key not in {"suites", "results", "imports"}}
             connection.execute("INSERT OR IGNORE INTO workspace_meta VALUES (1, 0, ?)", (json_text(meta),))
@@ -1214,14 +1225,14 @@ class WorkspaceStore:
     @staticmethod
     def _scene_limits(connection, history):
         # Revision zero is the original preset. A rollback appends a new revision.
-        query = ("SELECT revision, limits, published_at, actor, restored_from "
+        query = ("SELECT revision, limits, published_at, actor, restored_from, version_id "
                  "FROM scene_limit_versions ORDER BY revision DESC")
         rows = connection.execute(query if history else query + " LIMIT 1")
-        versions = [{"revision": rev, "limits": json.loads(limits), "publishedAt": at,
+        versions = [{"revision": rev, "versionId": version_id, "limits": json.loads(limits), "publishedAt": at,
                      "actor": actor, "restoredFrom": source}
-                    for rev, limits, at, actor, source in rows]
-        versions.append({"revision": 0, "limits": SCENE_DEFAULTS.copy(), "publishedAt": None})
-        current = {key: versions[0][key] for key in ("revision", "limits", "publishedAt")}
+                    for rev, limits, at, actor, source, version_id in rows]
+        versions.append({"revision": 0, "versionId": "default", "limits": SCENE_DEFAULTS.copy(), "publishedAt": None})
+        current = {key: versions[0][key] for key in ("revision", "versionId", "limits", "publishedAt")}
         if history:
             current["history"] = versions
         return current
@@ -1237,22 +1248,28 @@ class WorkspaceStore:
         with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             current = self._scene_limits(connection, False)
-            if expected != current["revision"]:
+            if expected != current["revision"] or request.get("versionId") != current["versionId"]:
                 raise WorkspaceConflict("公网门限已更新")
             source = None
-            if set(request) == {"revision", "restoreFrom"}:
+            if "restoreFrom" in request:
+                if not request.get("restoreVersionId"):
+                    raise WorkspaceConflict("请重新核对门限历史版本")
+                if set(request) != {"revision", "versionId", "restoreFrom", "restoreVersionId"}:
+                    raise InvalidWorkspace("选型门限请求无效")
                 source = request["restoreFrom"]
                 if type(source) is not int or not 0 <= source < expected:
                     raise InvalidWorkspace("门限历史版本无效")
                 if source == 0:
-                    limits = SCENE_DEFAULTS
+                    limits, source_id = SCENE_DEFAULTS, "default"
                 else:
-                    row = connection.execute("SELECT limits FROM scene_limit_versions WHERE revision=?",
+                    row = connection.execute("SELECT limits, version_id FROM scene_limit_versions WHERE revision=?",
                                              (source,)).fetchone()
                     if not row:
-                        raise InvalidWorkspace("门限历史版本无效")
-                    limits = json.loads(row[0])
-            elif set(request) == {"revision", "limits"}:
+                        raise WorkspaceConflict("门限历史已更新")
+                    limits, source_id = json.loads(row[0]), row[1]
+                if request["restoreVersionId"] != source_id:
+                    raise WorkspaceConflict("门限历史已更新")
+            elif set(request) == {"revision", "versionId", "limits"}:
                 limits = request["limits"]
             else:
                 raise InvalidWorkspace("选型门限请求无效")
@@ -1260,9 +1277,11 @@ class WorkspaceStore:
                     or not all(type(v) in (int, float) and 0 < v <= 10_000_000 for v in limits.values())):
                 raise InvalidWorkspace("选型门限数值无效")
             if limits != current["limits"]:
-                connection.execute("INSERT INTO scene_limit_versions VALUES (?, ?, ?, ?, ?)",
+                connection.execute("INSERT INTO scene_limit_versions "
+                                   "(revision, limits, published_at, actor, restored_from, version_id) "
+                                   "VALUES (?, ?, ?, ?, ?, ?)",
                                    (expected + 1, json_text(limits), datetime.now(timezone.utc).isoformat(),
-                                    actor or "本机发布端", source))
+                                    actor or "本机发布端", source, uuid4().hex))
             return self._scene_limits(connection, True)
 
     def change_catalog(self, expected, change, *, actor=None):

@@ -5,9 +5,12 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 from test_baseline_query_fields import STORAGE, actual_service, fixture_pair, publish
+
+from test_shared_web import free_ports
 
 from shared_store import WorkspaceStore, empty_workspace
 
@@ -783,6 +786,67 @@ def published_limit_checks(browser, folder, errors):
     print("PASS isolated scene trial, confirmation, concurrent publish, stale CSV, both tabs, rollback and retry")
 
 
+def restored_limit_checks(browser, folder, errors):
+    """Keep tabs open while restarting on a backup with a different v1."""
+    folder.mkdir()
+    fixtures(folder)
+    first = WorkspaceStore(folder / "scenes.sqlite")
+    publish(first, "withdraw", ["PICK", "ALT"])
+    before = first.get(admin=True)
+    backup = folder / "backup.sqlite"
+    first.backup(backup)
+    second = WorkspaceStore(backup)
+    for store, ttft in ((first, 5), (second, 10)):
+        default = store.scene_limits()
+        store.publish_scene_limits({"revision": 0, "versionId": default["versionId"],
+                                    "limits": {**default["limits"], "fastF": ttft, "bulkP": 55}})
+    prior, current = first.scene_limits(), second.scene_limits()
+    assert prior["revision"] == current["revision"] == 1 and prior["versionId"] != current["versionId"]
+
+    def exported_name(page):
+        with page.expect_download() as event:
+            page.locator('#boardtools [data-act="exportBook"]').click()
+        return event.value.suggested_filename
+
+    with patch("test_v1093_config.free_ports", return_value=free_ports()), \
+            browser.new_page(extra_http_headers={"X-Performance-LAB-Access": "lab"}) as lab, \
+            browser.new_page() as admin, browser.new_page() as trial:
+        with actual_service(folder, first.path) as (public, local, _, _):
+            for page, origin in ((lab, public), (admin, local), (trial, local)):
+                page.on("pageerror", lambda e: errors.append(e))
+                assert page.goto(origin + "/index.html?view=scenarioSelection").ok
+                page.locator('#bFilter [data-id="fast"]').click()
+            assert prior["versionId"] in exported_name(lab)
+            trial.locator('#bFilter [data-act="settings"]').first.click()
+            trial.locator("#zfastF").fill("3")
+            trial.locator("#zmin").fill("42")
+            trial.locator('[data-act="applySettings"]').click()
+            assert "本地试算" in exported_name(trial)
+            admin.locator('#bFilter [data-act="settings"]').first.click()
+            admin.locator(".limitPanel summary").click()
+            admin.locator('[data-act="reviewRollback"][data-id="0"]').click()
+            admin.locator("#limitReview").wait_for()
+
+        with actual_service(folder, backup, name="restarted") as (new_public, new_local, _, _):
+            assert (public, local) == (new_public, new_local)
+            with admin.expect_response(lambda r: r.url.endswith("/api/scene-limits") and
+                                       r.request.method == "POST") as reply:
+                admin.locator('[data-act="commitLimits"]').click()
+            assert reply.value.status == 409 and second.scene_limits() == current
+            downloads = []
+            lab.on("download", lambda d: downloads.append(d.suggested_filename))
+            lab.locator('#boardtools [data-act="exportBook"]').click()
+            assert "10 s" in lab.locator("#limitStamp").get_attribute("title")
+            assert not downloads
+            assert current["versionId"] in exported_name(lab)
+            trial.reload()
+            trial.locator('#bFilter [data-act="settings"]').first.click()
+            assert trial.locator("#zfastF").input_value() == "10"
+            assert trial.locator("#zmin").input_value() == "42"
+            assert second.get(admin=True) == first.get(admin=True) == before
+    print("PASS restored SQLite same revision, stale confirmation, CSV and trial preferences")
+
+
 def run():
     with TemporaryDirectory() as d, sync_playwright() as p:
         folder = Path(d)
@@ -816,6 +880,7 @@ def run():
             verify_import_evidence(browser, db)
             shared_checks(browser, folder, errors)
             published_limit_checks(browser, folder / "limits", errors)
+            restored_limit_checks(browser, folder / "restored", errors)
             assert not errors, errors
         finally:
             browser.close()

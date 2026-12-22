@@ -4,6 +4,7 @@ from copy import deepcopy
 from io import BytesIO
 import json
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
@@ -47,10 +48,17 @@ class SharedTest(unittest.TestCase):
     def test_scene_limits_validation_concurrency_and_sqlite_backup(self):
         before = self.store.get(admin=True)
         preset = self.store.scene_limits()
-        self.assertEqual(preset, {"revision": 0, "publishedAt": None,
+        self.assertEqual(preset, {"revision": 0, "versionId": "default", "publishedAt": None,
                                   "limits": {"fastF": 5, "fastP": 20, "bulkF": 5, "bulkP": 50}})
         limits = {**preset["limits"], "fastF": 10, "bulkF": 10}
-        send = self.store.publish_scene_limits
+        def send(change):
+            current = self.store.scene_limits(history=True)
+            fields = {"versionId": current["versionId"]}
+            if "restoreFrom" in change:
+                fields["restoreVersionId"] = next(v["versionId"] for v in current["history"]
+                                                  if v["revision"] == change["restoreFrom"])
+            return self.store.publish_scene_limits({**fields, **change})
+
         for bad in (None, True, "", "5", 0, -1, float("nan"), float("inf"), 10_000_001):
             with self.assertRaises(InvalidWorkspace):
                 send({"revision": 0, "limits": {**limits, "fastP": bad}})
@@ -81,6 +89,49 @@ class SharedTest(unittest.TestCase):
         backup = self.root / "copy.sqlite"
         self.store.backup(backup)
         self.assertEqual(WorkspaceStore(backup).scene_limits(history=True), latest)
+
+    def test_scene_limits_reused_revisions_and_legacy_migration(self):
+        other_path = self.root / "restored.sqlite"
+        self.store.backup(other_path)
+        other = WorkspaceStore(other_path)
+        default = self.store.scene_limits()
+        first, second = [], []
+        for index, store in enumerate((self.store, other)):
+            one = store.publish_scene_limits({"revision": 0, "versionId": default["versionId"],
+                                              "limits": {**default["limits"], "fastF": index + 1}})
+            first.append(one)
+            second.append(store.publish_scene_limits({"revision": 1, "versionId": one["versionId"],
+                                                       "limits": {**default["limits"], "fastF": 8}}))
+        self.assertEqual(second[0]["limits"], second[1]["limits"])
+        self.assertNotEqual(second[0]["versionId"], second[1]["versionId"])
+        valid = {"revision": 2, "versionId": second[1]["versionId"]}
+        for change in ({"revision": 2, "limits": default["limits"]},
+                       {"revision": 2, "versionId": second[0]["versionId"], "limits": default["limits"]},
+                       {**valid, "restoreFrom": 1},
+                       {**valid, "restoreFrom": 1, "restoreVersionId": first[0]["versionId"]}):
+            with self.assertRaises(WorkspaceConflict):
+                other.publish_scene_limits(change)
+            self.assertEqual(other.scene_limits(history=True), second[1])
+        ok = other.publish_scene_limits({**valid, "restoreFrom": 1, "restoreVersionId": first[1]["versionId"]})
+        self.assertEqual(ok["limits"], first[1]["limits"])
+        self.assertEqual(len({v["versionId"] for v in ok["history"]}), 4)
+
+        # Simulate a database created before version IDs were introduced.
+        legacy = self.root / "legacy.sqlite"
+        with sqlite3.connect(legacy) as conn:
+            conn.execute("CREATE TABLE scene_limit_versions (revision INTEGER PRIMARY KEY, limits TEXT NOT NULL, "
+                         "published_at TEXT NOT NULL, actor TEXT NOT NULL, restored_from INTEGER)")
+            for row in ok["history"][:-1]:
+                conn.execute("INSERT INTO scene_limit_versions VALUES (?,?,?,?,?)",
+                             (row["revision"], json.dumps(row["limits"]), row["publishedAt"],
+                              row["actor"], row["restoredFrom"]))
+        conn.close()
+        upgraded = WorkspaceStore(legacy).scene_limits(history=True)
+        self.assertEqual(upgraded, WorkspaceStore(legacy).scene_limits(history=True))
+        self.assertEqual(len({v["versionId"] for v in upgraded["history"]}), 4)
+        for new, original in zip(upgraded["history"], ok["history"]):
+            self.assertEqual({k: v for k, v in new.items() if k != "versionId"},
+                             {k: v for k, v in original.items() if k != "versionId"})
 
     def test_reject_unconfirmed_draft_fields(self):
         for field in ("pendingPlan", "editedFields"):

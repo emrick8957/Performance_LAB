@@ -144,7 +144,7 @@ class GovernanceTests(unittest.TestCase):
         before = self.store.get(admin=True)
         preview = self.preview(["RB"])
         replace = self.command(preview, ["RB"], [self.select(preview, "RB", reason="复测代表")])
-        self.store.publish_scene_limits({"revision": 0, "limits":
+        published = self.store.publish_scene_limits({"revision": 0, "versionId": "default", "limits":
                                          {"fastF": 10, "fastP": 20, "bulkF": 10, "bulkP": 50}})
         self.assertEqual(self.store.get(admin=True), before)
         self.assertEqual(self.preview(["RB"]), preview)
@@ -159,7 +159,8 @@ class GovernanceTests(unittest.TestCase):
             **rb, "published": True, "publishedAt": active["at"], "releaseId": active["releaseId"],
             "publicationKind": active["kind"],
         }])
-        self.store.publish_scene_limits({"revision": 1, "restoreFrom": 0})
+        self.store.publish_scene_limits({"revision": 1, "versionId": published["versionId"],
+                                         "restoreFrom": 0, "restoreVersionId": "default"})
         self.assertEqual(self.store.get(admin=True), after)
         self.assertEqual(self.store.baseline(replace, publisher=True), receipt)
 

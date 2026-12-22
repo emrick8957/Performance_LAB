@@ -168,7 +168,7 @@ def gateway_test(directory):
                 assert page.evaluate("LAB_SHARED.revision()") == initial["revision"]
                 assert page.evaluate("LAB_SHARED.sceneLimits().revision") == 0
                 limits_api = origin + PREFIX + "/api/scene-limits"
-                limits = {"revision": 0, "limits": {"fastF": 10, "fastP": 20, "bulkF": 10, "bulkP": 50}}
+                limits = {"revision": 0, "versionId": "default", "limits": {"fastF": 10, "fastP": 20, "bulkF": 10, "bulkP": 50}}
                 assert browser_context.request.post(limits_api, data=limits, headers={"Origin": origin}).status == 403
                 first_limit = page.evaluate("(change) => LAB_SHARED.sceneLimits(change)", limits)
                 assert first_limit["revision"] == 1 and first_limit["history"][0]["actor"] == USER
@@ -190,7 +190,8 @@ def gateway_test(directory):
                     "Origin": "https://unrelated.example", "X-LAB-CSRF": csrf}).status == 403
                 with closing(state.connect()) as connection, connection:
                     connection.execute("UPDATE sessions SET verified=?", (state.now() - STEP_UP,))
-                rollback = {"revision": 1, "restoreFrom": 0}
+                rollback = {"revision": 1, "versionId": first_limit["versionId"],
+                            "restoreFrom": 0, "restoreVersionId": "default"}
                 stale = browser_context.request.post(limits_api, data=rollback,
                     headers={"Origin": origin, "X-LAB-CSRF": csrf})
                 assert stale.status == 403 and stale.json()["code"] == "STEP_UP_REQUIRED"

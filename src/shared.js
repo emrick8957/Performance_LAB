@@ -29,11 +29,13 @@ const LAB_SHARED = (() => {
    throw Object.assign(Error(message),{code:response?.code,requestId:response?.requestId});
   }
   if(path==='/api/scene-limits'){
-   const valid=Number.isSafeInteger(response?.revision)&&response.revision>=0&&
-    Object.keys(response.limits||{}).length===4&&
-    (response.revision===0||Number.isFinite(Date.parse(response.publishedAt)))&&
-    ['fastF','fastP','bulkF','bulkP'].every(k=>Number.isFinite(response.limits?.[k])&&response.limits[k]>0&&response.limits[k]<=1e7);
-   if(!valid||(mode==='local'&&!Array.isArray(response.history)))throw Error(unknown);
+   const valid=v=>Number.isSafeInteger(v?.revision)&&v.revision>=0&&
+    (v.revision===0?v.versionId==='default':typeof v.versionId==='string'&&/^[0-9a-f]{32}$/.test(v.versionId)&&Number.isFinite(Date.parse(v.publishedAt)))&&
+    Object.keys(v.limits||{}).length===4&&
+    ['fastF','fastP','bulkF','bulkP'].every(k=>Number.isFinite(v.limits[k])&&v.limits[k]>0&&v.limits[k]<=1e7);
+   if(!valid(response))throw Error(unknown);
+   if(mode==='local'&&(!Array.isArray(response.history)||!response.history.every(valid)||
+    response.history[0]?.versionId!==response.versionId||response.history[0].revision!==response.revision))throw Error(unknown);
    return response;
   }
   if(!response||typeof response!=='object'||
