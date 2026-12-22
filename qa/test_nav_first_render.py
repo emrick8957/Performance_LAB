@@ -149,6 +149,7 @@ def check_navigation(context, endpoint, role, control):
     default = "published" if admin else "overview"
     try:
         verify(default, page.goto(url))
+        assert page.evaluate("LAB_SHARED.sceneSummaryOnly") == (role in ("lab", "guest"))
         if admin:
             for key in keys:
                 if key.startswith("/"):
@@ -214,8 +215,8 @@ def run():
             control = WorkspaceResponse(make_app(store, dist, admin=role == "admin", publisher=role == "local"))
 
             def gateway(env, start):
-                if role == "guest":
-                    env["HTTP_X_PERFORMANCE_LAB_ACCESS"] = "guest"
+                if role in ("lab", "guest"):
+                    env["HTTP_X_PERFORMANCE_LAB_ACCESS"] = role
                 return control(env, start)
 
             server = create_server(gateway, host="127.0.0.1", port=0, threads=3)

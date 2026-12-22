@@ -3,8 +3,10 @@ import base64
 from contextlib import ExitStack
 import csv
 import gzip
+import hashlib
 from http.client import HTTPConnection
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import socket
@@ -181,7 +183,9 @@ def test_browser(site, local, credentials, guest_credentials, reviewer_credentia
             assert page.goto(site + "/index.html?view=scenarioSelection").ok
         nav(viewer, "scenarioSelection")
         for page in (viewer, guest):
-            assert page.locator("#matrix .sceneLine").count() == 13
+            rows = page.locator("#matrix .sceneLine")
+            rows.first.wait_for()
+            assert rows.count() == 13, (page.url, rows.count(), issues)
             page.locator("#matrix .tier3").first.click()
             assert not page.locator('#workspace :is([role=dialog],[data-act="scene"])').count()
             with page.expect_download() as download:
@@ -330,6 +334,14 @@ def main():
                     raise AssertionError(f"Guest access was allowed: {method} {target}")
             # All public listeners must use the login, not the access header sent by a client.
             reviewer = {"Authorization": "Basic " + base64.b64encode(f"reviewer:{password}".encode()).decode()}
+            # Test-Release verifies the bytes returned at / after lab authentication.
+            hashes = json.loads((ROOT / "build-support/nav-shell.json").read_bytes())["public"]
+            for role, login in (("lab", headers), ("public", reviewer)):
+                with urlopen(Request(site + "/", headers=login), timeout=8) as page:
+                    actual = hashlib.sha256(page.read()).hexdigest()
+                assert actual == hashes.get(role), (role, actual, hashes.get(role))
+            assert hashes["lab"] != hashes["public"]
+            print("PASS authenticated lab and public homepage hashes match the release manifest", flush=True)
             for base in (site, secondary, compat):
                 for login, spoofed, is_guest, summary in ((headers, "guest", False, True),
                                                           (guest_headers, "reviewer", True, True),

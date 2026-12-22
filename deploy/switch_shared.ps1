@@ -260,10 +260,27 @@ if ($run.Commit -and (Test-Path -LiteralPath $compatManifest -PathType Leaf)) {
         }
     }
 }
+function Get-LabHomeHash([string] $Directory, [switch] $Rollback) {
+    $manifest = Join-Path $Directory 'build-support\nav-shell.json'
+    $hashes = (Get-Content -Raw -Encoding UTF8 -LiteralPath $manifest | ConvertFrom-Json).public
+    # Before V1.1.37 lab received the ordinary public homepage.
+    if ($Rollback -and $null -eq $hashes.PSObject.Properties['lab']) {
+        $expected = $hashes.public
+    } else {
+        $expected = $hashes.lab
+        if ($expected -eq $hashes.public) { throw 'The lab and public homepage hashes must differ.' }
+    }
+    if ($expected -isnot [string] -or $expected -notmatch '\A[0-9a-f]{64}\z') {
+        throw 'Missing or invalid lab homepage hash in the navigation manifest.'
+    }
+    return $expected
+}
+
 # Use the exact file set for preflight and cutover. The embedded runtime also
 # searches the live app directory, which must be excluded from this import.
 $prepared = Join-Path $jobRoot 'candidate-app'
 Copy-ReleaseFiles $source $prepared $candidateFiles
+$null = Get-LabHomeHash $prepared
 $preflight = @'
 from pathlib import Path
 import sys
@@ -360,7 +377,7 @@ function Start-Release([bool] $hasCatalog,[string] $binding) {
     $live
 }
 
-function Test-Release([string] $Address, $live, [bool] $hasCatalog) {
+function Test-Release([string] $Address, $live, [bool] $hasCatalog, [switch] $Rollback) {
     $actualAdmin = [uri] $live.Administrator
     $expectedAdminPort = if ($hasCatalog) { $CatalogPort } else { $AdminPort }
     if ($actualAdmin.Host -ne '127.0.0.1' -or $actualAdmin.Port -ne $expectedAdminPort) {
@@ -423,8 +440,8 @@ function Test-Release([string] $Address, $live, [bool] $hasCatalog) {
     $denied = Invoke-WebRequest -Uri "$Address/admin.html" -Headers $auth -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
     $local = Invoke-WebRequest -Uri $actualAdmin -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
     $manifest = Join-Path $app 'build-support\nav-shell.json'
-    if (Test-Path -LiteralPath $manifest -PathType Leaf) {
-        $expectedHash = (Get-Content -Raw -Encoding UTF8 -LiteralPath $manifest | ConvertFrom-Json).public.public
+    if (-not $Rollback -or (Test-Path -LiteralPath $manifest -PathType Leaf)) {
+        $expectedHash = Get-LabHomeHash $app -Rollback:$Rollback
         $actualHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($editor.RawContentStream.ToArray()))
         $matchesBuild = $actualHash -ieq $expectedHash
     } else {
@@ -503,7 +520,7 @@ try {
         $rollbackFiles = @($previousFiles | Where-Object { $_ -notin $opsFiles })
         Install-ReleaseFiles $rollbackRoot $rollbackFiles
         $restored = Start-Release $oldHasCatalog $oldSite
-        Test-Release $oldAddress $restored $oldHasCatalog
+        Test-Release $oldAddress $restored $oldHasCatalog -Rollback
         Save-Release $restored $rollbackCommit
         "应用回退成功，SQLite 保持原工作区"
     }

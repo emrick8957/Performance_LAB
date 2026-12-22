@@ -88,8 +88,12 @@ def shared_shells(catalog, template, outputs):
         manifest["shells"][role] = shells
         if role == "public":
             page = template.replace(b"@@SHELL@@", shells["overview"].encode(), 1)
-            page = page.replace(b"<body>", b'<body data-shared-lab="public">', 1)
-            manifest["public"][role] = hashlib.sha256(page).hexdigest()
+            # Both accounts use the same navigation, but serve_shared marks the lab body.
+            for account, body in (
+                ("public", b'<body data-shared-lab="public">'),
+                ("lab", b'<body data-scene-summary="true" data-shared-lab="public">'),
+            ):
+                manifest["public"][account] = hashlib.sha256(page.replace(b"<body>", body, 1)).hexdigest()
     return json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf8")
 
 
