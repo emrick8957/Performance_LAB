@@ -44,6 +44,44 @@ class SharedTest(unittest.TestCase):
         state["suites"].append(suite())
         self.state = self.store.save(0, state, admin=True, seed=True)
 
+    def test_scene_limits_validation_concurrency_and_sqlite_backup(self):
+        before = self.store.get(admin=True)
+        preset = self.store.scene_limits()
+        self.assertEqual(preset, {"revision": 0, "publishedAt": None,
+                                  "limits": {"fastF": 5, "fastP": 20, "bulkF": 5, "bulkP": 50}})
+        limits = {**preset["limits"], "fastF": 10, "bulkF": 10}
+        send = self.store.publish_scene_limits
+        for bad in (None, True, "", "5", 0, -1, float("nan"), float("inf"), 10_000_001):
+            with self.assertRaises(InvalidWorkspace):
+                send({"revision": 0, "limits": {**limits, "fastP": bad}})
+        for bad in ({"limits": {}}, {"limits": {**limits, "min": 10}}, {"limits": limits, "workspace": {}},
+                    {"restoreFrom": 0}, {"revision": False, "limits": limits}):
+            with self.assertRaises(InvalidWorkspace):
+                send({"revision": 0, **bad})
+        barrier = Barrier(2)
+
+        def concurrent(value):
+            barrier.wait()
+            try:
+                return send({"revision": 0, "limits": {**limits, "fastF": value}})["revision"]
+            except WorkspaceConflict:
+                return "stale"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertCountEqual(pool.map(concurrent, [9.5, 10]), [1, "stale"])
+        first = self.store.scene_limits()
+        self.assertNotIn("history", first)
+        self.assertEqual(send({"revision": 1, "limits": first["limits"]})["revision"], 1)
+        self.assertEqual(send({"revision": 1, "restoreFrom": 0})["limits"], preset["limits"])
+        latest = send({"revision": 2, "restoreFrom": 1})
+        self.assertEqual(latest["limits"], first["limits"])
+        self.assertEqual([v["revision"] for v in latest["history"]], [3, 2, 1, 0])
+        self.assertEqual(latest["history"][0]["restoredFrom"], 1)
+        self.assertEqual(self.store.get(admin=True), before)
+        backup = self.root / "copy.sqlite"
+        self.store.backup(backup)
+        self.assertEqual(WorkspaceStore(backup).scene_limits(history=True), latest)
+
     def test_reject_unconfirmed_draft_fields(self):
         for field in ("pendingPlan", "editedFields"):
             workspace = deepcopy(self.state["workspace"])

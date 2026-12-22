@@ -123,7 +123,8 @@ const scenarioSelection = (() => {
     const controller = new AbortController(),
       { signal } = controller;
     const summaryOnly = LAB_SHARED.sceneSummaryOnly,
-      publicEntry = LAB_SHARED.publicEntry;
+      publicEntry = LAB_SHARED.publicEntry,
+      canPublishLimits = LAB_SHARED.mode === 'local';
     const fixed = sceneBaselineRows();
     // Assign opaque labels once per visible data set so filtering by G cannot renumber imports.
     const importLabels = new Map();
@@ -135,7 +136,7 @@ const scenarioSelection = (() => {
       RULE_ID = 'SCENE-1';
     const localRef = (r) => r.releaseId || r.runId;
     const cnMode = () => (mode === 'ask' ? '按需求选配置' : '按资源查承载');
-    const mayExport = (scope) => (!summaryOnly || scope === 'book') && isLive() && lcFresh();
+    const mayExport = (scope) => (!summaryOnly || scope === 'book') && isLive() && lcFresh() && freshLimits();
     const db = DB,
       revision = LAB_SHARED.revision();
     let lockedRestore = false,
@@ -160,6 +161,16 @@ const scenarioSelection = (() => {
       const jump = $('content').querySelector('button');
       if (summaryOnly) jump.remove();
       else jump.onclick = () => go('history');
+      return;
+    }
+    let published;
+    try {
+      published = LAB_SHARED.sceneLimits();
+    } catch {
+      $('content').innerHTML =
+        '<div class="pagehead"><h1>场景选型推荐</h1></div><section class="panel empty"><h3>无法读取公网门限</h3>' +
+        '<p>已暂停推荐和导出。请检查连接或登录状态后重试。</p><button type="button">重新读取</button></section>';
+      $('content').querySelector('button').onclick = () => render();
       return;
     }
     const {
@@ -2434,10 +2445,7 @@ const scenarioSelection = (() => {
       );
     }
     function downloadFile(name, content, type, scope = 'detail') {
-      if (!mayExport(scope)) {
-        notify('当前访问范围不允许导出。');
-        return;
-      }
+      if (!mayExport(scope)) return false;
       const anchor = document.createElement('a'),
         url = URL.createObjectURL(new Blob(['\ufeff', content], { type: type + ';charset=utf-8' }));
       anchor.href = url;
@@ -2446,12 +2454,13 @@ const scenarioSelection = (() => {
       anchor.click();
       anchor.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
+      return true;
     }
     function exportCsv() {
       const s = st(),
         c = ctx,
         ask = mode === 'ask';
-      if (!c || !mayExport() || validate(s)) return;
+      if (!c || validate(s)) return;
       const records =
         ask && !c.exact.length
           ? [[null, s.goal, '暂无建议', null, null, diagnosis(s, c)]]
@@ -2613,11 +2622,11 @@ const scenarioSelection = (() => {
         ];
       });
       const enc = exportValue;
-      downloadFile(
+      if (!downloadFile(
         'Performance_LAB_场景建议表_' + cnMode() + '.csv',
         [cols, ...rows].map((row) => row.map(enc).join(',')).join('\r\n'),
         'text/csv'
-      );
+      )) return;
       notify(ask ? '已导出本次条件、判定与证据。' : '已导出两种模式的建议表。');
     }
 
@@ -2700,12 +2709,12 @@ const scenarioSelection = (() => {
           scenes.push({ a, A, desc, b, B, id, name, note, i, o, p, c });
     const findScene = (id) => scenes.find((x) => x.id === id);
     const fullName = (d) => [d.A, d.B, d.name].join(' / ');
+    const limitKeys = ['fastF', 'fastP', 'bulkF', 'bulkP'];
+    const limitsOf = (p) => Object.fromEntries(limitKeys.map((k) => [k, p[k]]));
+    const activeLimits = () => published?.limits || limitsOf(base('ask'));
     const baseFilters = () => ({
       ...kneeDefaults(),
-      fastF: 5,
-      fastP: 20,
-      bulkF: 5,
-      bulkP: 50,
+      ...activeLimits(),
       min: 0,
       budget: '*',
       model: '*',
@@ -2922,7 +2931,8 @@ const scenarioSelection = (() => {
           btn('addScene', ico('plus', 17) + '新增业务场景', 'primary');
       drawBoard();
     }
-    const capLimit = (p, g) => number(p[g + 'F'], 4) + ' s / ' + number(p[g + 'P'], 4) + ' ms';
+    const capLimit = (p, g) => `${p[g + 'F']} s / ${p[g + 'P']} ms`;
+    const limitsText = (p) => `低时延 ${capLimit(p, 'fast')}　高吞吐 ${capLimit(p, 'bulk')}`;
     function controls() {
       const p = book.policy,
         ask = boardAsk(),
@@ -2937,8 +2947,8 @@ const scenarioSelection = (() => {
         .join('');
       const duty =
         tier === 'both'
-          ? '低时延 ' + capLimit(p, 'fast') + '　高吞吐 ' + capLimit(p, 'bulk')
-          : 'TTFT ≤ ' + number(p[tier + 'F'], 3) + ' s　TPOT ≤ ' + number(p[tier + 'P'], 3) + ' ms';
+          ? limitsText(p)
+          : 'TTFT ≤ ' + p[tier + 'F'] + ' s　TPOT ≤ ' + p[tier + 'P'] + ' ms';
       const summary = ask
         ? [p.model, p.path, p.ver, p.budget === '*' ? '*' : '≤ ' + p.budget + ' 卡', p.pd]
             .concat(p.min ? ['输出 ≥ ' + p.min] : [])
@@ -3345,7 +3355,86 @@ const scenarioSelection = (() => {
       ctx = calculate(st());
     }
 
+    const limitStamp = (v) => v.revision
+      ? `公网门限 v${v.revision} · ${createdTime9(v.publishedAt)} 更新`
+      : '公网门限 · 系统默认';
+    function freshLimits() {
+      if (!published) return true;
+      try {
+        if (LAB_SHARED.sceneLimits().revision === published.revision) return true;
+        render();
+        toast('公网门限已更新，请核对新的选型结果后再导出。');
+      } catch {
+        notify('暂时无法核对公网门限，请检查连接后重试。');
+      }
+      return false;
+    }
+    function limitPanel() {
+      if (!published) return '';
+      const history = canPublishLimits && published.revision
+        ? `<details><summary>发布记录与回退</summary>${published.history.map((v, i) =>
+            `<div class="limitVersion"><div><b>${v.revision ? 'v' + v.revision : '系统默认'}${i ? '' : ' · 当前'}</b>
+              ${v.publishedAt ? esc(createdTime9(v.publishedAt) + ' · ' + v.actor) : ''}
+              ${v.restoredFrom != null ? ' · 回退自 v' + v.restoredFrom : ''}<br>${esc(limitsText(v.limits))}</div>
+              ${i ? link('reviewRollback', '回退', String(v.revision)) : ''}</div>`
+          ).join('')}</details>` : '';
+      return `<section class="limitPanel"><div class="limitVersion"><b>${esc(limitStamp(published))}</b>
+        ${link('fillLimits', '填入公网值')}</div>${esc(limitsText(published.limits))}${history}</section>`;
+    }
+    const settingsFooter = () => btn('close', '取消', 'plain') +
+      btn('applySettings', '应用到全表', canPublishLimits ? 'plain' : 'primary') +
+      (canPublishLimits ? btn('reviewLimits', '发布到公网', 'primary') : '');
+    let pendingLimits;
+    function reviewLimits(source) {
+      if (!canPublishLimits || !$('limitFields')) return;
+      const rollback = source !== undefined;
+      const next = rollback ? published.history.find((v) => v.revision === source)?.limits
+        : limitsOf(boardPolicyDraft());
+      if (!next) return;
+      for (const k of limitKeys) {
+        if (!Number.isFinite(next[k]) || next[k] <= 0 || next[k] > 1e7) {
+          $('limitError').textContent = '四项门限均需大于 0 且不超过 10,000,000。';
+          $('z' + k).focus();
+          return;
+        }
+      }
+      if (limitKeys.every((k) => next[k] === published.limits[k])) {
+        $('limitError').textContent = '与当前公网门限一致，无需重复发布。';
+        $('limitError').scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      pendingLimits = { revision: published.revision, ...(rollback ? { restoreFrom: source } : { limits: next }) };
+      const title = rollback ? (source ? '回退到 v' + source : '恢复系统默认门限') : '发布到公网';
+      $('limitFields').hidden = true;
+      $('limitReview').hidden = false;
+      $('limitReview').innerHTML = `<h3>${title}</h3><p>所有公网用户刷新后，两种推荐方式和导出结果都将使用以下门限。</p>
+        <table class="limitCompare"><thead><tr><th>性能目标</th><th>当前公网</th><th>本次生效</th></tr></thead><tbody>
+        ${['fast', 'bulk'].map(g => `<tr><th>${intentName(g)}</th><td>${capLimit(published.limits, g)}</td>
+          <td>${capLimit(next, g)}</td></tr>`).join('')}</tbody></table>
+        <p>每组依次为 TTFT P90 和 TPOT P90。仅更新这四项门限，其他未应用的设置不会保存。已有测试结果和基线保持不变。</p>
+        <div id="limitFailure" role="alert" class="red"></div>`;
+      $('drawerfoot').innerHTML = btn('cancelLimits', '返回设置', 'plain') +
+        btn('commitLimits', rollback ? '确认回退' : '确认发布', 'primary');
+      $('drawerbody').scrollTop = 0;
+      $('drawer').focus();
+    }
+    function commitLimits() {
+      if (!canPublishLimits || !pendingLimits || !$('limitFailure')) return;
+      try {
+        published = LAB_SHARED.sceneLimits(pendingLimits);
+      } catch (err) {
+        $('limitFailure').textContent = err.code === 'REVISION_STALE'
+          ? '其他管理员已更新公网门限。本次未保存，请刷新页面后重新核对。' : err.message;
+        return;
+      }
+      pendingLimits = null;
+      Object.assign(book.policy, published.limits);
+      closeD();
+      drawBoard();
+      notify('已发布公网门限 v' + published.revision + '，公网用户刷新后生效。');
+    }
     function settings(focusOnline = false) {
+      pendingLimits = null;
       const p = book.policy,
         ask = boardAsk();
       const lim = (k, l, u) => field(l, input('z' + k, l, p[k], u, 'min="0"'));
@@ -3384,12 +3473,15 @@ const scenarioSelection = (() => {
           '</div>';
       openD(
         '全表设置',
-        `<p>性能目标和拐点规则对两种推荐方式同时生效。负载和并发可逐行调整。</p><h3>性能目标</h3>
+        `<div id="limitReview" hidden></div><div id="limitFields">${limitPanel()}
+ <p>${canPublishLimits ? '“应用到全表”仅供本地试算。“发布到公网”只更新两档时延门限。' :
+          '性能目标和拐点规则对两种推荐方式同时生效。负载和并发可逐行调整。'}</p>
+ <h3>性能目标</h3><div id="limitError" role="alert" class="red"></div>
  ${dual('fast', 'teal')}${dual('bulk', 'blue')}<div class="gtrow alone">${lim('min', '最低输出吞吐，填 0 表示不限', 'Token/s')}</div>
  ${kSettings(p)}
  <h3>${ask ? '候选配置范围' : '已部署资源'}</h3><div class="setgrid">${scopes}</div>
-  ${ask ? '<p class="note">默认评估全部匹配组。每行可限定前缀数、速率或采样组。跨组结果需按相同条件复测。</p>' : onlineSetting(p)}<div id="setErr" role="alert" class="red"></div>`,
-        btn('close', '取消', 'plain') + btn('applySettings', '应用到全表', 'primary')
+  ${ask ? '<p class="note">默认评估全部匹配组。每行可限定前缀数、速率或采样组。跨组结果需按相同条件复测。</p>' : onlineSetting(p)}<div id="setErr" role="alert" class="red"></div></div>`,
+        settingsFooter()
       );
       kSync(true);
       if (!ask && focusOnline) {
@@ -3436,14 +3528,14 @@ const scenarioSelection = (() => {
       ]);
     }
     function exportBook() {
-      if (!rendered.length || !mayExport('book')) return;
+      if (!rendered.length) return;
       const h = bookHeaders(),
         data = rendered.map((x) => sceneCells(x).rows);
       const scene = boardAsk() ? '按需求选配置' : '按资源查承载';
       const tier = bookGoal() === 'both' ? '两种对照' : intentName(bookGoal());
       const trend = !boardAsk() && rendered.some((x) => x.c.chosen.trendOnly && x.c.chosen.suggested);
       const name = ['Performance_LAB', '业务场景表', scene, tier, trend ? '仅供趋势参考' : '选型初筛'].join('_');
-      downloadFile(name + '.csv', [h, ...data].map((a) => a.map(exportValue).join(',')).join('\r\n'), 'text/csv', 'book');
+      if (!downloadFile(name + '.csv', [h, ...data].map((a) => a.map(exportValue).join(',')).join('\r\n'), 'text/csv', 'book')) return;
       notify(
         '已导出 ' +
           data.length +
@@ -3495,6 +3587,26 @@ const scenarioSelection = (() => {
           return;
         case 'applySettings':
           applySettings();
+          return;
+        case 'fillLimits':
+          for (const key of limitKeys) $('z' + key).value = published.limits[key];
+          $('limitError').textContent = '';
+          return;
+        case 'reviewLimits':
+          reviewLimits();
+          return;
+        case 'reviewRollback':
+          reviewLimits(Number(v));
+          return;
+        case 'cancelLimits':
+          pendingLimits = null;
+          $('limitReview').hidden = true;
+          $('limitFields').hidden = false;
+          $('drawerfoot').innerHTML = settingsFooter();
+          $('drawer').focus();
+          return;
+        case 'commitLimits':
+          commitLimits();
           return;
         case 'exportBook':
           exportBook();
@@ -3935,6 +4047,7 @@ const scenarioSelection = (() => {
         version: 12,
         dataId: DATA_ID,
         ruleId: RULE_ID,
+        limitRevision: published?.revision,
         policy: policySnapshot(),
         method: book.method,
         askGoal: book.askGoal,
@@ -3991,6 +4104,9 @@ const scenarioSelection = (() => {
       const q = state.policy,
         conf = configs.findIndex((r) => setup(r) === q.configKey);
       book.policy = { ...baseFilters(), ...q, conf };
+      // Keep unrelated preferences and manual choices across a new publication.
+      if (published && ((publicEntry && published.revision > 0) || (state.limitRevision ?? 0) !== published.revision))
+        Object.assign(book.policy, published.limits);
       delete book.policy.configKey;
       book.method = state.method;
       book.askGoal = state.askGoal;
@@ -4163,12 +4279,20 @@ const scenarioSelection = (() => {
         '</div>';
     }
     function updateMessage() {
+      if (published) {
+        const stamp = $('limitStamp');
+        const trial = limitKeys.some((key) => book.policy[key] !== published.limits[key]);
+        stamp.hidden = false;
+        stamp.classList.toggle('trial', trial);
+        stamp.textContent = (trial ? '本地试算 · ' : '') + limitStamp(published);
+        stamp.title = '更新时间为北京时间。当前公网门限　' + limitsText(published.limits);
+      }
       const hint = $('notice');
       hint.hidden = !storeError;
       hint.textContent = storeError;
     }
     function checkRevision() {
-      if (isLive() && !document.hidden) lcFresh();
+      if (isLive() && !document.hidden && lcFresh() && (summaryOnly || $('modal').hidden)) freshLimits();
     }
     window.addEventListener(
       'storage',

@@ -680,6 +680,109 @@ def shared_checks(browser, folder, errors):
     print("PASS scenes on shared server, local and guest boundaries, read-only workspace and withdrawal")
 
 
+def published_limit_checks(browser, folder, errors):
+    # Only the 6 s record is left for the 128K demand. Changing the TTFT limit
+    # must affect both recommendations and their CSV, not just the caption.
+    folder.mkdir()
+    fixtures(folder)
+    store = WorkspaceStore(folder / "scenes.sqlite")
+    publish(store, "withdraw", ["PICK", "ALT"])
+    before = store.get(admin=True)
+    path = "/index.html?view=scenarioSelection"
+
+    def csv_result(page):
+        with page.expect_download() as download:
+            page.locator('#boardtools [data-act="exportBook"]').click()
+        with download.value.path().open(encoding="utf-8-sig", newline="") as stream:
+            return next(row for row in csv.DictReader(stream) if row["三级场景"] == "全仓代码分析")
+
+    def settings(page):
+        page.locator('#bFilter [data-act="settings"]').first.click()
+
+    with actual_service(folder, store.path) as (public, local, _, _), browser.new_page() as admin, \
+            browser.new_page(extra_http_headers={"X-Performance-LAB-Access": "lab"}) as lab, \
+            browser.new_page() as other:
+        for page, base in ((admin, local), (lab, public), (other, local)):
+            page.set_default_timeout(6500)
+            page.on("pageerror", lambda e: errors.append(e))
+            assert page.goto(base + path).ok
+            page.locator('#bFilter [data-id="fast"]').click()
+        assert "首字超限" in csv_result(lab)["初筛结果"]
+        settings(other)
+        other.locator("#zfastF").fill("7")
+        other.locator('[data-act="applySettings"]').click()
+        settings(other)
+        other.locator('[data-act="reviewLimits"]').click()
+        settings(admin)
+        loc = admin.locator
+        loc("#zfastF").fill("0")
+        loc('[data-act="reviewLimits"]').click()
+        assert "大于 0" in loc("#limitError").inner_text()
+        for field in ("fastF", "bulkF"):
+            loc("#z" + field).fill("10")
+        loc("#zmin").fill("42")
+        loc('[data-act="applySettings"]').click()
+        assert "本地试算" in loc("#limitStamp").inner_text() and store.scene_limits()["revision"] == 0
+        assert "模型丙" in csv_result(admin)["模型 / 版本"]
+        settings(admin)
+        loc('[data-act="reviewLimits"]').click()
+        assert "10 s / 20 ms" in loc("#limitReview").inner_text()
+        loc('[data-act="cancelLimits"]').click()
+        assert loc("#zfastF").input_value() == "10" and store.scene_limits()["revision"] == 0
+        loc('#drawerfoot [data-act="reviewLimits"]').click()
+        loc('#drawerfoot [data-act="commitLimits"]').click()
+        assert "v1" in loc("#limitStamp").inner_text()
+        assert store.scene_limits()["limits"] == {"fastF": 10, "fastP": 20, "bulkF": 10, "bulkP": 50}
+        with browser.new_page() as reviewer:
+            reviewer.goto(public + path)
+            settings(reviewer)
+            assert not reviewer.locator('[data-act="reviewLimits"]').count()
+            reviewer.locator("#zfastF").fill("3")
+            reviewer.locator('[data-act="applySettings"]').click()
+            assert "本地试算" in reviewer.locator("#limitStamp").inner_text()
+            reviewer.reload()
+            reviewer.locator('#bFilter [data-id="both"]').click()
+            assert "10 s / 20 ms" in reviewer.locator("#bFilter .bothcap").inner_text()
+        other.locator('[data-act="commitLimits"]').click()
+        assert "其他管理员" in other.locator("#limitFailure").inner_text()
+        downloads = []
+        lab.on("download", lambda file: downloads.append(file.suggested_filename))
+        lab.locator('#boardtools [data-act="exportBook"]').click()
+        assert "v1" in lab.locator("#limitStamp").inner_text() and not downloads
+        lab.reload()
+        lab.locator('#bFilter [data-id="fast"]').click()
+        assert "10 s" in lab.locator('#bFilter .bothcap').inner_text()
+        hit = csv_result(lab)
+        assert "模型丙" in hit["模型 / 版本"] and hit["TTFT P90（s）"] == "6"
+        lab.locator('#bControls [data-id="supply"]').click()
+        lab.locator("#bConf").select_option(label=next(x for x in lab.locator("#bConf option").all_inner_texts()
+                                                        if "模型丙" in x))
+        assert "10 s / 50 ms" in lab.locator('#bFilter .bothcap').inner_text()
+        supply = csv_result(lab)
+        assert supply["最高实测达标并发"] == "32"
+        # One measured level is still insufficient for a capacity recommendation.
+        assert supply["建议并发"] == "—" and "仅供趋势参考" in supply["初筛结果"]
+        settings(admin)
+        loc(".limitPanel summary").click()
+        loc('[data-act="reviewRollback"][data-id="0"]').click()
+        loc('[data-act="commitLimits"]').click()
+        assert "v2" in loc("#limitStamp").inner_text()
+        lab.reload()
+        assert "首字超限" in csv_result(lab)["初筛结果"]
+        lab.route("**/api/scene-limits", lambda route: route.fulfill(status=503, json={}))
+        lab.reload()
+        assert "无法读取公网门限" in lab.locator("#workspace").inner_text()
+        assert not lab.locator('#boardtools [data-act="exportBook"]').count()
+        lab.unroute("**/api/scene-limits")
+        lab.get_by_role("button", name="重新读取").click()
+        assert "v2" in lab.locator("#limitStamp").inner_text()
+        other.reload()
+        settings(other)
+        assert other.locator("#zfastF").input_value() == "5"
+        assert store.get(admin=True) == before
+    print("PASS isolated scene trial, confirmation, concurrent publish, stale CSV, both tabs, rollback and retry")
+
+
 def run():
     with TemporaryDirectory() as d, sync_playwright() as p:
         folder = Path(d)
@@ -712,6 +815,7 @@ def run():
             verify_current_limits_and_manual(browser, db, errors)
             verify_import_evidence(browser, db)
             shared_checks(browser, folder, errors)
+            published_limit_checks(browser, folder / "limits", errors)
             assert not errors, errors
         finally:
             browser.close()

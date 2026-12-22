@@ -182,7 +182,18 @@ def test_browser(site, local, credentials, guest_credentials, reviewer_credentia
             page.set_default_timeout(10000)
             assert page.goto(site + "/index.html?view=scenarioSelection").ok
         nav(viewer, "scenarioSelection")
+        nav(admin, "scenarioSelection")
+        admin.locator('#bFilter [data-act="settings"]').first.click()
+        for field in ("fastF", "bulkF"):
+            admin.locator("#z" + field).fill("10")
+        admin.locator('#drawerfoot [data-act="reviewLimits"]').click()
+        admin.locator('#drawerfoot [data-act="commitLimits"]').click()
+        assert "v1" in admin.locator("#limitStamp").inner_text()
         for page in (viewer, guest):
+            page.reload()
+            page.locator('#bFilter [data-id="both"]').click()
+            assert page.locator('#bFilter .bothcap').inner_text().count("10 s") == 2
+            page.locator('#bFilter [data-id="bulk"]').click()
             rows = page.locator("#matrix .sceneLine")
             rows.first.wait_for()
             assert rows.count() == 13, (page.url, rows.count(), issues)
@@ -353,6 +364,14 @@ def main():
                         assert b'data-shared-lab="public"' in body
                         assert (b'data-guest="true"' in body) == is_guest
                         assert (b'data-scene-summary="true"' in body) == summary
+                    with urlopen(Request(base + "/api/scene-limits", headers=login), timeout=8) as response:
+                        assert set(json.load(response)) == {"revision", "limits", "publishedAt"}
+                    try:
+                        urlopen(Request(base + "/api/scene-limits", data=b"{}", headers=login), timeout=8).close()
+                    except HTTPError as error:
+                        assert error.code == 403
+                    else:
+                        raise AssertionError("Shared accounts must never publish scene limits")
             print("PASS authenticated scene access on all gateway listeners", flush=True)
             test_browser(site, local, {"username": username, "password": password},
                          {"username": "guest", "password": guest_password},

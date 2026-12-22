@@ -17,6 +17,7 @@ from config_catalog import (edit_catalog, merge_bindings, project_catalog,
 
 TABLES = (("suites", "test_suites"), ("results", "runs"), ("imports", "import_batches"))
 ROUTES = {"ASCEND_NATIVE", "MA_SERVICE"}
+SCENE_DEFAULTS = {"fastF": 5, "fastP": 20, "bulkF": 5, "bulkP": 50}
 
 
 class InvalidWorkspace(ValueError):
@@ -970,6 +971,13 @@ class WorkspaceStore:
                     position INTEGER NOT NULL,
                     payload TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS scene_limit_versions (
+                    revision INTEGER PRIMARY KEY,
+                    limits TEXT NOT NULL,
+                    published_at TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    restored_from INTEGER
+                );
             """)
             meta = {key: value for key, value in empty_workspace().items()
                     if key not in {"suites", "results", "imports"}}
@@ -1202,6 +1210,60 @@ class WorkspaceStore:
             raise WorkspaceConflict(str(error)) from error
         except governance.BaselineForbidden as error:
             raise ForbiddenChange(str(error)) from error
+
+    @staticmethod
+    def _scene_limits(connection, history):
+        # Revision zero is the original preset. A rollback appends a new revision.
+        query = ("SELECT revision, limits, published_at, actor, restored_from "
+                 "FROM scene_limit_versions ORDER BY revision DESC")
+        rows = connection.execute(query if history else query + " LIMIT 1")
+        versions = [{"revision": rev, "limits": json.loads(limits), "publishedAt": at,
+                     "actor": actor, "restoredFrom": source}
+                    for rev, limits, at, actor, source in rows]
+        versions.append({"revision": 0, "limits": SCENE_DEFAULTS.copy(), "publishedAt": None})
+        current = {key: versions[0][key] for key in ("revision", "limits", "publishedAt")}
+        if history:
+            current["history"] = versions
+        return current
+
+    def scene_limits(self, *, history=False):
+        with closing(self.connect()) as connection:
+            return self._scene_limits(connection, history)
+
+    def publish_scene_limits(self, request, *, actor=None):
+        expected = request.get("revision")
+        if type(expected) is not int or expected < 0:
+            raise InvalidWorkspace("选型门限版本无效")
+        with closing(self.connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = self._scene_limits(connection, False)
+            if expected != current["revision"]:
+                raise WorkspaceConflict("公网门限已更新")
+            source = None
+            if set(request) == {"revision", "restoreFrom"}:
+                source = request["restoreFrom"]
+                if type(source) is not int or not 0 <= source < expected:
+                    raise InvalidWorkspace("门限历史版本无效")
+                if source == 0:
+                    limits = SCENE_DEFAULTS
+                else:
+                    row = connection.execute("SELECT limits FROM scene_limit_versions WHERE revision=?",
+                                             (source,)).fetchone()
+                    if not row:
+                        raise InvalidWorkspace("门限历史版本无效")
+                    limits = json.loads(row[0])
+            elif set(request) == {"revision", "limits"}:
+                limits = request["limits"]
+            else:
+                raise InvalidWorkspace("选型门限请求无效")
+            if (not isinstance(limits, dict) or limits.keys() != SCENE_DEFAULTS.keys()
+                    or not all(type(v) in (int, float) and 0 < v <= 10_000_000 for v in limits.values())):
+                raise InvalidWorkspace("选型门限数值无效")
+            if limits != current["limits"]:
+                connection.execute("INSERT INTO scene_limit_versions VALUES (?, ?, ?, ?, ?)",
+                                   (expected + 1, json_text(limits), datetime.now(timezone.utc).isoformat(),
+                                    actor or "本机发布端", source))
+            return self._scene_limits(connection, True)
 
     def change_catalog(self, expected, change, *, actor=None):
         if type(expected) is not int or expected < 0:

@@ -141,7 +141,8 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         if (remote and grant is None) or (not remote and (admin or publisher) and not local_host(host)):
             return reply(start, "403 Forbidden", {"error": "管理入口仅限本机"}, method)
         access = env.get("HTTP_X_PERFORMANCE_LAB_ACCESS") if mode == "public" else None
-        if access == "guest" and (method not in {"GET", "HEAD"} or path not in {"/", "/index.html", "/api/workspace"}):
+        if access == "guest" and (method not in {"GET", "HEAD"} or path not in {
+                "/", "/index.html", "/api/workspace", "/api/scene-limits"}):
             return reply(start, "403 Forbidden", {"error": "游客账号仅可浏览"}, method)
         if method in {"GET", "HEAD"} and path in pages:
             return reply(start, "200 OK", lab_page(access, env.get("QUERY_STRING", ""), grant), method,
@@ -157,10 +158,14 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             return reply(start, "403 Forbidden", {"error": "配置管理仅限管理员入口"}, method)
         if path == "/api/baselines" and not (admin or publisher):
             return reply(start, "403 Forbidden", {"error": "基线操作仅限本机授权入口"}, method)
+        if path == "/api/scene-limits" and method not in {"GET", "HEAD"} and not publisher:
+            return reply(start, "403 Forbidden", {"error": "仅授权发布工作台可更新场景选型门限"}, method)
         remote_backup = remote and admin and path == "/api/backup"
-        if path not in {"/api/workspace", "/api/config-catalog", "/api/baselines"} and not remote_backup:
+        if path not in {"/api/workspace", "/api/config-catalog", "/api/baselines", "/api/scene-limits"} and not remote_backup:
             return reply(start, "404 Not Found", {"error": "地址不存在"}, method)
         try:
+            if path == "/api/scene-limits" and method in {"GET", "HEAD"}:
+                return reply(start, "200 OK", store.scene_limits(history=publisher), method)
             if path == "/api/workspace" and method in {"GET", "HEAD"}:
                 return reply(start, "200 OK", store.get(admin, publisher=publisher, comparison=method == "GET"), method)
             if method != ("PUT" if path == "/api/workspace" else "POST"):
@@ -176,6 +181,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
                 raise InvalidWorkspace("恢复标志无效")
             recent = path != "/api/baselines" or request.get("action") != "preview"
             operation = {"/api/config-catalog": "catalog.change", "/api/backup": "workspace.backup",
+                         "/api/scene-limits": "scene.rollback" if "restoreFrom" in request else "scene.publish",
                          "/api/baselines": "baseline.commit" if recent else "baseline.preview"}.get(
                              path, "workspace.restore" if restore else "workspace.save")
             if grant and not grant.begin(operation, revision, recent=recent):
@@ -185,6 +191,8 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             actor = grant.actor if grant else None
             if remote_backup:
                 saved = store.get(admin=True)
+            elif path == "/api/scene-limits":
+                saved = store.publish_scene_limits(request, actor=actor)
             elif path == "/api/config-catalog":
                 saved = store.change_catalog(revision, request, actor=actor)
             elif path == "/api/baselines":

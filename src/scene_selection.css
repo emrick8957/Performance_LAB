@@ -5354,6 +5354,60 @@ select.compact {
   color: #975012;
   padding: 6px 14px;
 }
+#limitStamp {
+  color: #536d81;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#limitStamp.trial {
+  color: #975012;
+}
+.limitPanel {
+  padding: 10px 14px;
+  background: #f0f8f8;
+  border: 1px solid #c8e5e5;
+  border-radius: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.limitPanel summary {
+  cursor: pointer;
+  color: var(--accent);
+  margin-top: 6px;
+}
+.limitVersion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.limitPanel details .limitVersion {
+  border-top: 1px solid #c8e5e5;
+  padding: 8px 0;
+}
+.limitCompare {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.limitCompare th,
+.limitCompare td {
+  text-align: left;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.limitCompare thead {
+  background: #eef4f7;
+}
+.limitCompare td:last-child {
+  color: var(--accent);
+  font-weight: 600;
+}
+#drawerfoot:has([data-act="reviewLimits"]) {
+  flex-wrap: wrap;
+}
 
 #work .manualFlag,
 .big td.bnum .manualFlag {

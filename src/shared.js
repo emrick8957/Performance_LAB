@@ -28,6 +28,14 @@ const LAB_SHARED = (() => {
    const message=response?.code&&response?.requestId?response.error+'（查询号 '+response.requestId+'）':fallback;
    throw Object.assign(Error(message),{code:response?.code,requestId:response?.requestId});
   }
+  if(path==='/api/scene-limits'){
+   const valid=Number.isSafeInteger(response?.revision)&&response.revision>=0&&
+    Object.keys(response.limits||{}).length===4&&
+    (response.revision===0||Number.isFinite(Date.parse(response.publishedAt)))&&
+    ['fastF','fastP','bulkF','bulkP'].every(k=>Number.isFinite(response.limits?.[k])&&response.limits[k]>0&&response.limits[k]<=1e7);
+   if(!valid||(mode==='local'&&!Array.isArray(response.history)))throw Error(unknown);
+   return response;
+  }
   if(!response||typeof response!=='object'||
      (payload?.action==='preview'?(!Array.isArray(response.groups)||!Array.isArray(response.blocked)):
       !keys.every(key=>Array.isArray(response.workspace?.[key]))||!Number.isInteger(response.revision)||
@@ -129,6 +137,11 @@ const LAB_SHARED = (() => {
   return reply;
  }
  function isLocked(id){return publicEntry&&(server?.lockedSuites||[]).includes(id);}
- return {mode,publicEntry,guest,get sceneSummaryOnly(){return sceneSummaryOnly;},load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,
+ function sceneLimits(change){
+  if(!mode)return null;
+  if(change&&mode!=='local')throw Error('仅授权发布工作台可以更新公网门限。');
+  return request(change?'POST':'GET',change,'/api/scene-limits');
+ }
+ return {mode,publicEntry,guest,get sceneSummaryOnly(){return sceneSummaryOnly;},load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,sceneLimits,
   revision:()=>server?.revision, comparison:()=>server?.dualPath};
 })();

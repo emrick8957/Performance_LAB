@@ -137,6 +137,32 @@ class GovernanceTests(unittest.TestCase):
             text=True,encoding="utf-8",capture_output=True)
         self.assertEqual(child.returncode,0,child.stderr)
 
+    def test_scene_limits_do_not_invalidate_pending_baseline_or_change_evidence(self):
+        a, b = fixture_suite(), fixture_suite("S2")
+        self.seed([a, b], [fixture_run("RA", a), fixture_run("RB", b)])
+        self.publish("RA")
+        before = self.store.get(admin=True)
+        preview = self.preview(["RB"])
+        replace = self.command(preview, ["RB"], [self.select(preview, "RB", reason="复测代表")])
+        self.store.publish_scene_limits({"revision": 0, "limits":
+                                         {"fastF": 10, "fastP": 20, "bulkF": 10, "bulkP": 50}})
+        self.assertEqual(self.store.get(admin=True), before)
+        self.assertEqual(self.preview(["RB"]), preview)
+        receipt = self.store.baseline(replace, publisher=True)
+        after = self.store.get(admin=True)
+        self.assertEqual(after["revision"], before["revision"] + 1)
+        active, = after["workspace"]["baselineGovernance"]["active"]
+        self.assertEqual(active["runId"], "RB")
+        # The baseline replacement itself adds the normal publication metadata to RB.
+        ra, rb = before["workspace"]["results"]
+        self.assertEqual(after["workspace"]["results"], [ra, {
+            **rb, "published": True, "publishedAt": active["at"], "releaseId": active["releaseId"],
+            "publicationKind": active["kind"],
+        }])
+        self.store.publish_scene_limits({"revision": 1, "restoreFrom": 0})
+        self.assertEqual(self.store.get(admin=True), after)
+        self.assertEqual(self.store.baseline(replace, publisher=True), receipt)
+
     def test_fixed_duplicates_explicit_replace_replay_and_original_evidence(self):
         a,b = fixture_suite(),fixture_suite("S2",cann="5")
         ra,rb = fixture_run("RA",a),fixture_run("RB",b)

@@ -145,6 +145,7 @@ def gateway_test(directory):
             spoof = {"X-Performance-LAB-Admin-TLS": "verified"}
             denied(plain + LOGIN, 404, spoof)
             denied(origin + PREFIX + "/manage/api/workspace", 401, spoof)
+            denied(origin + PREFIX + "/api/scene-limits", 401, spoof)
             denied(f"http://127.0.0.1:{editor_port}" + LOGIN, 404)
             denied(origin + "/admin.html", 401)
 
@@ -165,6 +166,13 @@ def gateway_test(directory):
                 page.wait_for_url(origin + WORKBENCH)
                 assert page.evaluate("LAB_SHARED.mode === 'local'")
                 assert page.evaluate("LAB_SHARED.revision()") == initial["revision"]
+                assert page.evaluate("LAB_SHARED.sceneLimits().revision") == 0
+                limits_api = origin + PREFIX + "/api/scene-limits"
+                limits = {"revision": 0, "limits": {"fastF": 10, "fastP": 20, "bulkF": 10, "bulkP": 50}}
+                assert browser_context.request.post(limits_api, data=limits, headers={"Origin": origin}).status == 403
+                first_limit = page.evaluate("(change) => LAB_SHARED.sceneLimits(change)", limits)
+                assert first_limit["revision"] == 1 and first_limit["history"][0]["actor"] == USER
+                assert store.get(admin=True) == initial
                 cookie = next(item for item in browser_context.cookies() if item["name"] == COOKIE)
                 assert cookie["secure"] and cookie["httpOnly"] and cookie["sameSite"] == "Strict"
                 assert cookie["path"] == PREFIX + "/"
@@ -182,6 +190,11 @@ def gateway_test(directory):
                     "Origin": "https://unrelated.example", "X-LAB-CSRF": csrf}).status == 403
                 with closing(state.connect()) as connection, connection:
                     connection.execute("UPDATE sessions SET verified=?", (state.now() - STEP_UP,))
+                rollback = {"revision": 1, "restoreFrom": 0}
+                stale = browser_context.request.post(limits_api, data=rollback,
+                    headers={"Origin": origin, "X-LAB-CSRF": csrf})
+                assert stale.status == 403 and stale.json()["code"] == "STEP_UP_REQUIRED"
+                assert store.scene_limits()["revision"] == 1
                 before = browser_context.request.put(auth_api,
                     data={"revision": initial["revision"], "workspace": initial["workspace"], "restore": True},
                     headers={"Origin": origin, "X-LAB-CSRF": csrf})
@@ -195,12 +208,21 @@ def gateway_test(directory):
                 verify.locator('[name="code"]').fill(totp(FACTOR, verify_step))
                 verify.get_by_role("button", name="复核身份").click()
                 assert "身份已复核" in verify.locator('[role="alert"]').inner_text()
+                restored = browser_context.request.post(limits_api, data=rollback,
+                    headers={"Origin": origin, "X-LAB-CSRF": csrf})
+                assert restored.ok and restored.json()["revision"] == 2
+                assert store.get(admin=True) == initial
                 modified = {**initial["workspace"], "seq": initial["workspace"]["seq"] + 1}
                 new_state = page.evaluate("(workspace) => LAB_SHARED.restore(workspace)", modified)
                 assert new_state["seq"] == modified["seq"]
                 copy, = auth_dir.glob("workspace-before-restore-*.json")
                 assert json.loads(copy.read_text(encoding="utf-8")) == initial["workspace"]
                 with closing(state.connect()) as connection:
+                    assert [tuple(row) for row in connection.execute(
+                        "SELECT actor,event,outcome FROM audit WHERE event LIKE 'scene.%' ORDER BY rowid"
+                    )] == [(USER, "scene.publish", "started"), (USER, "scene.publish", "200"),
+                           (USER, "scene.rollback", "step_up_required"), (USER, "scene.rollback", "started"),
+                           (USER, "scene.rollback", "200")]
                     assert [tuple(row) for row in connection.execute(
                         "SELECT actor,outcome FROM audit WHERE event='workspace.restore' ORDER BY rowid"
                     )] == [(USER, "step_up_required"), (USER, "started"), (USER, "200")]
