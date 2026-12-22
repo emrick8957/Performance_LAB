@@ -2,6 +2,7 @@
 import csv
 import os
 from pathlib import Path
+from uuid import uuid4
 from tempfile import TemporaryDirectory
 from concurrent.futures import ThreadPoolExecutor
 
@@ -69,6 +70,90 @@ def storage_checks(folder):
     store.publish_scene_advice(dict(command(store), entries=[]))
     reject(dict(command(store), restoreFrom=1, restoreVersionId=first["versionId"]))
     print("PASS advice validation, concurrent writes, stale versions, restart, rollback and withdrawal")
+
+
+def batch_fixture(folder):
+    """One legacy publication with two levels and a second sample at the same C/G."""
+    db = empty_workspace()
+    for name, c, ratio in (("A", 48, 4), ("B", 64, 4), ("C", 48, 10)):
+        suite, run = fixture_pair(name, c, total=ratio * c)
+        suite["rows"][0].update(input_len=65536, output_len=1024, prefix_ratio=0.6, concurrency=c)
+        run.update(published=True, publicationKind="fixed", releaseId="PUB-BATCH")
+        run["values"].update(max_concurrency=c, ttft_p90=3000 if name == "C" else 1600,
+                             tpot_p90=19, output_tps=c * 30, output_tps_per_card=c * 30 / 16)
+        run["raw"].update(run["values"])
+        db["suites"].append(suite)
+        db["results"].append(run)
+    store = WorkspaceStore(folder / "scenes.sqlite")
+    store.save(0, db, admin=True, seed=True)
+    cmd = dict(operation="migrate", runIds=[])
+    preview = store.baseline(dict(cmd, action="preview"), admin=True)
+    choices = [dict(runId=name, expectedReleaseId=None) for name in ("A", "B", "C")]
+    store.baseline(dict(cmd, action="commit", choices=choices, revision=preview["revision"],
+                        requestId=uuid4().hex, acknowledgedPending=[]), admin=True)
+    refs = store.get()["sceneRefs"]
+    assert refs == store.get(publisher=True)["sceneRefs"] and len(set(refs.values())) == 3
+    assert {a["releaseId"] for a in store.get()["workspace"]["baselineGovernance"]["active"]} == {"PUB-BATCH"}
+    return store
+
+
+def check_sampling(folder):
+    store = batch_fixture(folder)
+    refs = store.get()["sceneRefs"]
+    entry = dict(scene="repair", goal="bulk", context="auto", c=48, g=48, releaseId=refs["A"])
+
+    def reject(**change):
+        old = store.scene_advice(history=True)
+        try:
+            store.publish_scene_advice(dict(command(store), **change))
+        except (InvalidWorkspace, WorkspaceConflict):
+            assert old == store.scene_advice(history=True)
+        else:
+            raise AssertionError("Ambiguous or non-default evidence was published")
+
+    for ref in ("PUB-BATCH", refs["C"], refs["B"]):
+        reject(entries=[dict(entry, releaseId=ref)])
+    first = store.publish_scene_advice(dict(command(store), entries=[entry]))
+    store.publish_scene_advice(dict(command(store), entries=[]))
+    # The reference is still active, but N/C=10 now wins on equal level counts.
+    publish(store, "withdraw", ["B"])
+    reject(entries=[entry])
+    reject(restoreFrom=1, restoreVersionId=first["versionId"])
+    publish(store, "withdraw", ["A"])
+    assert store.get()["sceneRefs"] == {"C": refs["C"]}
+    reject(entries=[entry])
+    reject(entries=[dict(entry, releaseId="PUB-BATCH")])
+    assert store.publish_scene_advice(dict(command(store), entries=[dict(entry, releaseId=refs["C"])]))["revision"] == 3
+
+
+def check_batch_change(browser, folder):
+    store = batch_fixture(folder)
+    with actual_service(folder, store.path) as (public, local, _, _), browser.new_page() as p:
+        p.set_default_timeout(8000)
+        p.on("dialog", lambda d: d.accept())
+        loc = p.locator
+        p.goto(local + "/?view=scenarioSelection")
+        loc('[data-act="bookMode"][data-id="supply"]').click()
+        loc("#bSearch").fill("跨文件修复")
+        for c, name in [(48, "A"), (64, "B")]:
+            loc('#matrix [data-scene="repair"][data-goal="bulk"] .baction button').click()
+            loc(f'#evidence [aria-label="将 {c} 设为建议并发"]').click()
+            loc('#tools [data-act="deskApply"]').click()
+            loc('[data-quick="publish"]').click()
+            assert loc(".adviceItem").count() == 1 and f"→ {c} 并发" in loc(".adviceItem").inner_text()
+            loc(".adviceItem input").check()
+            loc('[data-quick="confirmAdvice"][value="publish"]').click()
+            selected, = store.scene_advice()["entries"]
+            assert selected["c"] == c and selected["releaseId"] == store.get()["sceneRefs"][name]
+        previous = store.scene_advice(history=True)["history"][1]
+        store.publish_scene_advice(dict(command(store), restoreFrom=1, restoreVersionId=previous["versionId"]))
+        publish(store, "withdraw", ["A"])
+        p.goto(public + "/?view=scenarioSelection")
+        loc('[data-act="bookMode"][data-id="supply"]').click()
+        loc("#bSearch").fill("跨文件修复")
+        row = report(p)[1]
+        assert row["建议并发"] == "—" and row["TTFT P90（s）"] == "3", row
+    print("PASS legacy batch level change, sample revalidation, no rebinding after withdrawal")
 
 
 def data(folder):
@@ -294,6 +379,8 @@ def run():
         browser = pw.chromium.launch(executable_path=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE") or None)
         try:
             storage_checks(folder / "storage")
+            check_sampling(folder / "sampling")
+            check_batch_change(browser, folder / "batch")
             check_choices(browser, folder / "demand", errors)
             check_publication(browser, folder / "publish", errors)
             assert not errors, errors

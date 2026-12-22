@@ -55,6 +55,7 @@ function sceneBaselineRows() {
       runId: run.id,
       suiteId: run.suiteId,
       releaseId: baselineEntry103(run)?.releaseId || f.release,
+      adviceRef: LAB_SHARED.sceneReference(run.id),
       active: true,
       file: privateSource ? file : file ? '来源 ' + files.get(file) : '',
       batchId,
@@ -126,6 +127,7 @@ const scenarioSelection = (() => {
       publicEntry = LAB_SHARED.publicEntry,
       canPublishLimits = LAB_SHARED.mode === 'local';
     const fixed = sceneBaselineRows();
+    const byAdviceRef = new Map(fixed.filter((r) => r.adviceRef).map((r) => [r.adviceRef, r]));
     // Assign opaque labels once per visible data set so filtering by G cannot renumber imports.
     const importLabels = new Map();
     for (const { batchId } of fixed) {
@@ -260,9 +262,10 @@ const scenarioSelection = (() => {
         const choice =
           s === st() && currentScene && manualDraft.has(key) ? manualDraft.get(key) : manualSaved.get(key);
         if (!choice) {
+          if (c.current !== c.series[0]) continue;
           const record = advice?.entries.find((e) => e.scene === s.sceneId && e.goal === a.goal &&
-            e.context === (s.contextMode || 'auto') && c.rows.some((r) => r.releaseId === e.releaseId));
-          const r = record && c.rows.find((x) => x.releaseId === record.releaseId &&
+            e.context === (s.contextMode || 'auto') && c.rows.includes(byAdviceRef.get(e.releaseId)));
+          const r = record && c.rows.find((x) => x.adviceRef === record.releaseId &&
             x.c === record.c && x.g === record.g && !c.check.issues.has(x));
           if (r && !manualRisk(r, a)) {
             a.publishedChoice = true;
@@ -2954,18 +2957,18 @@ const scenarioSelection = (() => {
         const c = automaticResult(s);
         const r = c.rows.find((t) => t.c === choice.c && t.g === choice.g && !c.check.issues.has(t));
         const before = advice.entries.find((e) => e.scene === scene && e.goal === goal &&
-          e.context === context && fixed.some((t) => t.releaseId === e.releaseId && setup(t) === resource));
-        const ok = r?.releaseId && manualKey(s, c, goal) === key && !manualRisk(r, c.chosen);
-        if (ok && before?.releaseId === r.releaseId) continue;
+          e.context === context && byAdviceRef.has(e.releaseId) && setup(byAdviceRef.get(e.releaseId)) === resource);
+        const ok = r?.adviceRef && manualKey(s, c, goal) === key && !manualRisk(r, c.chosen);
+        if (ok && before?.releaseId === r.adviceRef && before.c === r.c && before.g === r.g) continue;
         if (ok && before) included.add(before);
         proposals.push({ before, label: describe(d.name, goal, context, configs[conf]),
-          after: ok ? { scene, goal, context, releaseId: r.releaseId, c: r.c, g: r.g } : null,
+          after: ok ? { scene, goal, context, releaseId: r.adviceRef, c: r.c, g: r.g } : null,
           hint: ok ? (before?.c ?? '自动') + ' → ' + r.c + ' 并发，G=' + r.g :
             choice.c + ' 并发不符合公网门限、默认采样或当前基线', disabled: !ok });
       }
       for (const before of advice.entries) {
         if (included.has(before)) continue;
-        const r = fixed.find((t) => t.releaseId === before.releaseId);
+        const r = byAdviceRef.get(before.releaseId);
         proposals.push({ before, label: describe(findScene(before.scene)?.name || before.scene,
           before.goal, before.context, r), hint: before.c + ' 并发 → 恢复自动推荐' });
       }

@@ -215,6 +215,10 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
                 "ACCESS_DENIED", "当前入口不能完成此操作。", "请核对权限，发布与管理操作需要授权入口。"), method)
         except (InvalidWorkspace, ValueError, RecursionError) as error:
             messages = {
+                "建议档位不属于当前默认采样": ("ADVICE_SAMPLE_CHANGED", "建议档位不属于当前默认采样，未保存。",
+                                           "请刷新场景选型并按当前采样重新选档。"),
+                "该档位与实测条件或公网门限不符": ("ADVICE_INELIGIBLE", "建议档位与当前实测或门限不符，未保存。",
+                                            "请复核场景、上下文和公网门限后重新选档。"),
                 "导入存在重复或无效 Run 标识": ("IMPORT_ID_CONFLICT", "导入编号重复或无效。", "请核对来源和已有记录。"),
                 "Run 对应的冻结配置版本或运行用例不匹配": (
                     "CONFIG_VERSION_CONFLICT", "结果与测试配置不匹配。", "请使用当次执行对应的模板。"),

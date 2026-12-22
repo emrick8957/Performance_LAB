@@ -152,5 +152,6 @@ const LAB_SHARED = (() => {
   return request(change?'POST':'GET',change,'/api/scene-limits');
  }
  return {mode,publicEntry,guest,get sceneSummaryOnly(){return sceneSummaryOnly;},load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,sceneLimits,sceneAdvice,
+  sceneReference:id=>server?.sceneRefs?.[id],
   revision:()=>server?.revision, comparison:()=>server?.dualPath};
 })();

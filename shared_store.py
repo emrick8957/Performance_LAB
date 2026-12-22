@@ -1,8 +1,11 @@
 """SQLite storage for the single-operator shared Performance LAB workspace."""
+from collections import Counter, defaultdict
 from contextlib import closing
 from copy import deepcopy
 from datetime import datetime, timezone
 from decimal import Decimal
+from fractions import Fraction
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
@@ -651,6 +654,73 @@ def locked_suite_ids(workspace):
                   if suite["id"] in locked or suite.get("reconstructed"))
 
 
+def scene_references(workspace):
+    """Keep batch IDs in governance. Advice identifies one activation of one Run."""
+    active = [e for e in workspace.get(governance.FIELD, {}).get("active", []) if e["kind"] == "fixed"]
+    counts = Counter(e["releaseId"] for e in active)
+    refs = {}
+    for e in active:
+        release = e["releaseId"]
+        # Native publications have their own UUID. Legacy batch IDs must NEVER
+        # revert to the bare ID, even when withdrawal leaves one member.
+        if counts[release] == 1 and re.fullmatch(r"BL-[0-9a-f]{32}", release):
+            refs[e["runId"]] = release
+        else:
+            identity = json_text([release, e["runId"], e["at"], e["key"]])
+            refs[e["runId"]] = "AR-" + sha256(identity.encode("utf-8")).hexdigest()
+    return refs
+
+
+def scene_matches(context, c, g):
+    return context == "auto" or (g is not None and (
+        (context == "none" and g == 0) or (context == "high" and g == 1)
+        or (context == "quarter" and g * 4 == c) or (context == "solo" and g == c)))
+
+
+def scene_samples(state):
+    """Index public default series as in scene_rules.js scope(), before latency gates."""
+    from dual_path_projection import number, reported
+
+    refs = scene_references(state)
+    runs = {r["id"]: r for r in state["results"]}
+    points, groups = {}, defaultdict(lambda: defaultdict(list))
+    for entry in state.get(governance.FIELD, {}).get("active", []):
+        if entry["kind"] != "fixed":
+            continue
+        run = runs[entry["runId"]]
+        _, work, env, path = json.loads(entry["key"])
+        load = tuple(work[2:5])
+        if work[1] != "完整PD" or load not in SCENE_LOADS.values():
+            continue
+        try:
+            suite, row = governance.run_config(state, run)
+        except governance.KeyErrorDetail:
+            continue
+        profile = suite["profile"]
+        resource = (tuple(env), path, str(profile.get("product_combination") or "").strip(),
+                    str(profile.get("parallel") or "").strip())
+        n, c, rate = int(work[5]), int(work[6]), Decimal(work[7])
+        sample = (Fraction(n, c), rate)
+        raw_g = number(row.get("prefix_num"), "prefix_num")
+        report = reported(run.get("raw") or {}, "prefix_num")
+        if report["status"] not in ("unknown", "known") or (
+                report["status"] == "known" and report["value"] != raw_g):
+            raw_g = None
+        g = int(raw_g) if raw_g is not None else None
+        ref = refs[entry["runId"]]
+        points[ref] = (run, row, load, resource, sample, c, g)
+        for context in ("auto", "none", "high", "quarter", "solo"):
+            if scene_matches(context, c, g):
+                groups[(resource, load, context)][sample].append(c)
+
+    # Most distinct measured levels, then rows, larger N/C, lower request rate.
+    def rank(item):
+        (ratio, rate), levels = item
+        return len(set(levels)), len(levels), ratio, -rate
+
+    return points, {key: max(series.items(), key=rank)[0] for key, series in groups.items()}
+
+
 def snapshot(revision, workspace, admin, publisher=False):
     if admin:
         return {"revision": revision, "workspace": workspace}
@@ -671,7 +741,8 @@ def snapshot(revision, workspace, admin, publisher=False):
     state["configCatalog"] = project_catalog(workspace)
     if governance.FIELD in workspace and not publisher:
         state[governance.FIELD] = governance.public_projection(workspace[governance.FIELD])
-    return {"revision": revision, "workspace": state, "lockedSuites": locked_suite_ids(workspace)}
+    return {"revision": revision, "workspace": state, "lockedSuites": locked_suite_ids(workspace),
+            "sceneRefs": scene_references(workspace)}
 
 
 def changed_fields(old, new):
@@ -1325,14 +1396,12 @@ class WorkspaceStore:
 
     @staticmethod
     def _check_advice(entries, state, limits, unchanged):
-        from dual_path_projection import number, reported
+        from dual_path_projection import number
 
         # Keep a reference to the exact release. Never copy metric values from a client.
         if not isinstance(entries, list) or len(entries) > 5000:
             raise InvalidWorkspace("建议并发列表无效")
-        active = {a["releaseId"]: a for a in state.get(governance.FIELD, {}).get("active", [])
-                  if a["kind"] == "fixed"}
-        runs = {r["id"]: r for r in state["results"]}
+        points, defaults = scene_samples(state) if entries else ({}, {})
         seen = set()
         for item in entries:
             if (not isinstance(item, dict) or set(item) != {"scene", "goal", "context", "releaseId", "c", "g"}
@@ -1343,19 +1412,13 @@ class WorkspaceStore:
                     or type(item["c"]) is not int or not 0 < item["c"] <= 2**53 - 1
                     or type(item["g"]) is not int or not 0 <= item["g"] <= 2**53 - 1):
                 raise InvalidWorkspace("建议并发字段无效")
-            entry = active.get(item["releaseId"])
-            run = runs.get(entry["runId"]) if entry else None
-            if not run:
+            point = points.get(item["releaseId"])
+            if not point:
                 if item in unchanged:
                     continue
                 raise WorkspaceConflict("对应基线已失效")
-            try:
-                _, row = governance.run_config(state, run)
-            except governance.KeyErrorDetail as error:
-                raise InvalidWorkspace("缺少冻结配置") from error
-            key = json.loads(entry["key"])
-            slot = (item["scene"], item["goal"], item["context"], json_text(key[2:]),
-                    json_text(key[1][2:5]))
+            run, row, load, resource, sample, measured_c, measured_g = point
+            slot = (item["scene"], item["goal"], item["context"], resource)
             if slot in seen:
                 raise InvalidWorkspace("同一场景、目标与配置重复指定")
             seen.add(slot)
@@ -1363,20 +1426,19 @@ class WorkspaceStore:
                 continue
             c, g, goal = item["c"], item["g"], item["goal"]
             values = run.get("values", {})
-            target = {"auto": g, "none": 0, "high": 1, "quarter": c / 4, "solo": c}[item["context"]]
-            report = reported(run.get("raw") or {}, "prefix_num")
-            if (row.get("phase") != "完整PD" or not run.get("valid") or g != target
-                    or tuple(key[1][2:5]) != SCENE_LOADS[item["scene"]]
+            if (row.get("phase") != "完整PD" or not run.get("valid") or run.get("prefixConflict")
+                    or load != SCENE_LOADS[item["scene"]] or (c, g) != (measured_c, measured_g)
+                    or not scene_matches(item["context"], c, g)
                     or number(row.get("concurrency"), "concurrency") != str(c)
                     or number(values.get("max_concurrency", c), "concurrency") != str(c)
-                    or number(row.get("prefix_num"), "prefix_num") != str(g)
-                    or report["status"] in ("na", "conflict")
-                    or (report["status"] == "known" and report["value"] != str(g))
+                    or number(values.get("total_req", row.get("data_num")), "data_num") != number(row.get("data_num"), "data_num")
                     or not all(governance.is_number(values.get(k)) and values[k] >= 0
                                for k in ("ttft_p90", "tpot_p90", "output_tps"))
                     or values["ttft_p90"] > limits[goal + "F"] * 1000
                     or values["tpot_p90"] > limits[goal + "P"]):
                 raise InvalidWorkspace("该档位与实测条件或公网门限不符")
+            if defaults.get((resource, load, item["context"])) != sample:
+                raise InvalidWorkspace("建议档位不属于当前默认采样")
 
     def publish_scene_advice(self, request, *, actor=None):
         base = {"revision", "versionId", "workspaceRevision", "limitVersionId"}
