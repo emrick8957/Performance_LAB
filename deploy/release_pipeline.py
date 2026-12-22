@@ -235,7 +235,7 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                            "test_report_aliases.py", "test_list_filters.py",
                            "test_baseline_query_fields.py", "test_report_charts.py", "test_token_filters.py",
                            "test_ordinary_compare.py", "test_compare_pa_v122.py",
-                           "test_dual_path_compare.py", "test_baseline_browser.py"):
+                           "test_dual_path_compare.py", "test_ai_analysis.py", "test_baseline_browser.py"):
                 path = tree / "qa" / script
                 if path.is_file() or script in ("test_shared_web.py", "test_nav_first_render.py"):
                     run_command([interpreter, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, path],

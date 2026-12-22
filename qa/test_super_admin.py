@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import ssl
 import subprocess
+import socket
 import sys
 from tempfile import TemporaryDirectory
 import time
@@ -80,10 +81,24 @@ def launch(stack, command, log, env=None):
     return child
 
 
+def tls_ports():
+    # The HTTPS listener needs the same port for TCP and QUIC. Windows may
+    # reserve UDP ranges independently, even when a TCP bind succeeded.
+    for _ in range(128):
+        ports = free_ports(5)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            try:
+                probe.bind(("127.0.0.1", ports[0]))
+            except OSError:
+                continue
+            return ports
+    raise RuntimeError("Cannot allocate a loopback TCP/UDP test port")
+
+
 def gateway_test(directory):
     caddy = Path(os.environ["LAB_QA_CADDY"])
     engine = os.environ["PLAYWRIGHT_CHROMIUM_EXECUTABLE"]
-    gateway_port, plain_port, editor_port, publisher_port, admin_port = free_ports(5)
+    gateway_port, plain_port, editor_port, publisher_port, admin_port = tls_ports()
     origin = f"https://127.0.0.1:{gateway_port}"
     plain = f"http://127.0.0.1:{plain_port}"
     auth_dir = directory / "super-admin"
@@ -184,6 +199,13 @@ def gateway_test(directory):
                 assert cookie["path"] == PREFIX + "/"
                 page.goto(origin + WORKBENCH + "?view=performanceAnalysis")
                 assert page.locator('.side button[aria-current="page"]').get_attribute("data-view") == "performanceAnalysis"
+                # Real HTTPS session and CSRF checks without binding or calling a provider.
+                page.locator('#ai-settings [data-ai="settings"]').click()
+                page.locator('#ai-secret').wait_for()
+                page.locator('#ai-dialog [data-ai="close"]').first.click()
+                assert page.evaluate("""async()=> (await fetch(document.body.dataset.labApi+'/api/ai/preferences',{
+                    method:'POST',headers:{'X-Lab-AI':'1','Content-Type':'application/json'},body:'{}'
+                })).status""")==403
                 page.goto(origin + MANAGEMENT + "?view=review")
                 assert page.evaluate("LAB_SHARED.mode") == "admin"
                 assert page.get_by_role("link", name="身份复核").count() == 1

@@ -143,7 +143,7 @@ class AdminState:
             connection.execute("INSERT INTO attempts VALUES (?, ?)", (client, now))
             return True
 
-    def session(self, token):
+    def session(self, token, *, touch=True):
         if not TOKEN.fullmatch(token):
             return None
         now = self.now()
@@ -153,7 +153,7 @@ class AdminState:
                    WHERE digest=? AND enabled=1 AND created>? AND seen>?""",
                 (token_digest(token), now - LIFETIME, now - IDLE),
             ).fetchone()
-            if row and now - row["seen"] >= 30:
+            if touch and row and now - row["seen"] >= 30:
                 connection.execute("UPDATE sessions SET seen=? WHERE digest=? AND seen<?",
                                    (now, row["digest"], now))
             return row
@@ -333,7 +333,9 @@ def mount(public, workbench, management, state, origin):
     state.configured(origin)
 
     def protected(env, start, method, path):
-        session = state.session(session_token(env))
+        # Background status checks must not extend a browser's idle session.
+        background = path in (PREFIX + "/api/ai/preferences", PREFIX + "/api/ai/poll")
+        session = state.session(session_token(env), touch=not background)
         reading = method in {"GET", "HEAD"}
         same_origin = env.get("HTTP_ORIGIN") == origin and env.get("HTTP_SEC_FETCH_SITE") != "cross-site"
         if path in {LOGIN, SESSION, LOGOUT}:

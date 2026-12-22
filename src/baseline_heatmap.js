@@ -2,6 +2,7 @@
 // Selection, output overrides and display preferences are view-local, never workspace data.
 const baselineHeatmap = (() => {
   'use strict';
+  let selection = null, remembered = null;
   let origin = 'compare',
     editing = null,
     returnPosition;
@@ -80,10 +81,16 @@ const baselineHeatmap = (() => {
       if (e.target === dialog && e.clientX < dialog.getBoundingClientRect().left) dialog.close();
     });
     editing = null;
-    // The entry page determines where Back goes, never the heatmap's data scope.
+    // An independent map still starts with all visible records.
     prepare();
     rotate = false;
-    useScene('path', false);
+    useScene(remembered?.scene || 'path', false);
+    if (remembered) {
+      const a = profiles.find(p => p.id === remembered.a), b = profiles.find(p => p.id === remembered.b);
+      if (a && b && possible(a, b)) {
+        s.a = a; s.b = b; s.sel = null; draw();
+      }
+    }
   }
   function back() {
     const pos = returnPosition;
@@ -95,6 +102,8 @@ const baselineHeatmap = (() => {
   document.addEventListener('click', (event) => {
     if (!event.target.closest('[data-heat-open]') || LC_ADMIN || !['compare', 'caseCompare'].includes(S.view))
       return;
+    selection = event.target.closest('[data-heat-selection]') ? new Set(B7.picked) : null;
+    remembered = null;
     origin = S.view;
     const t = document.querySelector('.b7scroll');
     returnPosition = { y: window.scrollY, left: t?.scrollLeft || 0, top: t?.scrollTop || 0 };
@@ -229,6 +238,7 @@ const baselineHeatmap = (() => {
   const loadKey = (r) => JSON.stringify(workKeys.map((k) => r[k]));
   function prepare() {
     usable = v7rows()
+      .filter(r => !selection || selection.has(r.key))
       .filter(fixedRecord)
       .map(project)
       .filter((r) => AXIS.includes(+r.input) && eligible(r));
@@ -1827,5 +1837,17 @@ const baselineHeatmap = (() => {
     }
   });
 
-  return { mount, openButton, frame };
+  function analysis() {
+    const cells = (view?.cells || []).filter(c => !c.reason);
+    const pairs = cells.map(c => [c.a.runId,c.b.runId]);
+    const ids = selection ? [...selection] : [...new Set(pairs.flat())];
+    return {ids, pairs, scene, sameG:s.g==='same', selected:!!selection, tolerance:Number(s.near),
+      settings:[s.a?.id,s.b?.id,s.out,s.nc,s.prefix,s.rate,s.g,view?.chosen?.map(r=>r.id)]};
+  }
+  function scopeSwitch(limit) {
+    remembered = {scene,a:s.a?.id,b:s.b?.id};
+    selection = limit ? new Set(B7.picked) : null;
+    mount();
+  }
+  return { mount, openButton, frame, analysis, scopeSwitch };
 })();

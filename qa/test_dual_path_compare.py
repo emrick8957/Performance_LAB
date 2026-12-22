@@ -528,7 +528,12 @@ def shared(browser,stack,folder,store,packet,p):
     mawrap=page.locator('[data-dual-pane="ma"] .dual-table-wrap')
     nativewrap=page.locator('[data-dual-pane="native"] .dual-table-wrap')
     mawrap.evaluate("x=>{x.scrollTop=65;x.scrollLeft=125;}")
-    page.wait_for_function("""()=>document.querySelector('[data-dual-pane="native"] .dual-table-wrap').scrollTop===65""")
+    # Edge can quantize 65 CSS pixels to 64.8 at 125% display scaling.
+    # Verify both the requested displacement and exact synchronization.
+    page.wait_for_function("""()=>{
+        const y=side=>document.querySelector('[data-dual-pane="'+side+'"] .dual-table-wrap').scrollTop;
+        return Math.abs(y("ma")-65)<0.5 && y("native")===y("ma");
+    }""")
     assert nativewrap.evaluate("x=>x.scrollLeft")==0
     mawrap.evaluate("x=>{x.scrollTop=0;x.scrollLeft=0;}")
     grip=page.locator('[data-dual-table="ma"] th[data-t108-field="model"] .t108-resize')

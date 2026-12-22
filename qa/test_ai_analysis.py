@@ -1,0 +1,529 @@
+"""V1.2.0. Real LAB, HTTP, SQLite and browser. No network provider or private fixture."""
+
+import io
+import json
+import os
+import sys
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from uuid import uuid4
+from wsgiref.simple_server import make_server, WSGIRequestHandler
+
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import ai_provider
+import ai_service
+from ai_scope import AIError, build_scope, compact, compute, digest
+from shared_store import WorkspaceStore, empty_workspace
+from serve_shared import make_app
+from test_baseline_query_fields import fixture_pair, publish
+
+MA, ASC = "MA_SERVICE", "ASCEND_NATIVE"
+GPT = "gpt-6.2-sol"
+SECRET = "synthetic-key-for-test"
+
+
+def populate(folder, lengths=(4096,), concurrencies=(1, 2, 4, 8)):
+    db = empty_workspace()
+    for route in (MA, ASC):
+        for length in lengths:
+            for x in concurrencies:
+                suite, run = fixture_pair(f"{route}-{length}-{x}", 1, route=route, total=4 * x)
+                suite["profile"].update(model="example", version="0.34.0", quant="FP16", parallel="TP8")
+                suite["rows"][0].update(input_len=length, output_len=1024, concurrency=x, prefix_ratio=0)
+                run["values"].update(
+                    max_concurrency=x,
+                    ttft_p90=80 if route == MA else 100,
+                    tpot_p90=12,
+                    total_tps=x * (110 if route == MA else 100),
+                )
+                db["suites"].append(suite)
+                db["results"].append(run)
+    store = WorkspaceStore(Path(folder) / "workspace.sqlite")
+    store.save(0, db, admin=True, seed=True)
+    publish(store, "publish", [r["id"] for r in db["results"]])
+    return store
+
+
+def fixture_scope(store):
+    snapshot = store.get(publisher=True)
+    active = snapshot["workspace"]["baselineGovernance"]["active"]
+    return dict(
+        entry="history",
+        revision=snapshot["revision"],
+        ids=[r["runId"] for r in active],
+        releases=[r["releaseId"] for r in active],
+    )
+
+
+@contextmanager
+def server(store, transport, publisher=True):
+    class Quiet(WSGIRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    service = ai_service.Service(store, transport)
+    with patch.object(ai_service, "Service", return_value=service):
+        app = make_app(store, ROOT / "dist", publisher=publisher)
+    with make_server("127.0.0.1", 0, app, handler_class=Quiet) as wsgi:
+        thread = threading.Thread(target=wsgi.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield "http://127.0.0.1:" + str(wsgi.server_port), service
+        finally:
+            wsgi.shutdown()
+            thread.join(3)
+
+
+class Protocol:
+    """Exercise both wire formats, including server-only tool continuation."""
+
+    def __init__(self):
+        self.requests = []
+        self.catalogs = 0
+        self.models = [GPT, "gpt-5.4", "gpt-unlisted", "text-embedding-3"]
+        self.wait = None
+        self.offline = False
+
+    def __call__(self, provider, key, path, body=None, progress=None):
+        assert key == SECRET
+        gpt = provider == "gpt"
+        if body is None:
+            assert path == "/v1/models"
+            self.catalogs += 1
+            if self.offline:
+                raise AIError("目录超时", 502)
+            names = self.models if gpt else ["kimi-k2.6", "kimi-k3", "kimi-k2.7-code"]
+            return {"data": [dict(id=name) for name in names]}, "directory"
+        assert all(x not in compact(body) for x in ["QA.xlsx", "TS-QA-", "BL-", SECRET, MA + "-", ASC + "-"])
+        assert path == ("/v1/responses" if gpt else "/v1/chat/completions")
+        if gpt:
+            assert not body["store"]
+            if body["model"] == GPT:
+                assert body["reasoning"]["effort"] == "xhigh"
+        elif body["model"] == "kimi-k2.6":
+            assert body["thinking"] == {"type": "disabled"}
+        messages = body["input" if gpt else "messages"]
+        first = messages[-1].get("role") == "user"
+        probe = not progress
+        if first and not probe:
+            self.requests.append(json.loads(compact(body)))
+            if self.wait:
+                self.wait.wait(6)
+        uses_tools = bool(body.get("tools"))
+        if not first:
+            if gpt:
+                assert messages[-1]["type"] == "function_call_output"
+            else:
+                assert messages[-1]["role"] == "tool" and messages[-2]["reasoning_content"] == "private"
+        text = "7" if probe else "## 测试回答\n依据 R01\n\n[[chart:1]]\n<img src=x onerror=alert(1)>"
+        name = "lab_probe" if probe else "lab_chart"
+        args = dict(value=7) if probe else dict(ids=[], x="c", y="total", title="吞吐量", kind="line")
+        doc = dict(model=body["model"], usage={"input_tokens": 112, "output_tokens": 18})
+        call = first and uses_tools
+        if progress and not call:
+            progress(text)
+        if gpt:
+            item = (
+                dict(type="function_call", call_id="call", name=name, arguments=compact(args))
+                if call
+                else dict(type="message", content=[dict(type="output_text", text=text)])
+            )
+            doc.update(status="completed", output=[item])
+        else:
+            msg = dict(role="assistant", content="" if call else text)
+            if call:
+                msg.update(
+                    reasoning_content="private",
+                    tool_calls=[
+                        dict(id="call", type="function", function=dict(name=name, arguments=compact(args)))
+                    ],
+                )
+            doc.update(choices=[dict(finish_reason="tool_calls" if call else "stop", message=msg)])
+        return doc, "fixture"
+
+
+def denial(fn):
+    try:
+        fn()
+    except AIError:
+        return
+    raise AssertionError("Invalid input accepted")
+
+
+def stream_test():
+    chunks = [
+        {
+            "model": "kimi-k3",
+            "choices": [
+                {
+                    "delta": {
+                        "reasoning_content": "private",
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "tool",
+                                "function": {"name": "lab_probe", "arguments": '{"value":'},
+                            }
+                        ],
+                    }
+                }
+            ],
+        },
+        {
+            "choices": [
+                {
+                    "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "7}"}}]},
+                    "finish_reason": "tool_calls",
+                }
+            ]
+        },
+        {"choices": [], "usage": {"completion_tokens": 8}},
+    ]
+    seen = []
+    wire = "".join("data: " + compact(d) + "\n\n" for d in chunks) + "data: [DONE]\n"
+    doc = ai_provider.read_stream(io.BytesIO(wire.encode()), "kimi", seen.append)
+    assert not seen and doc["usage"]["completion_tokens"] == 8
+    _, calls, cont = ai_provider.unpack("kimi", doc)
+    assert calls == [("tool", "lab_probe", '{"value":7}')] and cont[0]["reasoning_content"] == "private"
+    denial(lambda: ai_provider.read_stream(io.BytesIO(b"data: [DONE]\n"), "gpt", seen.append))
+    for effort in ("low", "high", "max"):
+        assert (
+            ai_provider.payload(dict(provider="kimi", model="kimi-k3", effort=effort), [], [], True)[
+                "reasoning_effort"
+            ]
+            == effort
+        )
+    assert "thinking" not in ai_provider.payload(
+        dict(provider="kimi", model="kimi-k2.7-code", effort="fixed"), [], [], True
+    )
+    assert "reasoning" not in ai_provider.payload(
+        dict(provider="gpt", model="gpt-unlisted", effort="auto"), [], [], True
+    )
+    pages = [{"has_more": True, "last_id": "p1", "data": [{"id": "gpt-5.4"}]}, {"data": [{"id": GPT}]}]
+
+    def feed(*args):
+        return pages.pop(0), ""
+
+    assert len(ai_provider.catalog("gpt", SECRET, feed)) == 2 and not pages
+    print(
+        "PASS Kimi segmented SSE, thinking, reasoning, private tool handoff, catalog pagination and incomplete GPT stream"
+    )
+
+
+def backend_test(store):
+    transport = Protocol()
+    service = ai_service.Service(store, transport)
+    actor = digest("QA")
+
+    def api(op, **kw):
+        return service.handle(actor, op, kw)
+
+    intent = fixture_scope(store)
+    scope = build_scope(store, intent)
+    raw = scope["material"]
+    assert len(raw["fields"]) == 24 and len(raw["records"]) == 8
+    assert {r["rate"] for r in raw["records"]} == {0}
+    assert not any(x in compact(raw) for x in (SECRET, "TS-QA-", "QA.xlsx", "BL-"))
+    for patch_ in [
+        dict(ids=["not-published"]),
+        dict(ids=intent["ids"] * 2),
+        dict(revision=-1),
+        dict(releases=[]),
+        dict(entry="heatmap", scene="path", pairs=[]),
+    ]:
+        denial(lambda: build_scope(store, {**intent, **patch_}))
+    denial(lambda: compute(raw, "lab_slice", dict(group="", metrics=["qps"], ids=["R90"]), []))
+    denial(lambda: compute(raw, "lab_delta", dict(ids=["R01", "R01"], metrics=["qps"]), []))
+    denial(lambda: compute(raw, "exec", {}, []))
+    assert compute(raw, "lab_slice", dict(group="", ids=[], metrics=["c"]), [])["全部"]["c"]["count"] == 8
+    assert set(compute(raw, "lab_screen", dict(ids=[], ttftMs=90, tpotMs=20), []).values()) == {
+        "通过初筛",
+        "超限",
+    }
+    assert len(compute(raw, "lab_delta", dict(ids=["R01", "R02"], metrics=["total"]), [])) == 1
+    cfg = dict(provider="gpt", version=0)
+    draft = api("catalog", **cfg, key=SECRET)["draft"]
+    selected = dict(**cfg, draft=draft, model=GPT, effort="xhigh", tools=True)
+    denial(lambda: service.handle("other", "activate", selected))
+    denial(lambda: api("activate", **{**selected, "effort": "bogus"}))
+    api("test", **selected)
+    assert not api("preferences")["active"]
+    api("activate", **selected)
+    denial(lambda: api("activate", **selected))
+    assert SECRET not in compact(api("preferences"))
+    if os.name == "nt":
+        assert SECRET.encode() not in (service.dir / actor).read_bytes()
+        assert ai_service.Service(store, transport).handle(actor, "preferences", {})["active"] == "gpt"
+    data = dict(
+        generation=1, messageId=uuid4().hex, question="请比较", intent=intent, scopeId=scope["scopeId"]
+    )
+    denial(lambda: api("start", **{**data, "scopeId": "wrong"}))
+    denial(lambda: service.handle(actor, "start", data, lambda: False))
+    transport.wait = threading.Event()
+    job = api("start", **data)["job"]
+    denial(lambda: service.handle("other", "poll", dict(job=job)))
+    denial(lambda: api("start", **data))
+    api("cancel", job=job)
+    transport.wait.set()
+    for _ in range(200):
+        if service.jobs[job]["status"] != "running":
+            break
+        time.sleep(0.01)
+    assert not service.sessions and service.jobs[job]["status"] == "failed"
+    denial(lambda: api("poll", job=job))
+    # A transient refresh failure and an unchanged health check must both
+    # preserve the saved configuration. Old drafts cannot be replayed.
+    transport.offline = True
+    denial(lambda: api("catalog", provider="gpt", version=1))
+    transport.offline = False
+    assert not api("preferences")["bindings"]["gpt"]["blocked"]
+    stale = api("catalog", provider="gpt", version=1)["draft"]
+    fresh = api("catalog", provider="gpt", version=1)["draft"]
+    denial(lambda: api("activate", **{**selected, "version": 1, "draft": stale}))
+    api("test", **{**selected, "version": 1, "draft": fresh})
+    assert api("preferences")["generation"] == 1
+    transport.models = ["gpt-5.4"]
+    assert api("catalog", provider="gpt", version=1)["prefs"]["bindings"]["gpt"]["blocked"]
+    denial(lambda: api("start", **data))
+    assert not api("delete", provider="gpt", version=2, confirm=True)["bindings"]
+    print(
+        "PASS frozen rows, tool scope, isolated credentials, no replay, stop, late response, revocation and deletion"
+    )
+
+
+def click(page, k):
+    page.locator('[data-ai="' + k + '"]:visible').first.click()
+
+
+def ready(page):
+    expect(page.locator("#ai-dialog")).not_to_be_visible(timeout=10000)
+
+
+def bind(page):
+    click(page, "settings")
+    page.locator("#ai-secret").fill(SECRET)
+    click(page, "bind")
+    dropdown = page.locator("#ai-model")
+    expect(dropdown).to_have_value(GPT)
+    assert dropdown.locator("option").count() == 3
+    dropdown.select_option("gpt-5.4")
+    click(page, "level:high")
+    click(page, "refresh")
+    expect(page.locator('[data-ai="level:high"]')).to_be_enabled()
+    expect(dropdown).to_have_value("gpt-5.4")
+    dropdown.select_option(GPT)
+    click(page, "level:xhigh")
+    click(page, "activate")
+    ready(page)
+
+
+def finished(page, n=1):
+    expect(page.locator("#lab-ai")).to_be_visible()
+    expect(page.locator("#lab-ai .ai-content")).to_have_count(n, timeout=12000)
+    expect(page.locator("#lab-ai .ai-content svg")).to_have_count(n)
+    assert not page.locator("#lab-ai img").count()
+
+
+def browser_tests(browser, store):
+    transport = Protocol()
+    before = store.get(publisher=True)
+    with server(store, transport) as (base, service), server(store, transport, False) as (public, _):
+        page = browser.new_page(viewport=dict(width=1500, height=910))
+        page.set_default_timeout(6500)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        headers = {"X-Lab-AI": "1", "Origin": public}
+        assert page.request.post(public + "/api/ai/preferences", headers=headers, data={}).status == 403
+        assert page.request.post(base + "/api/ai/preferences", headers=headers, data={}).status == 403
+        page.goto(base + "/?view=history")
+        expect(page.locator("[data-ai=open]")).to_be_disabled()
+        bind(page)
+        page.locator("[data-ai-id]").first.check()
+        click(page, "open")
+        finished(page)
+        assert page.locator(".ai-brief tbody tr").count() == 1
+        click(page, "ref:R01")
+        expect(page.locator("#ai-dialog")).to_contain_text("基线查询原表")
+        click(page, "close")
+        click(page, "settings")
+        expect(page.locator("#ai-model")).to_have_value(GPT)
+        click(page, "close")
+        finished(page)
+        page.locator("#ai-question").fill("第一个追问")
+        click(page, "send")
+        finished(page, 2)
+        assert len(transport.requests[-1]["input"]) == 5
+        page.locator("[data-ai-check=once]").check()
+        page.locator("#ai-question").fill("不应写入后续历史")
+        click(page, "send")
+        finished(page, 3)
+        assert len(transport.requests[-1]["input"]) == 3
+        page.locator("#ai-question").fill("接上一次")
+        click(page, "send")
+        finished(page, 4)
+        assert "不应写入" not in compact(transport.requests[-1])
+        click(page, "target")
+        page.locator("#ai-limit").fill("2319")
+        click(page, "trial")
+        finished(page)
+        assert "2319" in compact(transport.requests[-1]) and "第一个追问" not in compact(
+            transport.requests[-1]
+        )
+        click(page, "target")
+        click(page, "unset")
+        click(page, "suggest:0")
+        finished(page)
+        assert "2319" not in compact(transport.requests[-1])
+        click(page, "expand")
+        page.locator("[data-ai-id]").nth(1).check()
+        expect(page.locator("#lab-ai")).not_to_be_visible()
+        assert not page.evaluate("k=>JSON.stringify(localStorage).includes(k)", SECRET)
+        print(
+            "PASS browser query, clickable chart and source, multi-turn, ask once, target reset, membership change"
+        )
+        page.goto(base + "/?view=compare")
+        click(page, "all")
+        click(page, "open")
+        finished(page)
+        material = json.loads(transport.requests[-1]["input"][1]["content"])["LAB"]
+        assert len(material["view"]["columns"]) == 14 and len(material["records"]) == 8
+        click(page, "hide")
+        page.locator("[data-heat-selection]").click()
+        click(page, "open")
+        finished(page)
+        material = json.loads(transport.requests[-1]["input"][1]["content"])["LAB"]
+        assert len(material["view"]["pairs"]) == 4 and not material["view"]["unpaired"]
+        stats = compute(material, "lab_pairs", dict(exclude=["P02"], tolerance=1), [])
+        assert stats["total"]["count"] == 3 and stats["total"]["mean"] == 10
+        charts = []
+        compute(material, "lab_heatmap", dict(exclude=["P02"], metric="ttft90"), charts)
+        assert len(charts[0]["cells"]) == 3 and charts[0]["cells"][0]["value"] == 20
+        click(page, "range")
+        click(page, "ref:P01")
+        expect(page.locator("#ai-dialog")).to_contain_text("基准侧 B")
+        click(page, "close")
+        page.goto(base + "/?view=performanceAnalysis")
+        page.locator("[data-pa=multiOnly]").click()
+        click(page, "open")
+        finished(page)
+        material = json.loads(transport.requests[-1]["input"][1]["content"])["LAB"]
+        assert len(material["view"]["groups"]) == 2 and all(
+            len(g["levels"]) == 4 for g in material["view"]["groups"]
+        )
+        assert all(len(g["adjacent"]) == 3 for g in material["view"]["groups"])
+        click(page, "settings")
+        click(page, "tab:kimi")
+        page.locator("#ai-secret").fill(SECRET)
+        click(page, "bind")
+        dropdown = page.locator("#ai-model")
+        dropdown.select_option("kimi-k3")
+        click(page, "level:max")
+        dropdown.select_option("kimi-k2.7-code")
+        expect(page.locator('[data-ai="level:fixed"]')).to_be_disabled()
+        dropdown.select_option("kimi-k2.6")
+        click(page, "level:disabled")
+        click(page, "activate")
+        ready(page)
+        expect(page.locator("#lab-ai")).not_to_be_visible()
+        click(page, "open")
+        finished(page)
+        assert transport.requests[-1]["model"] == "kimi-k2.6"
+        assert "private" not in page.locator("#lab-ai").inner_text()
+        click(page, "settings")
+        expect(page.locator("#ai-model")).to_be_enabled()
+        click(page, "tab:gpt")
+        expect(page.locator("#ai-model")).to_have_value(GPT)
+        click(page, "remove")
+        click(page, "delete")
+        ready(page)
+        finished(page)
+        assert transport.catalogs >= 5
+        page.close()
+        assert not errors, errors
+    assert before == store.get(publisher=True)
+    assert all(SECRET not in p.read_text(encoding="utf8") for p in service.dir.glob("usage.jsonl"))
+    print(
+        "PASS 14 comparison metrics, heatmap A/B, PA groups, GPT/Kimi, per-model settings, no workspace writes"
+    )
+
+
+def cross_page(browser, store):
+    transport = Protocol()
+    with server(store, transport) as (base, _):
+        page = browser.new_page()
+        page.set_default_timeout(8000)
+        page.goto(base + "/?view=compare")
+        bind(page)
+        click(page, "all")
+        click(page, "open")
+        expect(page.locator("#ai-dialog")).to_contain_text("非当前页 6 条")
+        click(page, "close")
+        assert not transport.requests
+        page.locator("[data-heat-selection]").click()
+        click(page, "open")
+        finished(page)
+        material = json.loads(transport.requests[-1]["input"][1]["content"])["LAB"]
+        assert len(material["records"]) == 56 and len(material["view"]["pairs"]) == 28
+        page.goto(base + "/?view=compare")
+        page.evaluate(
+            "()=>{B7.picked=new Set(v7rows().filter(r=>r.path==='MA_SERVICE').map(r=>r.key));render()}"
+        )
+        page.locator("[data-heat-selection]").click()
+        expect(page.locator("[data-ai=open]")).to_be_disabled()
+        click(page, "full")
+        click(page, "open")
+        expect(page.locator("#ai-dialog")).to_contain_text("将加入 28 条")
+        click(page, "close")
+        assert page.evaluate("B7.picked.size") == 28 and len(transport.requests) == 1
+        click(page, "open")
+        click(page, "accept")
+        finished(page)
+        assert page.evaluate("B7.picked.size") == 56 and len(transport.requests) == 2
+        page.goto(base + "/?view=compare")
+        page.evaluate("()=>{B7.picked=new Set(v7rows().slice(1).map(r=>r.key));render()}")
+        page.locator("[data-heat-selection]").click()
+        click(page, "open")
+        finished(page)
+        reduced = json.loads(transport.requests[-1]["input"][1]["content"])["LAB"]
+        assert len(reduced["records"]) == 55 and len(reduced["view"]["pairs"]) == 27
+        assert len(reduced["view"]["unpaired"]) == 1
+        assert reduced["view"]["unpaired"][0] not in {
+            p[k] for p in reduced["view"]["pairs"] for k in ("A", "B")
+        }
+        page.goto(base + "/?view=compare")
+        page.evaluate(
+            "()=>{B7.picked=new Set(v7rows().filter(r=>r.path==='MA_SERVICE').slice(0,15).map(r=>r.key));render()}"
+        )
+        page.locator("[data-heat-selection]").click()
+        expect(page.locator("[data-ai=open]")).to_be_disabled()
+        assert len(transport.requests) == 3
+        page.close()
+    print(
+        "PASS 56 synthetic records, 50+6 confirmation, one side 0 pairs, cancel, 28-pair full map, 55/27+1, 15/0"
+    )
+
+
+def main():
+    stream_test()
+    with TemporaryDirectory() as folder, sync_playwright() as pw:
+        store = populate(folder)
+        backend_test(store)
+        browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"))
+        try:
+            browser_tests(browser, store)
+            with TemporaryDirectory() as larger:
+                cross_page(browser, populate(larger, (1024, 2048, 4096, 8192), (1, 2, 4, 8, 16, 32, 64)))
+        finally:
+            browser.close()
+    print("AI_ANALYSIS_OK synthetic-only, no paid calls")
+
+
+if __name__ == "__main__":
+    main()

@@ -149,9 +149,14 @@ def check_page(page, base, view, screens):
     box.locator('[data-b7zoom="x"]').fill('180')
     box.locator('[data-b7zoom="y"]').fill('120')
     frame.evaluate("f=>{f.scrollLeft=156; f.scrollTop=125}")
-    assert frame.evaluate("""f=> f.scrollTop===125 && f.scrollLeft===156 &&
-      f.querySelector('.rc-header').getBoundingClientRect().top===f.getBoundingClientRect().top+1 &&
-      f.querySelector('.rc-fixed').getBoundingClientRect().x===f.getBoundingClientRect().x+1""")
+    # The browser snaps to device pixels. Compare the sticky positions to the
+    # actual CSS border width, including fractional borders at 125% scaling.
+    assert frame.evaluate("""f=>{
+      const rect=f.getBoundingClientRect(), style=getComputedStyle(f);
+      return Math.abs(f.scrollTop-125)<.5 && Math.abs(f.scrollLeft-156)<.5 &&
+        Math.abs(f.querySelector('.rc-header').getBoundingClientRect().top-rect.top-parseFloat(style.borderTopWidth))<.5 &&
+        Math.abs(f.querySelector('.rc-fixed').getBoundingClientRect().x-rect.x-parseFloat(style.borderLeftWidth))<.5;
+    }""")
     aligned(frame)
     png = chart_png(page,"report-0-0")
     w,h = struct.unpack(">II",png[16:24])

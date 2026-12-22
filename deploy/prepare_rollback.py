@@ -21,6 +21,7 @@ FILES = ("serve_shared.py", "shared_store.py", "requirements-shared.txt", "dist/
 
 def hashes(root):
     files = (*FILES, "super_admin.py") if (root / "super_admin.py").is_file() else FILES
+    files = (*files, *(n for n in ("ai_scope.py", "ai_provider.py", "ai_service.py") if (root / n).is_file()))
     return {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in files}
 
 

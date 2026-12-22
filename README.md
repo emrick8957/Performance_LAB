@@ -1,5 +1,7 @@
 # Performance LAB
 
+V1.2.0 在基线查询、基线对比（含热力图）和性能分析中加入同页 AI 对话。打开本机发布工作台或已认证的 HTTPS 超级管理员工作台，点「模型设置」绑定 GPT 或 Kimi，选择模型及推理强度后测试保存。分析只读已选发布记录。静态版不会外发数据。详见 [AI 辅助分析与接入说明](docs/AI辅助分析.md)。
+
 V1.1.40 修复建议并发的基线绑定和历史回退。同一批次中的不同档位可以直接替换，撤回某条实测后，其建议不会套用到同档其他采样。发布和回退都按当前公网默认采样校验，失效时请重新选档。升级需同步服务端、工作台和网关并刷新已有页面。
 
 V1.1.39 按 R20 更新场景选型推荐。首次进入默认显示「两种对照」，保留已有的有效偏好。两个页签共用全局上下文和单行设置，低时延与高吞吐分开选择。默认不限 G，其他四项按实测前缀数量匹配。行内选择「默认」恢复跟随全局。场景表 CSV 在初筛结果之前增加「可复用上下文」和「实测前缀数量 G」。
@@ -158,6 +160,7 @@ python -X utf8 qa/test_http.py
 python -X utf8 qa/test_token_filters.py
 python -X utf8 qa/test_scene_selection.py
 python -X utf8 qa/test_baseline_browser.py
+python -X utf8 qa/test_ai_analysis.py
 node qa/test_pa_algorithm.js
 node qa/test_pa_contracts.js
 python -X utf8 qa/test_pa_charts.py --screens qa/output/pa-charts

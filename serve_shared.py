@@ -104,6 +104,11 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
     pages = {"/", "/admin.html" if admin else "/index.html"}
     guest_parts = navigation_page(dist, "guest", None) if mode == "public" else None
 
+    ai = None
+    if publisher and not admin and isinstance(store, WorkspaceStore):
+        from ai_service import Service
+        ai = Service(store)
+
     def lab_page(access, query, grant):
         prefix, variants, suffix = guest_parts if access == "guest" else (before, shells, after)
         if access in {"lab", "guest"}:
@@ -154,6 +159,10 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
                 return redirect(start, admin_url, env.get("QUERY_STRING", ""))
         if method in {"GET", "HEAD"} and path == "/healthz":
             return reply(start, "200 OK", {"status": "ok", "service": "Performance LAB shared"}, method)
+        if path.startswith("/api/ai/"):
+            if ai is None:
+                return reply(start, "403 Forbidden", {"error": "当前入口没有个人外发权限。"}, method)
+            return ai.http(env, start, path.removeprefix("/api/ai/"), body_json, reply)
         if path == "/api/config-catalog" and not admin:
             return reply(start, "403 Forbidden", {"error": "配置管理仅限管理员入口"}, method)
         if path == "/api/baselines" and not (admin or publisher):

@@ -24,6 +24,9 @@
 /qa/test108_e2e.py
 /qa/test108_scope.py
 
+# Private model credentials and usage receipts
+*.ai-private/
+
 # Local environments and caches
 __pycache__/
 *.py[cod]
