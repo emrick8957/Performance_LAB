@@ -146,6 +146,7 @@ def gateway_test(directory):
             denied(plain + LOGIN, 404, spoof)
             denied(origin + PREFIX + "/manage/api/workspace", 401, spoof)
             denied(origin + PREFIX + "/api/scene-limits", 401, spoof)
+            denied(origin + PREFIX + "/api/scene-advice", 401, spoof)
             denied(f"http://127.0.0.1:{editor_port}" + LOGIN, 404)
             denied(origin + "/admin.html", 401)
 
@@ -172,6 +173,11 @@ def gateway_test(directory):
                 assert browser_context.request.post(limits_api, data=limits, headers={"Origin": origin}).status == 403
                 first_limit = page.evaluate("(change) => LAB_SHARED.sceneLimits(change)", limits)
                 assert first_limit["revision"] == 1 and first_limit["history"][0]["actor"] == USER
+                advice_api = origin + PREFIX + "/api/scene-advice"
+                advice = dict(revision=0, versionId="default", entries=[], workspaceRevision=initial["revision"],
+                              limitVersionId=first_limit["versionId"])
+                assert browser_context.request.post(advice_api, data=advice, headers={"Origin": origin}).status == 403
+                assert page.evaluate("change => LAB_SHARED.sceneAdvice(change).revision", advice) == 0
                 assert store.get(admin=True) == initial
                 cookie = next(item for item in browser_context.cookies() if item["name"] == COOKIE)
                 assert cookie["secure"] and cookie["httpOnly"] and cookie["sameSite"] == "Strict"
@@ -196,6 +202,9 @@ def gateway_test(directory):
                     headers={"Origin": origin, "X-LAB-CSRF": csrf})
                 assert stale.status == 403 and stale.json()["code"] == "STEP_UP_REQUIRED"
                 assert store.scene_limits()["revision"] == 1
+                expired = browser_context.request.post(advice_api, data=advice,
+                    headers={"Origin": origin, "X-LAB-CSRF": csrf})
+                assert expired.status == 403 and expired.json()["code"] == "STEP_UP_REQUIRED"
                 before = browser_context.request.put(auth_api,
                     data={"revision": initial["revision"], "workspace": initial["workspace"], "restore": True},
                     headers={"Origin": origin, "X-LAB-CSRF": csrf})
@@ -219,6 +228,9 @@ def gateway_test(directory):
                 copy, = auth_dir.glob("workspace-before-restore-*.json")
                 assert json.loads(copy.read_text(encoding="utf-8")) == initial["workspace"]
                 with closing(state.connect()) as connection:
+                    assert [tuple(row) for row in connection.execute(
+                        "SELECT actor,outcome FROM audit WHERE event='advice.publish' ORDER BY rowid"
+                    )] == [(USER, "started"), (USER, "200"), (USER, "step_up_required")]
                     assert [tuple(row) for row in connection.execute(
                         "SELECT actor,event,outcome FROM audit WHERE event LIKE 'scene.%' ORDER BY rowid"
                     )] == [(USER, "scene.publish", "started"), (USER, "scene.publish", "200"),

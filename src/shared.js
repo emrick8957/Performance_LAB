@@ -28,11 +28,13 @@ const LAB_SHARED = (() => {
    const message=response?.code&&response?.requestId?response.error+'（查询号 '+response.requestId+'）':fallback;
    throw Object.assign(Error(message),{code:response?.code,requestId:response?.requestId});
   }
-  if(path==='/api/scene-limits'){
+  if(path==='/api/scene-limits'||path==='/api/scene-advice'){
+   const advice=path==='/api/scene-advice';
    const valid=v=>Number.isSafeInteger(v?.revision)&&v.revision>=0&&
     (v.revision===0?v.versionId==='default':typeof v.versionId==='string'&&/^[0-9a-f]{32}$/.test(v.versionId)&&Number.isFinite(Date.parse(v.publishedAt)))&&
-    Object.keys(v.limits||{}).length===4&&
-    ['fastF','fastP','bulkF','bulkP'].every(k=>Number.isFinite(v.limits[k])&&v.limits[k]>0&&v.limits[k]<=1e7);
+    (advice?Array.isArray(v.entries)&&v.entries.every(e=>typeof e?.releaseId==='string'&&
+     Number.isSafeInteger(e.c)&&Number.isSafeInteger(e.g)):Object.keys(v.limits||{}).length===4&&
+    ['fastF','fastP','bulkF','bulkP'].every(k=>Number.isFinite(v.limits[k])&&v.limits[k]>0&&v.limits[k]<=1e7));
    if(!valid(response))throw Error(unknown);
    if(mode==='local'&&(!Array.isArray(response.history)||!response.history.every(valid)||
     response.history[0]?.versionId!==response.versionId||response.history[0].revision!==response.revision))throw Error(unknown);
@@ -139,11 +141,16 @@ const LAB_SHARED = (() => {
   return reply;
  }
  function isLocked(id){return publicEntry&&(server?.lockedSuites||[]).includes(id);}
+ function sceneAdvice(change){
+  if(!mode)return null;
+  if(change&&mode!=='local')throw Error('仅授权发布工作台可以更新建议并发。');
+  return request(change?'POST':'GET',change,'/api/scene-advice');
+ }
  function sceneLimits(change){
   if(!mode)return null;
   if(change&&mode!=='local')throw Error('仅授权发布工作台可以更新公网门限。');
   return request(change?'POST':'GET',change,'/api/scene-limits');
  }
- return {mode,publicEntry,guest,get sceneSummaryOnly(){return sceneSummaryOnly;},load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,sceneLimits,
+ return {mode,publicEntry,guest,get sceneSummaryOnly(){return sceneSummaryOnly;},load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,sceneLimits,sceneAdvice,
   revision:()=>server?.revision, comparison:()=>server?.dualPath};
 })();

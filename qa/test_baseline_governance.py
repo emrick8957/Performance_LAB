@@ -137,6 +137,34 @@ class GovernanceTests(unittest.TestCase):
             text=True,encoding="utf-8",capture_output=True)
         self.assertEqual(child.returncode,0,child.stderr)
 
+    def test_advice_does_not_change_baseline_preview_replacement_or_retry(self):
+        a, b = fixture_suite(), fixture_suite("S2")
+        for suite in (a, b):
+            suite["rows"][0].update(prefix_ratio=0.3, prefix_num=0)
+        metrics = dict(max_concurrency=64, total_req=640, output_tps=1000, ttft_p90=1800, tpot_p90=17)
+        self.seed([a, b], [fixture_run("RA", a, values=metrics), fixture_run("RB", b, values=metrics)])
+        self.publish("RA")
+        before = self.store.get(admin=True)
+        entry, = before["workspace"]["baselineGovernance"]["active"]
+        preview = self.preview(["RB"])
+        change = self.command(preview, ["RB"], [self.select(preview, "RB", reason="复测")])
+        current = self.store.publish_scene_advice(dict(
+            revision=0, versionId="default", limitVersionId="default", workspaceRevision=before["revision"],
+            entries=[dict(scene="review", goal="fast", context="none", c=64, g=0, releaseId=entry["releaseId"])]))
+        self.assertEqual(self.store.get(admin=True), before)
+        self.assertEqual(self.preview(["RB"]), preview)
+        receipt = self.store.baseline(change, publisher=True)
+        after = self.store.get(admin=True)
+        self.assertEqual(after["revision"], before["revision"] + 1)
+        active, = after["workspace"]["baselineGovernance"]["active"]
+        self.assertEqual(active["runId"], "RB")
+        self.assertNotEqual(active["releaseId"], entry["releaseId"])
+        self.store.publish_scene_advice(dict(revision=1, versionId=current["versionId"],
+            limitVersionId="default", workspaceRevision=after["revision"], restoreFrom=0, restoreVersionId="default"))
+        self.assertEqual(self.store.get(admin=True), after)
+        self.assertEqual(self.store.baseline(change, publisher=True), receipt)
+        self.assertEqual(self.store.get(admin=True), after)
+
     def test_scene_limits_do_not_invalidate_pending_baseline_or_change_evidence(self):
         a, b = fixture_suite(), fixture_suite("S2")
         self.seed([a, b], [fixture_run("RA", a), fixture_run("RB", b)])

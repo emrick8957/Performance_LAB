@@ -54,7 +54,7 @@ function sceneBaselineRows() {
       row: rows.length + 1,
       runId: run.id,
       suiteId: run.suiteId,
-      releaseId: f.release,
+      releaseId: baselineEntry103(run)?.releaseId || f.release,
       active: true,
       file: privateSource ? file : file ? '来源 ' + files.get(file) : '',
       batchId,
@@ -163,18 +163,20 @@ const scenarioSelection = (() => {
       else jump.onclick = () => go('history');
       return;
     }
-    let published;
+    let published, advice;
     try {
       published = LAB_SHARED.sceneLimits();
+      advice = LAB_SHARED.sceneAdvice();
     } catch {
       $('content').innerHTML =
-        '<div class="pagehead"><h1>场景选型推荐</h1></div><section class="panel empty"><h3>无法读取公网门限</h3>' +
+        '<div class="pagehead"><h1>场景选型推荐</h1></div><section class="panel empty"><h3>无法读取公网门限或建议并发</h3>' +
         '<p>已暂停推荐和导出。请检查连接或登录状态后重试。</p><button type="button">重新读取</button></section>';
       $('content').querySelector('button').onclick = () => render();
       return;
     }
     const {
       facts,
+      targetG,
       req,
       status,
       topo,
@@ -244,10 +246,12 @@ const scenarioSelection = (() => {
     const st = () => states[mode];
 
     // USER_INPUT is kept outside the evidence and the automatic selection rules.
+    const manualLabel = publicEntry ? '本页试算' : '手动指定';
     const manualSaved = new Map(),
       manualDraft = new Map();
     const manualKey = (s, c, g) =>
-      JSON.stringify([s.sceneId, setup(configs[s.conf]), s.i, s.o, s.p, c.current?.id, String(s.g), g]);
+      JSON.stringify([s.sceneId, setup(configs[s.conf]), s.i, s.o, s.p, c.current?.id, String(s.g), g,
+        ...(s.contextMode && s.contextMode !== 'auto' ? [s.contextMode] : [])]);
     function calculate(s) {
       const c = automaticResult(s);
       if (s.mode !== 'supply' || !s.sceneId || !c.rows.length) return c;
@@ -255,7 +259,18 @@ const scenarioSelection = (() => {
         const key = manualKey(s, c, a.goal);
         const choice =
           s === st() && currentScene && manualDraft.has(key) ? manualDraft.get(key) : manualSaved.get(key);
-        if (!choice) continue;
+        if (!choice) {
+          const record = advice?.entries.find((e) => e.scene === s.sceneId && e.goal === a.goal &&
+            e.context === (s.contextMode || 'auto') && c.rows.some((r) => r.releaseId === e.releaseId));
+          const r = record && c.rows.find((x) => x.releaseId === record.releaseId &&
+            x.c === record.c && x.g === record.g && !c.check.issues.has(x));
+          if (r && !manualRisk(r, a)) {
+            a.publishedChoice = true;
+            a.suggested = r;
+            a.info = a.trendOnly || a.invalid || a.problem ? '仅供趋势参考' : '通过门限';
+          }
+          continue;
+        }
         // Re-resolve against the active slice. Never persist evidence, verdicts or Run identifiers.
         const r = c.rows.find((x) => x.c === choice.c && x.g === choice.g && !c.check.issues.has(x));
         if (!r) continue;
@@ -274,7 +289,8 @@ const scenarioSelection = (() => {
                 ? '仅供趋势参考'
                 : '通过预留后门限');
       }
-      if (c.chosen.manual) c.focus = c.chosen.suggested;
+      if (c.chosen.publishedChoice) c.pick = c.chosen.suggested;
+      if (c.chosen.manual || c.chosen.publishedChoice) c.focus = c.chosen.suggested;
       return c;
     }
     const sceneApplyLabel = () => (book.method === mode ? '更新本行' : '切换并应用');
@@ -310,7 +326,7 @@ const scenarioSelection = (() => {
         (a.risk ? ' manualWarn' : '') +
         '">' +
         n +
-        '</span><small class="manualFlag">手动指定</small>'
+        '</span><small class="manualFlag">' + manualLabel + '</small>'
       );
     }
     function manualNote(s, a) {
@@ -328,7 +344,7 @@ const scenarioSelection = (() => {
       return (
         '<div class="kEvidence r7audit manualNote"><div class="kEvidenceHead"><div><h3>' +
         intentName(a.goal) +
-        ' · 手动指定 ' +
+        ' · ' + manualLabel + ' ' +
         r.c +
         ' 并发</h3></div>' +
         btn('manualAuto', '恢复自动推荐', 'plain manualRestore', a.goal) +
@@ -347,7 +363,7 @@ const scenarioSelection = (() => {
         r = a.suggested;
       return (
         '<div class="insight manualSummary">' +
-        title('当前建议并发', tag('手动指定', 'teal')) +
+        title('当前建议并发', tag(manualLabel, 'teal')) +
         '<div class="manualValue">' +
         r.c +
         ' <small>并发</small></div>' +
@@ -379,7 +395,7 @@ const scenarioSelection = (() => {
           '核对建议并发',
           intro(
             r.c + ' 并发 · ' + manualRisk(r, a),
-            '该档未通过当前门限或预留要求，手动指定后仍保留超限提示。',
+            '该档未通过当前门限或预留要求，' + manualLabel + '后仍保留超限提示。',
             'warn'
           ) +
             '<div class="manualKv manualConfirm"><span>场景</span><b>' +
@@ -423,7 +439,7 @@ const scenarioSelection = (() => {
       }
       $('workscroll').scrollTop = work;
       const msg = r
-        ? '已手动指定 ' + r.c + ' 并发'
+        ? manualLabel + ' ' + r.c + ' 并发'
         : '已恢复自动推荐' +
           (ctx.chosen.suggested ? ' · ' + ctx.chosen.suggested.c + ' 并发' : ' · 当前暂无推荐值');
       $('live').textContent = intentName(a.goal) + ' · ' + msg + '。点击「' + sceneApplyLabel() + '」保存。';
@@ -2085,7 +2101,7 @@ const scenarioSelection = (() => {
               '<h3>哪些是不同方案</h3><p>合并所有通过项后，按模型、版本、路径、设备、卡数、PD、量化、并行等配置区分方案。同一配置跨组通过多次，保留排序最靠前的一条作代表，其他行只作证据。同组同配置有多条独立结果时标记待核对。</p><p>第 1 套为首选，其后依次为备选。达标组数和请求数不加分。指标相同按原行号稳定展示。选择明细只改变下方实测依据。一个配置在其他组未通过时，需关注采样敏感性。</p>' +
               sampleHelp() +
               kRuleHelp() +
-              '<h3>按资源查承载</h3><p>点击三级场景名称或初筛结果，在「承载核对」中查看低时延、高吞吐的实测结果和建议。点击对应行切换选档依据，点击「核对档位」查看各档实测。</p><p>先固定配置、负载、N/C 和请求速率。G 可选，变化时只计算实测达标档与趋势参考值。预留前后分别检查时延。低档未过而高档通过，暂停承载建议并提示复测。仅因最低输出不足的低档不触发时延复测。已核对同批次后，低时延取通过的最高实测并发，高吞吐取输出最高的通过点。</p><p>同一配置、负载、N/C 和请求速率下，不同导入批次的实测记录可以逐档判定，取预留前通过的最高实测并发。跨批次时不计算拐点、自动建议或在线人数。</p><h3>手动指定并发</h3><p>在「实测依据」点击「设为建议并发」，当前场景和性能目标将采用该档实测。上方 G 筛选不随操作改变。超限档须再次确认，指定后仍保留当前超限提示。点击「恢复自动推荐」后重新按现有规则计算，没有自动推荐值时显示「—」。点击「更新本行」保存当前工况下低时延和高吞吐的选择，点击「取消」则放弃本次修改。</p>' +
+              '<h3>按资源查承载</h3><p>点击三级场景名称，在「承载核对」中查看低时延、高吞吐的实测结果和建议。点击对应行切换选档依据，点击「核对档位」查看各档实测。</p><p>先固定配置、负载、N/C 和请求速率。G 可选，变化时只计算实测达标档与趋势参考值。预留前后分别检查时延。低档未过而高档通过，暂停承载建议并提示复测。仅因最低输出不足的低档不触发时延复测。已核对同批次后，低时延取通过的最高实测并发，高吞吐取输出最高的通过点。</p><p>同一配置、负载、N/C 和请求速率下，不同导入批次的实测记录可以逐档判定，取预留前通过的最高实测并发。跨批次时不计算拐点、自动建议或在线人数。</p><h3>' + manualLabel + '并发</h3><p>在「实测依据」点击「设为建议并发」，当前场景和性能目标将采用该档实测。上方 G 筛选不随操作改变。超限档须再次确认，指定后仍保留当前超限提示。点击「恢复自动推荐」后重新按现有规则计算，没有自动推荐值时显示「—」。点击「更新本行」保存当前工况下低时延和高吞吐的选择，点击「取消」则放弃本次修改。</p>' +
               '<h3>使用边界</h3><p>分项 P90 通过不证明请求级联合达标。每名活跃用户仅一个在途请求时，人数乘同时请求占比向上取整为目标并发，反算向下取整。按资源查承载时，可在设置中启用「在线人数参考估算」，使用建议并发换算。仅供趋势参考的结果保留原提示，缺少建议并发时人数留空。场景描述只供检索。本机设置保存在当前浏览器，共享入口仅保存在当前标签页。CSV 仅供授权范围使用。</p>',
         btn('source', '数据来源', 'plain') + btn('close', '知道了', 'primary')
       );
@@ -2264,7 +2280,7 @@ const scenarioSelection = (() => {
             g: a.goal,
             L: a.L,
             n: intentName(a.goal),
-            state: esc((a.manual ? '手动指定 · ' : '') + a.info),
+            state: esc((a.manual ? manualLabel + ' · ' : '') + a.info),
             hi: a.highest ? a.highest.c : '—',
             limit: '最高实测达标并发',
             ref: a.ref,
@@ -2477,7 +2493,7 @@ const scenarioSelection = (() => {
                 a.suggested || a.observation,
                 a.goal,
                 a.manual
-                  ? '手动指定'
+                  ? manualLabel
                   : a.pick
                     ? '建议验证'
                     : a.suggested
@@ -2733,9 +2749,274 @@ const scenarioSelection = (() => {
       share: 20,
       estimate: false,
     });
+    // Public selections are transient. Each goal has its own C and context, shared across tabs.
+    const contextNames = new Map([
+      ['auto', '默认'], ['none', '无固定共享上下文 · G=0'], ['high', '高度共享 · G=1'],
+      ['quarter', '中等共享 · G=C/4'], ['solo', '独立上下文 · G=C'],
+    ]);
+    let globalContext = 'auto';
+    const contextRows = new Map(), targets = new Map(), selectedConfigs = new Map();
+    const rowKey = (d, goal) => d.id + '/' + goal;
+    const configKey = (d, s) => JSON.stringify([d.id, s.goal, s.i, s.o, s.p, req(s), s.contextMode]);
+    const rowLabel = (q) => esc(q.d.name) + ' ' + intentName(q.goal);
+    const rowRef = (q) => `data-row="${esc(rowKey(q.d, q.goal))}"`;
+    function setDetailGoal(s, goal) {
+      const property = s.mode === 'ask' ? 'goal' : 'chartGoal';
+      if (currentScene && s[property] !== goal) {
+        const next = defaultFor(currentScene, s.mode, goal);
+        s.contextMode = next.contextMode;
+        if (s.mode === 'ask') applyKeys(s, next, ['c', 'byUsers', 'people', 'share']);
+        s.selected = null;
+      }
+      s[property] = goal;
+    }
+    function clearChoices() {
+      globalContext = 'auto';
+      contextRows.clear();
+      targets.clear();
+      selectedConfigs.clear();
+    }
+    function contextSelect(mode, q) {
+      const label = q ? rowLabel(q) + ' 可复用上下文' : '全局可复用上下文';
+      return `<select data-quick="${q ? 'context' : 'global'}" ${q ? rowRef(q) : 'id="globalContext"'}
+        aria-label="${label}" title="${contextNames.get(mode)}${q ? '。选择默认恢复全局设置' : ''}">` +
+        Array.from(contextNames, ([id, name]) =>
+          `<option value="${id}"${mode === id ? ' selected' : ''}>${name}</option>`).join('') + '</select>';
+    }
+    function contextBar() {
+      const own = contextRows.size;
+      const quarter = globalContext === 'quarter' || [...contextRows.values()].includes('quarter');
+      return `<div class="contextBar">
+        <label>全局上下文 ${contextSelect(globalContext)}</label>
+        ${globalContext === 'auto' ? '' : '<button data-quick="globalReset">全局恢复默认</button>'}
+        ${own ? `<span>${own} 行已单独设置</span><button data-quick="follow">全部跟随全局</button>` : ''}
+        ${quarter ? '<span>并发不能被 4 整除时，G 不取整。</span>' : ''}
+        ${boardAsk() ? '' : `<label title="按 ${book.policy.share}% 的用户同时请求估算，仅供参考">
+          <input type="checkbox" data-quick="online" ${book.policy.estimate ? 'checked' : ''}>参考在线人数</label>`}
+        ${!boardAsk() && canPublishLimits ? '<button data-quick="publish">发布建议并发</button>' : ''}
+        ${publicEntry ? '<button data-quick="reset">重置选择</button>' : ''}
+      </div>`;
+    }
+    function contextCell(q, v) {
+      const own = contextRows.has(rowKey(q.d, q.goal)), mode = q.s.contextMode;
+      const c = q.ask ? q.c.target : v.measured?.c;
+      const g = targetG(mode, c);
+      const hint = mode === 'auto' ? (v.measured ? '实测 G=' + v.measured.g : '未限定 G') :
+        (own ? '单独 ' : '全局 ') + (c == null ? contextNames.get(mode).split(' · ')[1] :
+          Number.isInteger(g) ? 'G=' + g : 'G 非整数');
+      const short = contextNames.get(mode).split(' · ')[0].replace('无固定共享上下文', '无固定共享');
+      return `<td class="contextCell${own ? ' customG' : ''}"><span class="contextSelect">
+        ${short}${ico('down', 12)}${contextSelect(mode, q)}</span>
+        <small>${hint}${own ? ` <button data-quick="inherit" ${rowRef(q)} title="恢复全局设置" aria-label="${rowLabel(q)} 恢复全局设置">↶</button>` : ''}</small></td>`;
+    }
+    const levelCache = new WeakMap();
+    function availableLevels(q) {
+      if (levelCache.has(q)) return levelCache.get(q);
+      // Evaluate every observed level with its own constraints and existing evidence checks.
+      const levels = uniq(q.c.items.map((r) => r.c)).filter((n) => {
+        if (!Number.isSafeInteger(n) || n < 1) return false;
+        if (n === q.c.target) return !!q.reco;
+        const s = defaultFor(q.d, 'ask', q.goal);
+        Object.assign(s, { c: n, byUsers: false });
+        releaseLocks(s);
+        Object.assign(s, book.picks[seriesKey(q.d, s)] || {});
+        return !!automaticResult(s).pick;
+      }).sort(numSort);
+      levelCache.set(q, levels);
+      return levels;
+    }
+    function targetControl(q, shown) {
+      const levels = availableLevels(q), current = q.c.target;
+      if (!levels.some((n) => n !== current)) return shown;
+      return `<select class="quickControl" data-quick="level" ${rowRef(q)} aria-label="${rowLabel(q)} 目标并发">` +
+        uniq([...levels, current]).sort(numSort).map((n) =>
+          `<option value="${n}"${n === current ? ' selected' : ''}${levels.includes(n) ? '' : ' disabled'}>${n}</option>`).join('') + '</select>';
+    }
+    function chooseLevel(q, n) {
+      if (!availableLevels(q).includes(n)) return;
+      targets.set(rowKey(q.d, q.goal), n);
+      const next = scenarioResult(q.d, q.goal);
+      if (!q.reco || !next.reco) return;
+      const same = next.c.reps.find((r) => setup(r) === setup(q.reco));
+      if (same) selectedConfigs.set(configKey(q.d, next.s), setup(same));
+      else notify(n + ' 并发下原配置未入选，已切换为 ' + next.reco.model + '。');
+    }
+    function quickDialog(title, content) {
+      let dialog = $('quickDialog');
+      if (!dialog) {
+        dialog = document.createElement('dialog');
+        dialog.id = 'quickDialog';
+        dialog.setAttribute('aria-labelledby', 'quickTitle');
+        dialog.addEventListener('close', () => dialog.remove());
+        workspace.append(dialog);
+      }
+      dialog.innerHTML = `<header><h2 id="quickTitle">${esc(title)}</h2>
+        <button data-quick="close" aria-label="关闭">×</button></header>${content}`;
+      if (!dialog.open) dialog.showModal();
+    }
+    function compareChoices(q) {
+      if (!q?.ask || !boardAsk()) return;
+      const levels = availableLevels(q);
+      if (!levels.length) return;
+      const rows = q.c.reps.map((r, i) => `<tr class="${r === q.reco ? 'chosen' : ''}">
+        <td><b>${esc(r.model)}</b><small>${esc([r.path, r.ver, r.quant].filter(Boolean).join(' · '))}</small></td>
+        <td>${esc(compactDev(r))} · ${r.cards} 卡<small>${esc(topo(r))}</small></td>
+        <td>${r.g}</td><td>${esc(ncValue(r))}</td><td>${fixedN(r.out)}</td>
+        <td>${number(seconds(r.f), 4)}</td><td>${number(r.t, 3)}</td>
+        <td>${r === q.reco ? '当前选择 ✓' :
+          `<button data-quick="choose" ${rowRef(q)} data-index="${i}">选择</button>`}</td></tr>`).join('');
+      quickDialog(q.d.name + ' · ' + intentName(q.goal), `<div class="quickLevels"><b>目标并发</b>
+        ${levels.map((n) => `<button data-quick="compareLevel" ${rowRef(q)} value="${n}"
+          aria-pressed="${n === q.c.target}">${n}</button>`).join('')}</div>
+        <h3>同并发看配置 · ${q.c.reps.length} 款</h3>
+        <div class="quickScroll"><table><thead><tr><th>模型 / 版本</th><th>卡型 / PD</th><th>G</th><th>N/C</th>
+        <th>输出吞吐<small>Token/s</small></th><th>TTFT<small>P90 · s</small></th>
+        <th>TPOT<small>P90 · ms</small></th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+    }
+    function quickAction(e) {
+      const el = e.target.closest('[data-quick]');
+      if (!el || !isLive()) return;
+      e.stopPropagation();
+      const action = el.dataset.quick;
+      if (e.type === 'click' && !el.matches('button')) return;
+      const q = rendered.find((r) => rowKey(r.d, r.goal) === el.dataset.row);
+      const key = el.dataset.row;
+      switch (action) {
+        case 'close': return $('quickDialog')?.close();
+        case 'global':
+          if (!contextNames.has(el.value)) return;
+          globalContext = el.value;
+          break;
+        case 'globalReset': globalContext = 'auto'; break;
+        case 'follow': contextRows.clear(); break;
+        case 'inherit': contextRows.delete(key); break;
+        case 'context':
+          if (!q || !contextNames.has(el.value)) return;
+          if (el.value === 'auto') contextRows.delete(key);
+          else contextRows.set(key, el.value);
+          break;
+        case 'online': book.policy.estimate = el.checked; break;
+        case 'reset': clearChoices(); break;
+        case 'compare': return compareChoices(q);
+        case 'level':
+        case 'compareLevel':
+          if (!q?.ask) return;
+          chooseLevel(q, Number(el.value));
+          break;
+        case 'choose': {
+          const r = q?.ask && q.c.reps[Number(el.dataset.index)];
+          if (!r) return;
+          selectedConfigs.set(configKey(q.d, q.s), setup(r));
+          $('quickDialog').close();
+          break;
+        }
+        case 'publish': return reviewAdvice();
+        case 'confirmAdvice': return commitAdvice(el);
+        default: return;
+      }
+      controls();
+      updateMessage();
+      drawRows(true);
+      if (el.matches('select')) {
+        const control = [...workspace.querySelectorAll('[data-quick="' + action + '"]')]
+          .find((x) => x.dataset.row === key);
+        control?.focus({ preventScroll: true });
+      }
+      if (action === 'compareLevel') {
+        const next = rendered.find((r) => rowKey(r.d, r.goal) === key);
+        if (!next) return $('quickDialog').close();
+        compareChoices(next);
+        $('quickDialog').querySelector('[aria-pressed=true]')?.focus();
+      }
+    }
+    workspace.addEventListener('input', (e) => {
+      if (e.target.closest('[data-quick], #quickDialog')) e.stopPropagation();
+    });
+    workspace.addEventListener('click', quickAction);
+    workspace.addEventListener('change', quickAction);
+
+    // Review individual draft changes. An absent local draft must not delete a public entry.
+    let pendingAdvice;
+    function reviewAdvice() {
+      if (!canPublishLimits || boardAsk() || !lcFresh() || !freshLimits()) return;
+      const proposals = [], included = new Set();
+      const describe = (scene, goal, context, r) => [scene, intentName(goal),
+        contextNames.get(context), r ? configName(r) : '原基线已失效'].join(' · ');
+      for (const [key, choice] of manualSaved) {
+        const [scene, resource, i, o, p, , , goal, context = 'auto'] = JSON.parse(key);
+        const d = findScene(scene);
+        const conf = configs.findIndex((r) => setup(r) === resource);
+        const standard = scene === initialScenario.id ? initialScenario : originalTasks.find((x) => x.id === scene);
+        if (!d || !standard || conf < 0 || i !== standard.i || o !== standard.o || p !== standard.p) continue;
+        // Recreate the public default series with the published limits, not private trial settings.
+        const s = { ...base('supply'), ...baseFilters(), sceneId: scene, goal, chartGoal: goal,
+          conf, i, o, p, contextMode: context };
+        const c = automaticResult(s);
+        const r = c.rows.find((t) => t.c === choice.c && t.g === choice.g && !c.check.issues.has(t));
+        const before = advice.entries.find((e) => e.scene === scene && e.goal === goal &&
+          e.context === context && fixed.some((t) => t.releaseId === e.releaseId && setup(t) === resource));
+        const ok = r?.releaseId && manualKey(s, c, goal) === key && !manualRisk(r, c.chosen);
+        if (ok && before?.releaseId === r.releaseId) continue;
+        if (ok && before) included.add(before);
+        proposals.push({ before, label: describe(d.name, goal, context, configs[conf]),
+          after: ok ? { scene, goal, context, releaseId: r.releaseId, c: r.c, g: r.g } : null,
+          hint: ok ? (before?.c ?? '自动') + ' → ' + r.c + ' 并发，G=' + r.g :
+            choice.c + ' 并发不符合公网门限、默认采样或当前基线', disabled: !ok });
+      }
+      for (const before of advice.entries) {
+        if (included.has(before)) continue;
+        const r = fixed.find((t) => t.releaseId === before.releaseId);
+        proposals.push({ before, label: describe(findScene(before.scene)?.name || before.scene,
+          before.goal, before.context, r), hint: before.c + ' 并发 → 恢复自动推荐' });
+      }
+      pendingAdvice = { proposals, revision: advice.revision, versionId: advice.versionId,
+        workspaceRevision: revision, limitVersionId: published.versionId };
+      const options = proposals.map((v, i) => `<label class="adviceItem">
+        <input type="checkbox" data-advice="${i}" ${v.disabled ? 'disabled' : ''}>
+        <span>${esc(v.label)}<small>${esc(v.hint)}</small></span></label>`).join('');
+      const versions = advice.history.slice(1).map((v) =>
+        `<option value="${v.revision}">v${v.revision} · ${v.entries.length} 条 ${v.publishedAt ? createdTime9(v.publishedAt) : '全部自动'}</option>`).join('');
+      quickDialog('发布建议并发 · 当前 v' + advice.revision, `
+        <p>勾选要发布或取消的档位。仅发布标准场景在公网门限和默认采样下达标的实测建议，其他建议保持不变。</p>
+        <section>${options || '暂无变更。请在场景详情指定并发并更新本行。'}</section>
+        <p role="alert" id="adviceError"></p>
+        <footer>${versions ? `<select id="adviceHistory" aria-label="历史建议版本">${versions}</select>
+        <button data-quick="confirmAdvice" value="restore">回退整个版本</button>` : ''}
+        <button data-quick="close">取消</button>
+        <button class="primary" data-quick="confirmAdvice" value="publish">确认发布</button></footer>`);
+    }
+    function commitAdvice(el) {
+      if (!canPublishLimits || !pendingAdvice || !$('adviceError') || !lcFresh()) return;
+      const { proposals, ...change } = pendingAdvice;
+      if (el.value === 'restore') {
+        const v = advice.history.find((x) => x.revision === Number($('adviceHistory').value));
+        if (!v || !confirm('将全部公网建议回退到 v' + v.revision + '，保留版本历史。确认回退？')) return;
+        Object.assign(change, { restoreFrom: v.revision, restoreVersionId: v.versionId });
+      } else {
+        const checked = Array.from($('quickDialog').querySelectorAll('[data-advice]:checked'),
+          (node) => proposals[Number(node.dataset.advice)]).filter((v) => v && !v.disabled);
+        if (!checked.length) {
+          $('adviceError').textContent = '请勾选要发布的变更。';
+          return;
+        }
+        change.entries = advice.entries.filter((e) => !checked.some((v) => v.before === e))
+          .concat(checked.filter((v) => v.after).map((v) => v.after));
+      }
+      try {
+        advice = LAB_SHARED.sceneAdvice(change);
+      } catch (err) {
+        $('adviceError').textContent = err.message;
+        return;
+      }
+      pendingAdvice = null;
+      $('quickDialog').close();
+      drawBoard(true);
+      notify('已发布建议 v' + advice.revision + '。公网刷新后生效，保留本地试算。');
+    }
+
     const blankBook = () => ({
       method: 'ask',
-      askGoal: 'bulk',
+      askGoal: 'both',
       supplyGoal: 'both',
       filter: 'all',
       keyword: '',
@@ -2786,6 +3067,13 @@ const scenarioSelection = (() => {
       applyKeys(s, p, ['fastF', 'fastP', 'bulkF', 'bulkP', 'min', ...Object.keys(kneeDefaults())]);
       if (method === 'ask') applyKeys(s, p, ['model', 'ver', 'path', 'pd', 'budget', 'ranking']);
       else applyKeys(s, p, ['conf', 'reserve', 'estimate', 'share']);
+      const key = rowKey(d, goal);
+      s.contextMode = contextRows.get(key) || globalContext;
+      if (method === 'ask') {
+        const other = book.adjustments[d.id]?.otherDemand;
+        if (other?.goal === goal) applyKeys(s, other, ['c', 'byUsers', 'people', 'share']);
+        if (targets.has(key)) Object.assign(s, { c: targets.get(key), byUsers: false });
+      }
       const chosen = book.picks[seriesKey(d, s)];
       if (chosen) Object.assign(s, chosen);
       return s;
@@ -2795,7 +3083,9 @@ const scenarioSelection = (() => {
         c = calculate(s),
         ask = s.mode === 'ask',
         a = c.chosen;
-      const reco = !ask && a.manual ? a.suggested : c.pick,
+      const preferred = ask && selectedConfigs.get(configKey(d, s));
+      const reco = ask ? (preferred && c.reps.find((r) => setup(r) === preferred)) || c.pick :
+          a.manual ? a.suggested : c.pick,
         target = ask ? c.target : null;
       let state = 'hit',
         reason = '通过初筛',
@@ -2803,6 +3093,9 @@ const scenarioSelection = (() => {
       if (!c.env.length) {
         state = 'review';
         reason = '无配置';
+      } else if (s.contextMode !== 'auto' && (!c.items.length || (ask && !c.rawExact.length))) {
+        state = 'gap';
+        reason = '待补测';
       } else if (ask && !c.series.some((x) => x.count) && fixed.some((r) => cmpLoad(s, r) && r.c === c.target)) {
         state = 'review';
         reason = '受限';
@@ -2868,9 +3161,14 @@ const scenarioSelection = (() => {
         reason = '仅供趋势参考';
         kind = 'sand';
       }
+      if (!ask && a.publishedChoice) {
+        state = 'hit';
+        reason = a.info;
+        kind = a.info === '仅供趋势参考' ? 'sand' : 'teal';
+      }
       if (!ask && a.manual) {
         state = a.risk ? 'review' : 'hit';
-        reason = a.risk || (a.trendOnly || a.invalid ? '仅供趋势参考' : '手动指定');
+        reason = a.risk || (a.trendOnly || a.invalid ? '仅供趋势参考' : manualLabel);
         kind = a.risk ? 'no' : a.trendOnly || a.invalid ? 'sand' : 'teal';
       }
       if (state !== 'hit' && !a?.manual)
@@ -2994,6 +3292,7 @@ const scenarioSelection = (() => {
       }
       $('bControls').innerHTML =
         `<div class="tabbar btab"><div class="modes">${modes}</div><div class="bopt ${ask ? '' : 'supp'}">${side}${summaryOnly ? '' : btn('resetBoard', ico('reset', 14) + '重置', 'flat')}</div></div>`;
+      $('bControls').insertAdjacentHTML('beforeend', contextBar());
       $('bFilter').innerHTML = `<div class="bfilters"><div class="bgroup">
  ${seg(
    'bGoal',
@@ -3033,9 +3332,9 @@ const scenarioSelection = (() => {
       const ask = boardAsk(),
         two = bookGoal() === 'both';
       const cell = (a, b = '') => '<th scope="col">' + a + (b ? '<small>' + b + '</small>' : '') + '</th>';
-      return `<colgroup><col class="a1"><col class="a2"><col class="a3"><col class="descCol"><col class="loadcol">${two ? '<col class="gcol">' : ''}${ask ? '' : '<col class="peakcol">'}<col class="ncol"><col class="outcol"><col class="fcol"><col class="tcol"><col class="modelcol"><col class="cardcol"><col class="lastcol"></colgroup>
- <thead><tr class="h1"><th colspan="4" scope="colgroup">业务场景</th><th colspan="${2 + Number(two) + Number(!ask)}" scope="colgroup">${ask ? '客户需求' : '业务负载与承载'}</th><th colspan="3" scope="colgroup">测试数据</th><th colspan="2" scope="colgroup" title="${ask ? '当前门限下的首选配置' : '标注已选的行只显示指定资源，尚无建议并发'}">建议配置</th><th rowspan="2" class="action" scope="col">初筛结果</th></tr>
- <tr class="h2">${cell('一级场景') + cell('二级场景') + cell('三级场景') + cell(summaryOnly ? '场景描述' : '场景描述 ' + ico('pen', 12)) + cell('输入 / 输出', '公共前缀') + (two ? cell('模式') : '') + (ask ? '' : '<th scope="col" title="预留余量前，满足本次门限的最高实测并发">最高实测<small>达标并发</small></th>') + cell(ask ? '目标并发' : '建议并发', !ask && book.policy.estimate ? '参考在线人数' : '') + cell('输出吞吐', 'Token/s') + cell('TTFT', 'P90 · s') + cell('TPOT', 'P90 · ms') + cell('模型 / 版本') + cell('卡型 / PD')}</tr></thead>`;
+      return `<colgroup><col class="a1"><col class="a2"><col class="a3"><col class="descCol"><col class="loadcol"><col class="contextCol">${two ? '<col class="gcol">' : ''}${ask ? '' : '<col class="peakcol">'}<col class="ncol"><col class="outcol"><col class="fcol"><col class="tcol"><col class="modelcol"><col class="cardcol"><col class="lastcol"></colgroup>
+ <thead><tr class="h1"><th colspan="4" scope="colgroup">业务场景</th><th colspan="${3 + Number(two) + Number(!ask)}" scope="colgroup">${ask ? '客户需求' : '业务负载与承载'}</th><th colspan="3" scope="colgroup">测试数据</th><th colspan="2" scope="colgroup" title="${ask ? '当前门限下的首选配置' : '标注已选的行只显示指定资源，尚无建议并发'}">建议配置</th><th rowspan="2" class="action" scope="col">初筛结果</th></tr>
+ <tr class="h2">${cell('一级场景') + cell('二级场景') + cell('三级场景') + cell(summaryOnly ? '场景描述' : '场景描述 ' + ico('pen', 12)) + cell('输入 / 输出', '公共前缀') + cell('可复用上下文', '前缀数量 G') + (two ? cell('模式') : '') + (ask ? '' : '<th scope="col" title="预留余量前，满足本次门限的最高实测并发">最高实测<small>达标并发</small></th>') + cell(ask ? '目标并发' : '建议并发', !ask && book.policy.estimate ? '参考在线人数' : '') + cell('输出吞吐', 'Token/s') + cell('TTFT', 'P90 · s') + cell('TPOT', 'P90 · ms') + cell('模型 / 版本') + cell('卡型 / PD')}</tr></thead>`;
     }
     const tagsOf = (d) =>
       d.custom
@@ -3056,7 +3355,7 @@ const scenarioSelection = (() => {
       const d = rows[0].d,
         is1 = kind === 1;
       const labels = uniq(rows.map((z) => (is1 ? z.d.B : z.d.name))).join('　·　');
-      return `<th scope="row" class="tier${kind}">${layerButton(is1 ? d.a : d.b, is1 ? d.A : d.B, true)}</th><td colspan="${(bookGoal() === 'both' ? 13 : 12) + Number(!boardAsk()) - kind}" class="shortsum">${btn('fold', '<span>' + esc(labels) + '</span><span>' + rows.filter((z) => (z.ask ? z.reco : z.c.chosen.suggested)).length + ' / ' + rows.length + ' 项有建议</span>', 'widefold', is1 ? d.a : d.b)}</td>`;
+      return `<th scope="row" class="tier${kind}">${layerButton(is1 ? d.a : d.b, is1 ? d.A : d.B, true)}</th><td colspan="${(bookGoal() === 'both' ? 14 : 13) + Number(!boardAsk()) - kind}" class="shortsum">${btn('fold', '<span>' + esc(labels) + '</span><span>' + rows.filter((z) => (z.ask ? z.reco : z.c.chosen.suggested)).length + ' / ' + rows.length + ' 项有建议</span>', 'widefold', is1 ? d.a : d.b)}</td>`;
     }
 
     // 主表与场景表 CSV 共用逐行结果。建议档、展示指标对应的实测档和最高达标档可不同。
@@ -3072,7 +3371,9 @@ const scenarioSelection = (() => {
     function sceneCells(x) {
       const { ask, goal, d, s, c, point, extra } = x;
       const suggestion = ask ? x.reco : c.chosen.suggested;
-      const measured = ask ? point : suggestion || c.chosen.observation;
+      // A failed level may be shown as evidence, but never becomes a recommendation.
+      const measured = ask ? point : suggestion || c.chosen.observation ||
+        (x.state === 'fail' && c.chosen.eligiblePoints ? c.chosen.highest || c.rows.find((r) => !c.check.issues.has(r)) : null);
       const selectedOnly = !ask && !suggestion;
       const candidate = ask ? suggestion : suggestion || measured || configs[s.conf] || null;
       const value = ask ? c.target : suggestion?.c;
@@ -3137,17 +3438,26 @@ const scenarioSelection = (() => {
         device.join(' · ') || '—'
       );
       const highest = c.chosen?.highest?.c;
-      const note = ask ? '' : c.chosen.manual && c.chosen.risk ? '请复核' : capacityNote(c);
-      const result = !ask && c.chosen.manual ? ['手动指定', c.chosen.info] : [x.reason];
+      const miss = ask && s.contextMode === 'quarter' && c.target % 4 ? 'G 非整数' :
+        s.contextMode !== 'auto' && c.env.some((r) => cmpLoad(s, r) && (!ask || r.c === c.target))
+          ? '缺对应 G' : '无同档实测';
+      const note = x.state === 'gap' ? miss : ask ? '' :
+        x.state === 'fail' && measured ? status(measured, c.L).reasons.join('、') :
+        c.chosen.manual && c.chosen.risk ? '请复核' : c.chosen.differentImports ? '跨导入批次' :
+          capacityNote(c) || (c.chosen.trendOnly && c.rows.length === 1 ? '仅测一档' :
+            c.chosen.trendOnly && c.mixed ? 'G 随并发变化' : '');
+      const result = !ask && c.chosen.manual ? [manualLabel, c.chosen.info] :
+        ask && summaryOnly && point ? [c.reps.length + ' 款达标'] : [x.reason];
       if (!ask) {
         rows.push(highest ?? '—', measured?.c ?? '—');
-        if (!suggestion && c.rows.length && c.chosen.info) {
+        if (!summaryOnly && !suggestion && c.rows.length && c.chosen.info) {
           const info = c.chosen.info;
           if (info.includes(x.reason)) result[0] = info;
           else result.push(info);
         }
       }
-      rows.push(result.join(' · '));
+      if (note && !c.chosen?.manual && !result.some((v) => v.includes(note))) result.push(note);
+      rows.push(contextNames.get(s.contextMode), measured?.g ?? '—', result.join(' · '));
       return { shown, sub, load, prefix, model, device, numbers, measured, suggestion, candidate, evidence, rows, highest, note };
     }
     function matrixRow(q, span) {
@@ -3179,8 +3489,13 @@ const scenarioSelection = (() => {
               ? '仅供趋势参考。'
               : '') + configName(v.candidate)
         : '暂无可建议配置' + (summaryOnly ? '' : '，点击初筛结果核对');
-      const config = (cls, parts) =>
-        `<td class="${cls} ${parts.length ? '' : 'r8empty'}" title="${esc(descr)}">${parts.length ? esc(parts[0]) + '<small>' + esc(parts[1]) + '</small>' : '—'}</td>`;
+      const compareButton = (text, cls) => `<button class="${cls} quickControl" data-quick="compare"
+          ${rowRef(q)} aria-label="${rowLabel(q)} 同并发看配置">${text}${ico('down', 12)}</button>`;
+      const config = (cls, parts) => {
+        const text = parts.length ? esc(parts[0]) + '<small>' + esc(parts[1]) + '</small>' : '—';
+        return `<td class="${cls} ${parts.length ? '' : 'r8empty'}" title="${esc(descr)}">${
+          ask && reco && cls === 'bmodel' ? compareButton('<span>' + text + '</span>', 'modelSelect') : text}</td>`;
+      };
       const step = ask
         ? reco
           ? c.list.length + (kneeOn(s) ? ' 条可选' : ' 条通过') + ' · ' + c.reps.length + ' 套方案。查看首选和备选'
@@ -3189,29 +3504,33 @@ const scenarioSelection = (() => {
       const label = ask
         ? '目标并发请求数'
         : c.chosen.manual
-          ? '手动指定 · ' + c.chosen.info + ' · ' + v.evidence
+          ? manualLabel + ' · ' + c.chosen.info + ' · ' + v.evidence
           : v.suggestion
             ? (c.chosen.trendOnly ? '建议并发仅供趋势参考' : '建议验证该档') +
               ' · ' +
               (q.online ? q.online.detail + ' ' : '') +
               v.evidence
             : '暂无建议并发，点击场景查看档位和依据';
-      const num = `<td class="bnum ${v.shown === '—' ? 'r8empty' : ''}"${detailTitle(label)}>${v.shown}${!ask && c.chosen.manual ? '<small class="manualFlag">手动指定</small>' : ''}${v.sub ? '<small class="' + (q.online ? 'estCount' : '') + '">' + esc(v.sub) + '</small>' : ''}</td>`;
+      const num = `<td class="bnum ${v.shown === '—' ? 'r8empty' : ''}"${detailTitle(label)}>${ask ? targetControl(q, v.shown) : v.shown}${!ask && c.chosen.manual ? '<small class="manualFlag">' + manualLabel + '</small>' : ''}${v.sub ? '<small class="' + (q.online ? 'estCount' : '') + '">' + esc(v.sub) + '</small>' : ''}</td>`;
       const result =
         ask && reco
-          ? resultLabel(c, reason, kind)
+          ? (summaryOnly ? tag(c.reps.length + ' 款达标', kind) : resultLabel(c, reason, kind))
           : v.note
             ? '<span class="opener">' + tag(reason, kind) + '<small>' + esc(v.note) + '</small></span>'
             : tag(reason, kind);
+      const action = ask && (reco || availableLevels(q).length) ? compareButton(result, 'openCase') :
+        summaryOnly || (!ask && publicEntry) ? '<span class="openCase">' + result + '</span>' :
+          btn('scene', result + ico('arrow', 13), 'openCase', d.id, 'data-goal="' + goal + '" aria-label="' +
+            rowLabel(q) + ' ' + reason + (ask ? ' 查看方案对照' : ' 查看承载核对') + '" title="' + esc(step) + '"');
       return (
-        fixed +
+        fixed + contextCell(q, v) +
         (two ? '<td class="glabel">' + tag(intentName(goal), goal === 'fast' ? 'teal' : 'blue') + '</td>' : '') +
         peak +
         num +
         test +
         config('bmodel', v.model) +
         config('bcard', v.device) +
-        `<td class="baction">${summaryOnly ? '<span class="openCase">' + result + '</span>' : btn('scene', result + ico('arrow', 13), 'openCase', d.id, 'data-goal="' + goal + '" aria-label="' + esc(d.name) + ' ' + intentName(goal) + ' ' + reason + (ask ? ' 查看方案对照' : ' 查看承载核对') + '" title="' + esc(step) + '"')}</td>`
+        `<td class="baction${!ask && publicEntry ? ' staticResult' : ''}">${action}</td>`
       );
     }
 
@@ -3317,7 +3636,7 @@ const scenarioSelection = (() => {
       }
 
       $('rowHint').textContent = summaryOnly
-        ? '导出场景表包含筛选结果中的折叠场景'
+        ? boardAsk() ? '选择目标并发，点击模型对比同档达标配置。' : '无建议时展示实测参考档，最高达标并发不代表持续承载上限。'
         : '点击三级场景查看' + (boardAsk() ? '方案对照' : '承载核对') + '，点击描述可编辑';
       const distinct = uniq(rendered.map((r) => r.d.id)).length;
       const counts = ['hit', 'fail', 'gap', 'review'].map((k, i) => [
@@ -3368,11 +3687,13 @@ const scenarioSelection = (() => {
       if (!published) return true;
       try {
         const latest = LAB_SHARED.sceneLimits();
-        if (latest.revision === published.revision && latest.versionId === published.versionId) return true;
+        const nextAdvice = LAB_SHARED.sceneAdvice();
+        if (latest.revision === published.revision && latest.versionId === published.versionId &&
+            advice.versionId === nextAdvice.versionId) return true;
         render();
-        toast('公网门限已更新，请核对新的选型结果后再导出。');
+        toast('公网门限或建议并发已更新，请核对新的选型结果后再导出。');
       } catch {
-        notify('暂时无法核对公网门限，请检查连接后重试。');
+        notify('暂时无法核对公网门限或建议并发，请检查连接后重试。');
       }
       return false;
     }
@@ -3535,7 +3856,7 @@ const scenarioSelection = (() => {
         '模型 / 版本',
         '卡型 / PD',
         ...(boardAsk() ? [] : ['最高实测达标并发', '指标对应并发']),
-        '初筛结果',
+        '可复用上下文', '实测前缀数量 G', '初筛结果',
       ]);
     }
     function exportBook() {
@@ -3546,7 +3867,7 @@ const scenarioSelection = (() => {
       const tier = bookGoal() === 'both' ? '两种对照' : intentName(bookGoal());
       const trend = !boardAsk() && rendered.some((x) => x.c.chosen.trendOnly && x.c.chosen.suggested);
       const name = ['Performance_LAB', '业务场景表', scene, tier, trend ? '仅供趋势参考' : '选型初筛',
-        limitFileTag(book.policy)].join('_');
+        limitFileTag(book.policy), ...(advice?.revision ? ['建议v' + advice.revision + '-' + advice.versionId] : [])].join('_');
       if (!downloadFile(name + '.csv', [h, ...data].map((a) => a.map(exportValue).join(',')).join('\r\n'), 'text/csv', 'book')) return;
       notify(
         '已导出 ' +
@@ -3649,7 +3970,7 @@ const scenarioSelection = (() => {
           )
             openD(
               '重置业务场景表',
-              '<p>将重置客户限制、时延门限、拐点规则、预留比例、负载调整、采样选择、手动指定的建议并发和全表筛选。自定义场景和已编辑的描述会保留。</p>',
+              '<p>将重置客户限制、时延门限、拐点规则、预留比例、负载调整、采样选择、' + manualLabel + '的建议并发和全表筛选。自定义场景和已编辑的描述会保留。</p>',
               btn('close', '取消', 'plain') + btn('confirmReset', '恢复默认', 'primary')
             );
           else resetBoard();
@@ -3676,6 +3997,7 @@ const scenarioSelection = (() => {
       }
     }
     function resetBoard() {
+      clearChoices();
       manualSaved.clear();
       manualDraft.clear();
       const method = book.method;
@@ -3765,16 +4087,25 @@ const scenarioSelection = (() => {
         d = currentScene;
       if (!ctx || !d || summaryOnly || validate(s) || !isLive() || !lcFresh()) return;
       if (s.mode === 'supply')
-        for (const a of ctx.pair) {
-          const key = manualKey(s, ctx, a.goal);
-          if (!manualDraft.has(key)) continue;
-          const value = manualDraft.get(key);
+        for (const [key, value] of manualDraft) {
+          // Both goals can be edited during a single visit, each with its own G filter.
+          const parts = JSON.parse(key);
+          const keyState = { ...s, contextMode: contextRows.get(rowKey(d, parts[7])) || globalContext };
+          const slice = keyState.contextMode === s.contextMode ? ctx : automaticResult(keyState);
+          if (manualKey(keyState, slice, parts[7]) !== key) continue;
           if (value) manualSaved.set(key, value);
           else manualSaved.delete(key);
         }
       const raw = { ...(book.adjustments[d.id] || {}) };
       applyKeys(raw, s, ['i', 'o', 'p']);
       if (s.mode === 'ask') {
+        targets.delete(rowKey(d, s.goal));
+        // Existing preferences stored just one target. Keep it for the untouched goal.
+        const otherGoal = s.goal === 'fast' ? 'bulk' : 'fast';
+        if (raw.otherDemand?.goal !== otherGoal) {
+          raw.otherDemand = applyKeys({ goal: otherGoal, c: d.c, byUsers: false },
+            raw, ['c', 'byUsers', 'people', 'share']);
+        }
         raw.c = req(s);
         raw.byUsers = s.byUsers;
         if (s.byUsers) applyKeys(raw, s, ['people', 'share']);
@@ -3783,7 +4114,9 @@ const scenarioSelection = (() => {
           delete raw.share;
         }
       }
-      if (raw.i === d.i && raw.o === d.o && raw.p === d.p && (!raw.c || raw.c === d.c) && !raw.byUsers)
+      if (raw.otherDemand && !raw.otherDemand.byUsers && !raw.byUsers && raw.otherDemand.c === raw.c)
+        delete raw.otherDemand;
+      if (!raw.otherDemand && raw.i === d.i && raw.o === d.o && raw.p === d.p && (!raw.c || raw.c === d.c) && !raw.byUsers)
         delete book.adjustments[d.id];
       else book.adjustments[d.id] = raw;
       const k = seriesKey(d, s);
@@ -4103,7 +4436,7 @@ const scenarioSelection = (() => {
         } catch {
           continue;
         }
-        if (!Array.isArray(parts) || parts.length !== 8 || !findScene(parts[0])) continue;
+        if (!Array.isArray(parts) || !(parts.length === 8 || (parts.length === 9 && contextNames.has(parts[8]))) || !findScene(parts[0])) continue;
         if (
           !Number.isSafeInteger(choice?.c) ||
           choice.c < 1 ||
@@ -4141,6 +4474,10 @@ const scenarioSelection = (() => {
         if (adj.byUsers) {
           adj.share = x.share;
           adj.people = x.people;
+        }
+        if (x.otherDemand) {
+          const other = restoredLoad(x.otherDemand);
+          adj.otherDemand = applyKeys({}, other, ['goal', 'c', 'byUsers', 'people', 'share']);
         }
         book.adjustments[d.id] = adj;
       }
@@ -4211,6 +4548,8 @@ const scenarioSelection = (() => {
       for (const a of Object.values(state.adjustments)) {
         // Supply-only adjustments inherit the scene's concurrency.
         if (!a || !loadOk(restoredLoad({ c: 1, ...a }))) return false;
+        if (a.otherDemand && (!['fast', 'bulk'].includes(a.otherDemand.goal) ||
+            !loadOk(restoredLoad({ ...a.otherDemand, i: a.i, o: a.o, p: a.p })))) return false;
       }
       for (const l of Object.values(state.picks))
         if (
@@ -4302,6 +4641,7 @@ const scenarioSelection = (() => {
         stamp.hidden = false;
         stamp.classList.toggle('trial', trial);
         stamp.textContent = (trial ? '本地试算 · ' : '') + limitStamp(published);
+        if (advice?.revision) stamp.textContent += ' · 建议 v' + advice.revision;
         stamp.title = '更新时间为北京时间。当前公网门限　' + limitsText(published.limits);
       }
       const hint = $('notice');
@@ -5642,14 +5982,14 @@ const scenarioSelection = (() => {
       const s = st();
       if (!el) {
         const line = e.target.closest('[data-scene]');
-        if (line && !e.target.closest('.tier1,.tier2') && !String(window.getSelection()).trim()) {
+        if (line && !e.target.closest('.tier1,.tier2,.staticResult,.contextCell,.quickControl') && !String(window.getSelection()).trim()) {
           openScene(line.dataset.scene, line.dataset.goal);
           return;
         }
         const focus = e.target.closest('[data-choose]'),
           row = e.target.closest('[data-pair]');
         if (focus) s.selected = Number(focus.dataset.choose);
-        else if (row) s.chartGoal = row.dataset.pair;
+        else if (row) setDetailGoal(s, row.dataset.pair);
         else return;
         refresh(false);
         return;
@@ -5715,7 +6055,7 @@ const scenarioSelection = (() => {
           return;
 
         case 'goal':
-          s.goal = v;
+          setDetailGoal(s, v);
           s.selected = null;
           break;
         case 'lenMenu':
@@ -5728,11 +6068,11 @@ const scenarioSelection = (() => {
           refresh(false);
           return;
         case 'chartGoal':
-          s.chartGoal = v;
+          setDetailGoal(s, v);
           refresh(false);
           return;
         case 'analyseMode':
-          s.chartGoal = v;
+          setDetailGoal(s, v);
           s.chartTable = true;
           refresh(false);
           inspectChart();

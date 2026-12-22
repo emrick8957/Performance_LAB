@@ -364,6 +364,14 @@ def main():
                         assert b'data-shared-lab="public"' in body
                         assert (b'data-guest="true"' in body) == is_guest
                         assert (b'data-scene-summary="true"' in body) == summary
+                    with urlopen(Request(base + "/api/scene-advice", headers=login), timeout=8) as response:
+                        assert set(json.load(response)) == {"revision", "versionId", "entries", "publishedAt"}
+                    try:
+                        urlopen(Request(base + "/api/scene-advice", data=b"{}", headers=login), timeout=8).close()
+                    except HTTPError as error:
+                        assert error.code == 403
+                    else:
+                        raise AssertionError("Public accounts cannot publish scene advice")
                     with urlopen(Request(base + "/api/scene-limits", headers=login), timeout=8) as response:
                         assert set(json.load(response)) == {"revision", "versionId", "limits", "publishedAt"}
                     try:

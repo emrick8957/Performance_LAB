@@ -43,7 +43,7 @@
 			route {
 				@read {
 					method GET HEAD
-					path / /index.html /api/workspace /api/scene-limits
+					path / /index.html /api/workspace /api/scene-limits /api/scene-advice
 				}
 				reverse_proxy @read 127.0.0.1:{$LAB_EDITOR_PORT:8766} {
 					header_up -Authorization

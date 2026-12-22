@@ -20,6 +20,19 @@ ROUTES = {"ASCEND_NATIVE", "MA_SERVICE"}
 SCENE_DEFAULTS = {"fastF": 5, "fastP": 20, "bulkF": 5, "bulkP": 50}
 
 
+# Only workloads supplied with the application can be resolved by other browsers.
+# Values use the canonical fixed-load key representation (input, output, prefix ratio).
+SCENE_LOADS = {
+    "fn": ("4096", "2048", "0"), "inline": ("2048", "128", "0"),
+    "review": ("16384", "1024", "0.3"), "repair": ("65536", "1024", "0.6"),
+    "repo": ("131072", "1024", "0.9"), "clarify": ("4096", "1024", "0"),
+    "spec": ("32768", "1024", "0"), "cases": ("4096", "2048", "0.3"),
+    "logs": ("65536", "1024", "0"), "lookup": ("2048", "512", "0"),
+    "chat": ("8192", "1024", "0"), "doc": ("16384", "1024", "0"),
+    "cross": ("131072", "1024", "0.9"),
+}
+
+
 class InvalidWorkspace(ValueError):
     """A submitted workspace fails validation."""
 
@@ -971,6 +984,14 @@ class WorkspaceStore:
                     position INTEGER NOT NULL,
                     payload TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS scene_advice_versions (
+                    revision INTEGER PRIMARY KEY,
+                    version_id TEXT NOT NULL UNIQUE,
+                    entries TEXT NOT NULL,
+                    published_at TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    restored_from INTEGER
+                );
                 CREATE TABLE IF NOT EXISTS scene_limit_versions (
                     revision INTEGER PRIMARY KEY,
                     limits TEXT NOT NULL,
@@ -1283,6 +1304,112 @@ class WorkspaceStore:
                                    (expected + 1, json_text(limits), datetime.now(timezone.utc).isoformat(),
                                     actor or "本机发布端", source, uuid4().hex))
             return self._scene_limits(connection, True)
+
+    @staticmethod
+    def _scene_advice(connection, history):
+        query = ("SELECT revision, version_id, entries, published_at, actor, restored_from "
+                 "FROM scene_advice_versions ORDER BY revision DESC")
+        versions = [{"revision": rev, "versionId": uid, "entries": json.loads(entries),
+                     "publishedAt": stamp, "actor": actor, "restoredFrom": source}
+                    for rev, uid, entries, stamp, actor, source in
+                    connection.execute(query if history else query + " LIMIT 1")]
+        versions.append({"revision": 0, "versionId": "default", "entries": [], "publishedAt": None})
+        result = {k: versions[0][k] for k in ("revision", "versionId", "entries", "publishedAt")}
+        if history:
+            result["history"] = versions
+        return result
+
+    def scene_advice(self, *, history=False):
+        with closing(self.connect()) as connection:
+            return self._scene_advice(connection, history)
+
+    @staticmethod
+    def _check_advice(entries, state, limits, unchanged):
+        from dual_path_projection import number, reported
+
+        # Keep a reference to the exact release. Never copy metric values from a client.
+        if not isinstance(entries, list) or len(entries) > 5000:
+            raise InvalidWorkspace("建议并发列表无效")
+        active = {a["releaseId"]: a for a in state.get(governance.FIELD, {}).get("active", [])
+                  if a["kind"] == "fixed"}
+        runs = {r["id"]: r for r in state["results"]}
+        seen = set()
+        for item in entries:
+            if (not isinstance(item, dict) or set(item) != {"scene", "goal", "context", "releaseId", "c", "g"}
+                    or not isinstance(item["scene"], str) or item["scene"] not in SCENE_LOADS
+                    or item["goal"] not in ("fast", "bulk")
+                    or item["context"] not in ("auto", "none", "high", "quarter", "solo")
+                    or not isinstance(item["releaseId"], str)
+                    or type(item["c"]) is not int or not 0 < item["c"] <= 2**53 - 1
+                    or type(item["g"]) is not int or not 0 <= item["g"] <= 2**53 - 1):
+                raise InvalidWorkspace("建议并发字段无效")
+            entry = active.get(item["releaseId"])
+            run = runs.get(entry["runId"]) if entry else None
+            if not run:
+                if item in unchanged:
+                    continue
+                raise WorkspaceConflict("对应基线已失效")
+            try:
+                _, row = governance.run_config(state, run)
+            except governance.KeyErrorDetail as error:
+                raise InvalidWorkspace("缺少冻结配置") from error
+            key = json.loads(entry["key"])
+            slot = (item["scene"], item["goal"], item["context"], json_text(key[2:]),
+                    json_text(key[1][2:5]))
+            if slot in seen:
+                raise InvalidWorkspace("同一场景、目标与配置重复指定")
+            seen.add(slot)
+            if item in unchanged:
+                continue
+            c, g, goal = item["c"], item["g"], item["goal"]
+            values = run.get("values", {})
+            target = {"auto": g, "none": 0, "high": 1, "quarter": c / 4, "solo": c}[item["context"]]
+            report = reported(run.get("raw") or {}, "prefix_num")
+            if (row.get("phase") != "完整PD" or not run.get("valid") or g != target
+                    or tuple(key[1][2:5]) != SCENE_LOADS[item["scene"]]
+                    or number(row.get("concurrency"), "concurrency") != str(c)
+                    or number(values.get("max_concurrency", c), "concurrency") != str(c)
+                    or number(row.get("prefix_num"), "prefix_num") != str(g)
+                    or report["status"] in ("na", "conflict")
+                    or (report["status"] == "known" and report["value"] != str(g))
+                    or not all(governance.is_number(values.get(k)) and values[k] >= 0
+                               for k in ("ttft_p90", "tpot_p90", "output_tps"))
+                    or values["ttft_p90"] > limits[goal + "F"] * 1000
+                    or values["tpot_p90"] > limits[goal + "P"]):
+                raise InvalidWorkspace("该档位与实测条件或公网门限不符")
+
+    def publish_scene_advice(self, request, *, actor=None):
+        base = {"revision", "versionId", "workspaceRevision", "limitVersionId"}
+        if (set(request) not in (base | {"entries"}, base | {"restoreFrom", "restoreVersionId"})
+                or type(request["revision"]) is not int or type(request["workspaceRevision"]) is not int):
+            raise InvalidWorkspace("建议并发请求无效")
+        with closing(self.connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = self._scene_advice(connection, False)
+            limits = self._scene_limits(connection, False)
+            revision, state = self.read(connection)
+            if (request["revision"] != current["revision"] or request["versionId"] != current["versionId"]
+                    or request["workspaceRevision"] != revision or request["limitVersionId"] != limits["versionId"]):
+                raise WorkspaceConflict("建议、门限或基线已更新")
+            source = request.get("restoreFrom")
+            if "restoreFrom" in request:
+                if type(source) is not int or not 0 <= source < current["revision"]:
+                    raise InvalidWorkspace("建议并发历史版本无效")
+                previous = next((v for v in self._scene_advice(connection, True)["history"]
+                                 if v["revision"] == source and v["versionId"] == request["restoreVersionId"]), None)
+                if previous is None:
+                    raise WorkspaceConflict("请重新核对建议并发历史")
+                entries = previous["entries"]
+            else:
+                entries = request["entries"]
+            self._check_advice(entries, state, limits["limits"], current["entries"] if source is None else [])
+            if entries != current["entries"]:
+                connection.execute("INSERT INTO scene_advice_versions "
+                                   "(revision, version_id, entries, published_at, actor, restored_from) "
+                                   "VALUES (?, ?, ?, ?, ?, ?)",
+                                   (current["revision"] + 1, uuid4().hex, json_text(entries),
+                                    datetime.now(timezone.utc).isoformat(), actor or "本机发布端", source))
+            return self._scene_advice(connection, True)
 
     def change_catalog(self, expected, change, *, actor=None):
         if type(expected) is not int or expected < 0:

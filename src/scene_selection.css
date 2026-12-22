@@ -1979,11 +1979,11 @@ select.compact {
 .big .sceneLine[data-scene] {
   cursor: pointer;
 }
-.big .sceneLine:hover td,
-.big .sceneLine:hover .tier3 {
+.big .sceneLine:hover:not(:has(.staticResult:hover)) td,
+.big .sceneLine:hover:not(:has(.staticResult:hover)) .tier3 {
   background: #f0f8fb;
 }
-.big .sceneLine[data-scene]:hover .task,
+.big .sceneLine[data-scene]:hover:not(:has(.staticResult:hover)) .task,
 .big .openCase:hover .ic {
   color: #057f90;
 }
@@ -5592,3 +5592,138 @@ select.compact {
     background: #def4f2;
   }
 }
+
+/* R20 – controls stay inside the matrix's own horizontal scroll area. */
+.contextBar, .contextBar label, .quickLevels, #quickDialog header, #quickDialog footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.contextBar {
+  border-bottom: 1px solid var(--line);
+  padding: 7px 14px;
+  color: var(--muted);
+  gap: 8px 16px;
+}
+.contextBar label:first-child {color: var(--ink); font-weight: 600}
+.contextBar select, .big .contextCell select, .big select.quickControl, #quickDialog select {
+  height: 30px;
+  padding: 2px 5px;
+  color: #006977;
+  background: white;
+  border: 1px solid #bedbe2;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.contextBar select {width: 189px; background: #f3fafb}
+.contextBar button, .big .contextCell button {
+  background: transparent;
+  border: none;
+  padding: 2px 0;
+  color: #007887;
+  font-weight: 600;
+}
+.contextBar [data-quick="publish"] {margin-left: auto}
+.contextBar input {accent-color: #007e8a; width: 15px; height: 15px}
+.matrix table.big col.contextCol {width: 132px}
+.matrix table.big td.contextCell {text-align: center; padding: 5px 3px; cursor: default}
+.matrix table.big .contextSelect {
+  position: relative;
+  display: inline-flex;
+  width: 114px;
+  height: 29px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 7px 0 12px;
+  border: 1px solid #bedbe2;
+  border-radius: 6px;
+  background: #fff;
+  color: #244962;
+}
+.matrix table.big .contextSelect:focus-within {outline: 2px solid #60b4c6}
+.matrix table.big .contextCell select {position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%}
+.matrix table.big .customG .contextSelect {background: #e6f7f7; color: #006978; font-weight: 600}
+.contextBar select, .matrix table.big .bnum select.quickControl, #quickDialog select {
+  appearance: auto;
+  background-image: none;
+}
+.matrix table.big col.lastcol {width: 109px}
+.big .contextCell small, #quickDialog small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 11px;
+  margin-top: 3px;
+}
+.big .contextCell button {font-size: 14px; line-height: 1; padding: 0 2px}
+.matrix table.big .bnum select.quickControl {
+  width: 63px;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+}
+.matrix table.big:not(.supply) col.ncol {width: 78px}
+.matrix table.big .modelSelect {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  white-space: normal;
+  text-align: left;
+  padding: 2px;
+  gap: 3px;
+  background: transparent;
+  border: none;
+}
+.modelSelect span {min-width: 0; overflow-wrap: anywhere}
+.modelSelect .ic {flex-shrink: 0; color: #007b87}
+.matrix table.big .modelSelect:hover {color: #007784; background: #ecf9f9}
+.matrix table.big .staticResult, .matrix table.big .staticResult .openCase {
+  cursor: default;
+  pointer-events: auto;
+}
+.matrix table.big .sceneLine .staticResult {background: #fff}
+.matrix table.big .twin .staticResult {background: #f7fafd}
+.matrix table.big .staticResult .openCase {background: transparent; border: none}
+@media (min-width:731px) {
+  #matrix table.big:not(.condensed5) {min-width: 1260px}
+  #matrix table.big.twins:not(.condensed5) {min-width: 1320px}
+  #matrix table.big.condensed5 {min-width: 995px}
+  #matrix table.big.condensed5.twins {min-width: 1055px}
+}
+#quickDialog {
+  width: min(940px, 94vw);
+  max-height: 85vh;
+  border: none;
+  border-radius: 14px;
+  padding: 20px 24px;
+  color: var(--ink);
+  box-shadow: 0 15px 50px #0c2b4630;
+  background: #fff;
+  overscroll-behavior: contain;
+}
+#quickDialog::backdrop {background: #142c4260; backdrop-filter: blur(2px)}
+#quickDialog header {justify-content: space-between; margin-bottom: 18px}
+#quickDialog h2 {margin: 0; font-size: 19px}
+#quickDialog h3 {font-size: 14px; color: #006d78; margin: 18px 0 10px}
+#quickDialog header button {font-size: 22px; border: none; padding: 0 5px}
+#quickDialog .quickLevels button {min-width: 44px; padding: 6px 10px}
+#quickDialog [aria-pressed="true"] {background: #007d88; color: white}
+.quickScroll {overflow: auto; border: 1px solid var(--line); border-radius: 8px}
+#quickDialog table {width: 100%; min-width: 690px; border-collapse: collapse}
+#quickDialog th, #quickDialog td {
+  padding: 12px 10px;
+  white-space: nowrap;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+#quickDialog :is(th,td):nth-child(-n+2) {text-align: left}
+#quickDialog th {background: #f2f6fa; color: #38556c; position: static}
+#quickDialog .chosen td {background: #e8f7f7; color: #006975}
+#quickDialog .adviceItem {display: flex; gap: 10px; align-items: center; padding: 12px 5px; border-top: 1px solid var(--line)}
+#quickDialog .adviceItem small {font-size: 13px}
+#quickDialog .adviceItem input {width: 16px; height: 16px; accent-color: #007f89}
+#quickDialog footer {justify-content: flex-end}
+#adviceError {color: #ac302d}

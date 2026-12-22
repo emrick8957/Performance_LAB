@@ -163,9 +163,11 @@ def main():
 if __name__ == "__main__":
     from test_baseline_heatmap import run as test_heatmap
     from test_scene_selection import run as test_scenes
+    from test_scene_advice import run as test_advice
     from test_publish_comparison import run as test_publish_comparison
 
     main()
     test_publish_comparison()
     test_heatmap()
     test_scenes()
+    test_advice()

@@ -269,7 +269,7 @@ function createSceneRules(fixed) {
     return check.rows
       .filter(
         (t) =>
-          cmpLoad(r, t) &&
+          cmpLoad(r, t) && contextMatches(s, t) &&
           setup(t) === setup(r) &&
           rateKey(t) === rateKey(r) &&
           (!lockG || t.g === r.g) &&
@@ -688,12 +688,16 @@ function createSceneRules(fixed) {
     );
   }
   const cmpLoad = (s, r) => s.i === r.i && s.o === r.o && s.p === r.p;
+  // Compare G with each measured C before forming series. Unknown G never equals zero.
+  const targetG = (mode, c) => ({ none: 0, high: 1, quarter: c / 4, solo: c })[mode];
+  const contextMatches = (s, r) => !s.contextMode || s.contextMode === 'auto' ||
+    (Number.isSafeInteger(r.g) && r.g === targetG(s.contextMode, r.c));
   function scope(s) {
     const check = facts;
     const env = check.rows.filter(
         (r) => eligible(s, r) && (s.mode === 'ask' || check.issues.get(r) !== '非治理代表')
       ),
-      items = env.filter((r) => cmpLoad(s, r)),
+      items = env.filter((r) => cmpLoad(s, r) && contextMatches(s, r)),
       ask = s.mode === 'ask',
       target = req(s);
     const series = pack(items, (r) => testKey(r, s.mode))
@@ -1017,6 +1021,7 @@ function createSceneRules(fixed) {
 
   return {
     facts,
+    targetG,
     req,
     status,
     topo,

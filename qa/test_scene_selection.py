@@ -164,6 +164,8 @@ def verify_book(page):
     def esc():
         page.keyboard.press("Escape")
 
+    main_table(26)
+    tap("bGoal", "bulk", "#bFilter")
     main_table()
     save("01-按需求选配置")
     tap("scene", "repo", "#matrix .tier3")
@@ -215,7 +217,7 @@ def verify_book(page):
     esc()
     loc("#bSearch").fill("跨文件修复")
     data = download("exportBook", "#boardtools")
-    assert len(data) == 2 and all(len(row) == 14 for row in data) and data[1][2] == "跨文件修复", data
+    assert len(data) == 2 and all(len(row) == 16 for row in data) and data[1][2] == "跨文件修复", data
     assert (
         data[1][5].startswith("80（在线约 400 人")
         and "仅供趋势参考" in data[1][5]
@@ -226,7 +228,7 @@ def verify_book(page):
     tap("bGoal", "both", "#bFilter")
     tap("foldAll")
     data = download("exportBook", "#boardtools")
-    assert len(data) == 27 and all(len(r)==15 for r in data) and data[0][-1]=="初筛结果"
+    assert len(data) == 27 and all(len(r)==17 for r in data) and data[0][-1]=="初筛结果"
     tap("foldAll")
     for width in [1085, 390, 1450]:
         page.set_viewport_size({"width": width, "height": 900})
@@ -516,7 +518,7 @@ def verify_people_restore(page):
         assert saved["fn"]["c"] == 64
         if scene == "repair":
             assert saved["repair"]["c"] == 32 and saved["repair"]["people"] == 159
-            assert loc('#matrix .sceneLine[data-scene="repair"] .bnum').first.inner_text().startswith("32")
+            assert loc('#matrix .sceneLine[data-scene="repair"] .bnum select').first.input_value() == "32"
             assert loc('#boardtools [data-act="exportBook"]').is_enabled()
     original = page.evaluate("k=>localStorage.getItem(k)", key)
     for bad in [None, 0, 16]:
@@ -548,7 +550,11 @@ def verify_summary(page, user):
         assert not loc('#workspace :is([data-gate], #boardRank, #bReserve, [data-scene], [role=dialog])').count()
         actions = loc('#workspace [data-act]').evaluate_all("els=>els.map(e=>e.dataset.act)")
         assert set(actions) == {"exportBook", "fold", "foldAll", "bookMode", "bGoal"}
-        assert loc('#matrix :is(.tier3,.bload,.baction,.noteCell) :is(button,a,[tabindex])').count() == 0
+        assert loc('#matrix :is(.tier3,.bload,.noteCell) :is(button,a,[tabindex])').count() == 0
+        if mode == "supply":
+            assert loc('#matrix .baction :is(button,a,[tabindex],svg)').count() == 0
+        else:
+            assert loc('#matrix .baction [data-quick="compare"]').count() > 0
         for goal in ("fast", "bulk", "both"):
             loc(f'#bFilter [data-id="{goal}"]').click()
             assert loc('#matrix .sceneLine').count() == (26 if goal == "both" else 13)
@@ -562,6 +568,9 @@ def verify_summary(page, user):
         assert loc("#matrix .sceneLine").count() == 2
         for cell in (".tier3", ".bload", ".bnum", ".meas", ".baction"):
             loc("#matrix " + cell).first.click()
+            if loc('#quickDialog[open]').count():
+                assert mode == "ask" and cell == ".baction"
+                page.keyboard.press("Escape")
         loc("#matrix").press("Enter")
         # A stale UI action must not reach a detail/edit handler even when dispatched directly.
         loc("#matrix").evaluate("""matrix => {
@@ -591,7 +600,7 @@ def verify_summary(page, user):
         loc("#bSearch").clear()
     loc('.nav[data-view="overview"]').click()
     loc('.nav[data-view="scenarioSelection"]').click()
-    assert loc('#matrix .sceneLine').count() == 13 and export.is_enabled()
+    assert loc('#matrix .sceneLine').count() == 26 and export.is_enabled()
     assert not loc('#workspace [data-act="scene"]').count()
     print(f"PASS {user}: table-only navigation, both tabs, filters, folded CSV, no details or editing")
 
@@ -622,7 +631,7 @@ def shared_checks(browser, folder, errors):
                 assert page.goto(base + "/?view=scenarioSelection").ok
                 assert page.evaluate("LAB_SHARED.guest") == (user == "guest")
                 assert page.evaluate("LAB_SHARED.sceneSummaryOnly") == summary
-                assert loc("#matrix .sceneLine").count() == 13
+                assert loc("#matrix .sceneLine").count() == 26
                 if summary:
                     verify_summary(page, user)
                     assert not page.evaluate("""() => [localStorage, sessionStorage].some(store=>
@@ -631,7 +640,7 @@ def shared_checks(browser, folder, errors):
                     pref = "performanceLAB.scene.v1.public./"
                     page.evaluate("k=>sessionStorage.setItem(k,'prior-account')", pref)
                     page.reload()
-                    assert loc("#matrix .sceneLine").count() == 13 and not loc("#work").count()
+                    assert loc("#matrix .sceneLine").count() == 26 and not loc("#work").count()
                     assert page.evaluate("k=>sessionStorage.getItem(k)", pref) == "prior-account"
                     continue
                 for action in ["exportBook", "addScene", "taxonomy", "help"]:
@@ -649,7 +658,11 @@ def shared_checks(browser, folder, errors):
                 assert loc('#evidence [data-act="manualChoose"]').count() == 8
                 loc('#evidence [aria-label="将 48 设为建议并发"]').click()
                 loc('#tools [data-act="deskApply"]').click()
-                assert "手动指定" in loc("#matrix").inner_text()
+                assert ("手动指定" in loc("#matrix").inner_text()) == (base == local)
+                if base == public:
+                    assert "本页试算" in loc("#matrix").inner_text()
+                    loc("#matrix .baction").first.click()
+                    assert not loc("#work").is_visible()
                 assert page.evaluate("""() => [localStorage,sessionStorage].map(store=>
                     Object.keys(store).some(k=>k.startsWith('performanceLAB.scene.')))""") == [
                     base == local,
