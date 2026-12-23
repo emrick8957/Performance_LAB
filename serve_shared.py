@@ -12,6 +12,9 @@ from threading import Thread
 from urllib.parse import parse_qs, urlsplit
 
 from baseline_governance import BaselineForbidden
+from ai_scope import AIError
+from team_state import Problem
+from team_gateway import Gateway, exclusive, personal_enabled, problem
 from shared_store import (ForbiddenChange, InvalidWorkspace, WorkspaceConflict,
                           WorkspaceStore, json_text)
 from super_admin import (AdminState, LOGOUT, MANAGEMENT, PREFIX, SESSION, WORKBENCH, mount)
@@ -87,7 +90,7 @@ def navigation_page(dist, mode, normal_url):
     return before + b"<!--lab-shell-->", shells, b"<!--/lab-shell-->" + after
 
 
-def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admin_url=None, remote=False):
+def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admin_url=None, remote=False, gateway=None):
     dist = Path(dist)
     mode = "admin" if admin else "local" if publisher else "public"
     before, shells, after = navigation_page(dist, mode, normal_url)
@@ -105,11 +108,11 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
     guest_parts = navigation_page(dist, "guest", None) if mode == "public" else None
 
     ai = None
-    if publisher and not admin and isinstance(store, WorkspaceStore):
+    if not gateway and publisher and not admin and isinstance(store, WorkspaceStore):
         from ai_service import Service
         ai = Service(store)
 
-    def lab_page(access, query, grant):
+    def lab_page(access, query, grant, principal):
         prefix, variants, suffix = guest_parts if access == "guest" else (before, shells, after)
         if access in {"lab", "guest"}:
             prefix = prefix.replace(b"<body ", b'<body data-scene-summary="true" ', 1)
@@ -132,6 +135,8 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
                      .replace("仅本机回环入口", "公网 HTTPS 管理入口")
                      .replace("本地数据治理", "公网数据治理")
                      .replace('<div class="topright">', '<div class="topright">' + controls, 1))
+        if gateway:
+            prefix, shell = gateway.page(principal, prefix, shell)
         return prefix + shell.encode() + suffix
 
     def redirect(start, target, query):
@@ -139,18 +144,28 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         start("302 Found", [("Location", target + suffix), ("Cache-Control", "no-store"), ("Content-Length", "0")])
         return []
 
-    def app(env, start):
+    def dispatch(env, start):
         method, path = env["REQUEST_METHOD"], env.get("PATH_INFO", "/")
         host = env.get("HTTP_HOST", "")
         grant = env.get("lab.super_admin") if remote else None
         if (remote and grant is None) or (not remote and (admin or publisher) and not local_host(host)):
             return reply(start, "403 Forbidden", {"error": "管理入口仅限本机"}, method)
         access = env.get("HTTP_X_PERFORMANCE_LAB_ACCESS") if mode == "public" else None
+        p = None
+        if gateway and path != "/healthz":
+            p, authorized = gateway.principal(env, grant, admin)
+            result = gateway.route(env, start, p, authorized, body_json)
+            if result is not None:
+                return result
+            if mode == "public":
+                access = "lab" if p["role"] == "engineer" else "guest"
+        if gateway and mode == "public" and path == "/admin.html":
+            return reply(start, "404 Not Found", {"error": "地址不存在。"}, method)
         if access == "guest" and (method not in {"GET", "HEAD"} or path not in {
                 "/", "/index.html", "/api/workspace", "/api/scene-limits", "/api/scene-advice"}):
             return reply(start, "403 Forbidden", {"error": "游客账号仅可浏览"}, method)
         if method in {"GET", "HEAD"} and path in pages:
-            return reply(start, "200 OK", lab_page(access, env.get("QUERY_STRING", ""), grant), method,
+            return reply(start, "200 OK", lab_page(access, env.get("QUERY_STRING", ""), grant, p), method,
                          "text/html; charset=utf-8", referrer_policy="same-origin" if grant else "no-referrer")
         if method in {"GET", "HEAD"}:
             if admin and path == "/index.html" and normal_url:
@@ -178,7 +193,14 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             if path == "/api/scene-limits" and method in {"GET", "HEAD"}:
                 return reply(start, "200 OK", store.scene_limits(history=publisher), method)
             if path == "/api/workspace" and method in {"GET", "HEAD"}:
-                return reply(start, "200 OK", store.get(admin, publisher=publisher, comparison=method == "GET"), method)
+                if gateway:
+                    with gateway.state.lock:
+                        if not authorized():
+                            raise Problem("会话已过期。",401)
+                        state = gateway.work.read(p,admin=admin,publisher=publisher,comparison=method=="GET")
+                else:
+                    state = store.get(admin, publisher=publisher, comparison=method=="GET")
+                return reply(start,"200 OK",state,method)
             if method != ("PUT" if path == "/api/workspace" else "POST"):
                 return reply(start, "405 Method Not Allowed", {"error": "该接口不支持此请求方法"}, method)
             origin = env.get("HTTP_ORIGIN")
@@ -190,31 +212,50 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             restore = path == "/api/workspace" and request.get("restore", False)
             if type(restore) is not bool:
                 raise InvalidWorkspace("恢复标志无效")
+            if gateway and (not grant or (path == "/api/workspace" and not (admin and restore))):
+                raise Problem("已启用个人账号。请刷新并按操作提交。",403)
             recent = path != "/api/baselines" or request.get("action") != "preview"
             operation = {"/api/config-catalog": "catalog.change", "/api/backup": "workspace.backup",
                          "/api/scene-advice": "advice.rollback" if "restoreFrom" in request else "advice.publish",
                          "/api/scene-limits": "scene.rollback" if "restoreFrom" in request else "scene.publish",
                          "/api/baselines": "baseline.commit" if recent else "baseline.preview"}.get(
                              path, "workspace.restore" if restore else "workspace.save")
+            action = "restore" if restore else "baseline" if path=="/api/baselines" else path.removeprefix("/api/")
             if grant and not grant.begin(operation, revision, recent=recent):
+                if gateway:
+                    gateway.work.govern(p,action,request,lambda:None,verified=False)
                 payload = workspace_problem("STEP_UP_REQUIRED", "本次操作需要重新验证身份。", "请打开“身份复核”，完成验证后重试。")
                 payload["requestId"] = grant.request_id
                 return reply(start, "403 Forbidden", payload, method)
             actor = grant.actor if grant else None
-            if remote_backup:
-                saved = store.get(admin=True)
-            elif path == "/api/scene-advice":
-                saved = store.publish_scene_advice(request, actor=actor)
-            elif path == "/api/scene-limits":
-                saved = store.publish_scene_limits(request, actor=actor)
-            elif path == "/api/config-catalog":
-                saved = store.change_catalog(revision, request, actor=actor)
-            elif path == "/api/baselines":
-                saved = store.baseline(request, admin=admin, publisher=publisher, actor=actor)
+
+            def before_restore(previous_revision, previous):
+                grant.preserve_workspace(previous_revision, previous)
+                # Only after authorization, validation and backup. Revoke before committing any new evidence.
+                if gateway:
+                    gateway.state.advance_restore()
+
+            def perform():
+                if remote_backup:
+                    return store.get(admin=True)
+                if path == "/api/scene-advice":
+                    return store.publish_scene_advice(request, actor=actor)
+                if path == "/api/scene-limits":
+                    return store.publish_scene_limits(request, actor=actor)
+                if path == "/api/config-catalog":
+                    return store.change_catalog(revision, request, actor=actor)
+                if path == "/api/baselines":
+                    return store.baseline(request, admin=admin, publisher=publisher, actor=actor)
+                return store.save(revision, request.get("workspace"), admin, publisher=publisher,
+                                  restore=restore, bindings=request.get("bindings"), actor=actor,
+                                  before_restore=before_restore if grant else None)
+            if gateway:
+                with gateway.state.lock:
+                    if not authorized():
+                        raise Problem("会话已过期。",401)
+                    saved = gateway.work.govern(p,action,request,perform,verified=not recent or p["verified"])
             else:
-                saved = store.save(revision, request.get("workspace"), admin, publisher=publisher,
-                                   restore=restore, bindings=request.get("bindings"), actor=actor,
-                                   before_restore=grant.preserve_workspace if grant else None)
+                saved = perform()
             return reply(start, "200 OK", saved, method)
         except WorkspaceConflict:
             return reply(start, "409 Conflict", workspace_problem(
@@ -243,10 +284,37 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             return reply(start, "503 Service Unavailable", workspace_problem(
                 "SERVICE_ERROR", "暂时无法确认操作结果。", "请先核对最新记录，避免重复提交。"), method)
 
+    def app(env,start):
+        try:
+            return dispatch(env,start)
+        except (Problem, AIError) as exc:
+            return problem(start,exc)
+        except WorkspaceConflict:
+            return problem(start,Problem("工作区已更新，请重新核对。",409,"REVISION_STALE"))
+        except (ForbiddenChange,BaselineForbidden):
+            return problem(start,Problem("当前角色无此权限。",403,"ACCESS_DENIED"))
+        except (InvalidWorkspace, TypeError, KeyError, ValueError, OverflowError, RecursionError, IndexError, AttributeError):
+            if not gateway:
+                raise
+            return problem(start,Problem("数据无效，请重新核对。"))
+        except (OSError,sqlite3.Error,RuntimeError):
+            if not gateway:
+                raise
+            return problem(start,Problem("服务暂不可用，操作未确认，请核对后再试。",503))
     return app
 
 
-def serve(store, dist, editor_port, admin_port, catalog_port, super_admin_origin=None):
+def named_site(store, dist, origin, *, create=False, transport=None):
+    auth = AdminState(store.path.parent / "super-admin")
+    gateway = Gateway(store,auth,origin,create=create,transport=transport)
+    gateway.work.bind_package(dist)
+    public = gateway.mount(make_app(store,dist,gateway=gateway),body_json)
+    workbench = make_app(store,dist,publisher=True,admin_url=MANAGEMENT,remote=True,gateway=gateway)
+    management = make_app(store,dist,admin=True,normal_url=WORKBENCH,remote=True,gateway=gateway)
+    return mount(public,workbench,management,auth,origin),gateway
+
+
+def serve(store, dist, editor_port, admin_port, catalog_port, super_admin_origin=None, personal=False):
     from waitress import create_server
 
     normal_url = f"http://127.0.0.1:{admin_port}/index.html"
@@ -258,20 +326,45 @@ def serve(store, dist, editor_port, admin_port, catalog_port, super_admin_origin
             listeners.callback(server.close)
             return server
 
-        public_app = make_app(store, dist)
-        if super_admin_origin:
+        listeners.enter_context(exclusive(store))
+        converted = personal_enabled(store)
+        named = personal or converted
+        if named:
+            if not super_admin_origin:
+                raise ValueError("已启用个人账号，必须配置 HTTPS 管理入口。")
+            if not converted:
+                # Verify the rescue identity and package before modifying even the sidecar.
+                AdminState(store.path.parent / "super-admin").configured(super_admin_origin)
+                for mode in ("public", "guest", "local", "admin"):
+                    navigation_page(Path(dist), mode, None)
+                archive = store.path.with_name(store.path.name + ".pre-personal-" + uuid4().hex + ".sqlite")
+                store.backup(archive)
+                print(f"Verified pre-conversion backup {archive}", flush=True)
+            public_app, gateway = named_site(store, dist, super_admin_origin, create=personal)
+        else:
+            public_app = make_app(store, dist)
+        if super_admin_origin and not named:
             auth = AdminState(store.path.parent / "super-admin")
             remote_workbench = make_app(store, dist, publisher=True, admin_url=MANAGEMENT, remote=True)
             remote_management = make_app(store, dist, admin=True, normal_url=WORKBENCH, remote=True)
             public_app = mount(public_app, remote_workbench, remote_management, auth, super_admin_origin)
         editor = listener(public_app, editor_port, 4)
-        publisher = listener(make_app(store, dist, publisher=True, admin_url=admin_url), admin_port, 2)
-        admin = listener(make_app(store, dist, admin=True, normal_url=normal_url), catalog_port, 2)
+        def personal_only(env,start):
+            if env.get("PATH_INFO")=="/healthz":
+                return reply(start,"200 OK",{"status":"ok","personal":True})
+            if env.get("PATH_INFO","").startswith(("/ops/", "/api/ops/")):
+                return reply(start,"404 Not Found",{"error":"地址不存在。"})
+            return reply(start,"403 Forbidden",{"error":"当前库已启用个人账号，请使用 HTTPS 管理入口。"})
+        publisher = listener(personal_only if named else make_app(store, dist, publisher=True, admin_url=admin_url), admin_port, 2)
+        admin = listener(personal_only if named else make_app(store, dist, admin=True, normal_url=normal_url), catalog_port, 2)
         for name, server in (("publisher", publisher), ("admin", admin)):
             Thread(target=server.run, name=f"lab-local-{name}", daemon=True).start()
         print(f"Workbench upstream http://127.0.0.1:{editor_port}/", flush=True)
-        print(f"Local workbench {normal_url}", flush=True)
-        print(f"Local administration {admin_url}", flush=True)
+        if named:
+            print(f"Members {super_admin_origin}/member/login", flush=True)
+        else:
+            print(f"Local workbench {normal_url}", flush=True)
+            print(f"Local administration {admin_url}", flush=True)
         editor.run()
 
 def print_summary(store):
@@ -297,6 +390,7 @@ def main():
     run = commands.add_parser("serve", help="Start the loopback workbench and admin listeners")
     run.add_argument("--dist", type=Path, default=ROOT / "dist")
     run.add_argument("--super-admin-origin", help="Dedicated administrator route on this HTTPS origin")
+    run.add_argument("--personal", action="store_true", help="Enable named accounts for this database (sticky, requires HTTPS)")
     run.add_argument("--editor-port", type=int, default=8766)
     run.add_argument("--admin-port", type=int, default=8767, help="Existing local workbench port")
     run.add_argument("--catalog-port", type=int, default=8768, help="Dedicated loopback administration port")
@@ -316,8 +410,8 @@ def main():
             ports = (args.editor_port, args.admin_port, args.catalog_port)
             if len(set(ports)) != 3 or any(not 1 <= port <= 65535 for port in ports):
                 parser.error("The shared editor, local workbench and administrator require separate valid ports.")
-            serve(store, args.dist, *ports, super_admin_origin=args.super_admin_origin)
-    except (OSError, ValueError, WorkspaceConflict, sqlite3.Error) as error:
+            serve(store, args.dist, *ports, super_admin_origin=args.super_admin_origin, personal=args.personal)
+    except (OSError, ValueError, RuntimeError, WorkspaceConflict, sqlite3.Error) as error:
         parser.exit(1, f"{error}\n")
 
 

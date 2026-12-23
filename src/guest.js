@@ -15,6 +15,14 @@ if (LAB_SHARED.guest) {
   const controls = 'button,input,select,textarea,a[href]';
 
   function keepReadingControl(element) {
+    if (LAB_SHARED.named) {
+      if (element.closest('[data-team-ui],.ai-zone,.ai-drawer,.ai-panel,[data-ai-ui]') ||
+          element.matches('.ai-check,[data-ai],[data-ai-pick],[data-team-audit],[data-rev105="history"],[data-rev105="show-rev"]')) return true;
+      if (element.matches('.side [data-view="design"]') && window.LAB_TEAM?.role==='analyst') {
+        element.disabled=true;
+        return true;
+      }
+    }
     const {view} = element.dataset;
     if (view) return views.has(view);
     if (element.matches('[data-heat-open]')) return true;

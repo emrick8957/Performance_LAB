@@ -22,6 +22,14 @@ $db = (Resolve-Path -LiteralPath (Join-Path $private 'workspace.sqlite')).Path
 $python = (Resolve-Path -LiteralPath (Join-Path $root 'runtime\python\python.exe')).Path
 $caddy = (Resolve-Path -LiteralPath (Join-Path $root 'runtime\caddy.exe')).Path
 $serve = Join-Path $app 'serve_shared.py'
+$personal = Test-Path -LiteralPath "$db.team-private" -PathType Container
+if ($personal) {
+    foreach ($tree in @($app, $source)) {
+        foreach ($part in @('team_gateway.py','team_state.py','team_ai.py','team_work.py','team_login.html')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $tree $part) -PathType Leaf)) { throw 'A converted database requires a team-aware release and rollback target.' }
+        }
+    }
+}
 $caddyConfig = Join-Path $app 'deploy\Caddyfile'
 $hashPath = Join-Path $private 'caddy-bcrypt.txt'
 $recordPath = Join-Path $private '运行状态.json'
@@ -61,7 +69,7 @@ $files = @('serve_shared.py','shared_store.py','requirements-shared.txt','dist\i
            $launcherFile,'deploy\Caddyfile')
 $catalogFiles = @('config_catalog.py', 'src\config_catalog_seed.json')
 $baselineFiles = @('baseline_governance.py', 'baseline_key.py', 'dual_path_projection.py')
-$optionalFiles = $baselineFiles + @('ai_scope.py','ai_provider.py','ai_service.py','build-support\nav-shell.json', 'super_admin.py')
+$optionalFiles = $baselineFiles + @('ai_scope.py','ai_provider.py','ai_service.py','team_state.py','team_gateway.py','team_work.py','team_ai.py','team_login.html','build-support\nav-shell.json', 'super_admin.py')
 $opsFiles = @('dist\analysis.html','dist\analysis-guest.html','dist\operations-admin.html') +
     @('__init__.py','access.py','backup.py','engine.py','governance.py','http.py','import_worker.py','kernel.js','presence.py','presence_worker.py','presentation.py','process.py','runtime.py','service.py','store.py','worker.cjs','migrate_workspace.py') |
     ForEach-Object {if ($_ -like 'dist\*') {$_} else {'operations\'+$_}}
@@ -264,7 +272,9 @@ function Get-LabHomeHash([string] $Directory, [switch] $Rollback) {
     $manifest = Join-Path $Directory 'build-support\nav-shell.json'
     $hashes = (Get-Content -Raw -Encoding UTF8 -LiteralPath $manifest | ConvertFrom-Json).public
     # Before V1.1.37 lab received the ordinary public homepage.
-    if ($Rollback -and $null -eq $hashes.PSObject.Properties['lab']) {
+    if ($personal) {
+        $expected = $hashes.personal
+    } elseif ($Rollback -and $null -eq $hashes.PSObject.Properties['lab']) {
         $expected = $hashes.public
     } else {
         $expected = $hashes.lab
@@ -327,7 +337,7 @@ if ($rollbackRoot -ne $previous) {
     }
     "兼容回退包已核验 $rollbackCommit $rollbackRoot"
 }
-$originalWorkspace = if ($oldApi) {
+$originalWorkspace = if ($oldApi -and -not $personal) {
     Invoke-RestMethod -Uri "http://127.0.0.1:$oldAdminPort/api/workspace" -NoProxy -TimeoutSec 8
 }
 
@@ -442,7 +452,18 @@ function Test-Release([string] $Address, $live, [bool] $hasCatalog, [switch] $Ro
     $manifest = Join-Path $app 'build-support\nav-shell.json'
     if (-not $Rollback -or (Test-Path -LiteralPath $manifest -PathType Leaf)) {
         $expectedHash = Get-LabHomeHash $app -Rollback:$Rollback
-        $actualHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($editor.RawContentStream.ToArray()))
+        $bytes = $editor.RawContentStream.ToArray()
+        if ($personal) {
+            if (-not $live.Personal -or -not $live.SuperAdmin) { throw 'Personal identity gateway is missing.' }
+            $login = Invoke-WebRequest -Uri "$Address/member/login" -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
+            $protected = Invoke-WebRequest -Uri "$Address/member/api/workspace" -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 8
+            if ($login.StatusCode -ne 200 -or $protected.StatusCode -ne 401) { throw 'Personal routing failed.' }
+            $dynamic = [regex]'<body data-team="[^"]+" data-lab-api="" data-lab-csrf="[a-z0-9.]+" '
+            $page = [Text.Encoding]::UTF8.GetString($bytes)
+            if ($dynamic.Matches($page).Count -ne 1) { throw 'Shared identity metadata is missing.' }
+            $bytes = [Text.Encoding]::UTF8.GetBytes($dynamic.Replace($page, '<body ', 1))
+        }
+        $actualHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
         $matchesBuild = $actualHash -ieq $expectedHash
     } else {
         # A rollback may start a version predating role-specific shells.
@@ -450,7 +471,8 @@ function Test-Release([string] $Address, $live, [bool] $hasCatalog, [switch] $Ro
         $expectedPage = ([regex]'<body>').Replace([IO.File]::ReadAllText((Join-Path $app 'dist\index.html')), $body, 1)
         $matchesBuild = $editor.Content -ceq $expectedPage
     }
-    if ($editor.StatusCode -ne 200 -or -not $matchesBuild -or $denied.StatusCode -ne 404 -or $local.StatusCode -ne 200) {
+    $expectedLocal = if ($personal) { 403 } else { 200 }
+    if ($editor.StatusCode -ne 200 -or -not $matchesBuild -or $denied.StatusCode -ne 404 -or $local.StatusCode -ne $expectedLocal) {
         throw 'Workbench build or admin routing verification failed.'
     }
     $after = (& $python -X utf8 $serve --db $db status) | ConvertFrom-Json

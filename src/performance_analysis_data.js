@@ -1,7 +1,7 @@
 // Build one role-scoped in-memory projection. Never send the profile or original import to the UI.
 function paCapabilities() {
   const trusted=!LC_ADMIN && !LAB_SHARED.publicEntry && !LAB_SHARED.guest;
-  return {trajectory:trusted, export:trusted, plans:trusted};
+  return {trajectory:trusted, export:trusted||(!LC_ADMIN&&globalThis.LAB_TEAM?.role==='engineer'), plans:trusted};
 }
 function paFrozenTargets(snapshot,row) {
   if (PerformanceAnalysis.unknown(snapshot?.standardVersion) || !row) return [];

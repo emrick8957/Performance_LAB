@@ -20,6 +20,7 @@ SOURCE_FILES = {
     'src/performance_analysis_table.js', 'src/performance_analysis_charts.js', 'src/performance_analysis_intervals.js',
     'src/performance_analysis.css', 'src/performance_analysis_events.js', 'src/performance_analysis_core.js', 'src/performance_analysis_data.js', 'src/performance_analysis.js',
     'src/baseline_key.js', 'src/baseline_governance.js', 'src/dual_path_compare.js',
+    'src/team_ui.js', 'src/team_ui.css', 'src/team_ai.js', 'src/team_ai.css', 'src/team_work.js', 'src/team_work.css',
     'src/guest.js', 'src/bootstrap.js', 'src/ai_analysis.js', 'src/ai_analysis.css',
     'src/styles.css', 'src/core.js', 'src/workflow.js', 'src/draft_updates.js', 'src/model_baseline.js',
     'src/config_catalog.js', 'src/config_catalog_seed.json', 'src/scan.js', 'src/lifecycle.js', 'src/ui104.js', 'src/revision105.js',
@@ -58,14 +59,14 @@ def navigation(catalog, role, view=None, normal_url="index.html"):
     if not crumb:
         raise ValueError(f"Unknown initial view: {view}")
     brand, actions = (ROOT / "src/navigation_shell.html").read_text(encoding="utf8").splitlines()
-    footer = '<strong>V1.2.0</strong>'
+    footer = '<strong>V1.2.1</strong>'
     if admin:
         brand = '<div class="brand"><div class="mark">A</div><div><b>Performance LAB Admin</b><small>本地数据治理</small></div></div>'
         shared = role == "admin"
         hint = "仅本机回环入口" if shared else "仅本地前端隔离，未实现身份认证"
         title = "本机管理员控制台" if shared else "本地管理员入口（未鉴权）"
         link = f'<a class="entry107" href="{escape(normal_url)}">'
-        footer = f'V1.2.0 · 管理员控制台<br>{hint}<br>{link}返回正常工作台 ↗</a>'
+        footer = f'V1.2.1 · 管理员控制台<br>{hint}<br>{link}返回正常工作台 ↗</a>'
         actions = f'<span>{title}</span>{link}正常工作台 ↗</a>'
     elif role == "public":
         actions = ""
@@ -86,6 +87,12 @@ def shared_shells(catalog, template, outputs):
                  if role != "guest" or key != "design"]
         shells = {key: navigation(catalog, role, key) for key in views}
         manifest["shells"][role] = shells
+        if role == "guest":
+            # Dynamic team identity/CSRF attributes are removed by the release verifier.
+            shell = shells["overview"].replace("<span>游客 · 只读</span>", "")
+            page = template.replace(b"@@SHELL@@", shell.encode(), 1)
+            body = b'<body data-scene-summary="true" data-shared-lab="public" data-guest="true">'
+            manifest["public"]["personal"] = hashlib.sha256(page.replace(b"<body>", body, 1)).hexdigest()
         if role == "public":
             page = template.replace(b"@@SHELL@@", shells["overview"].encode(), 1)
             # Both accounts use the same navigation, but serve_shared marks the lab body.

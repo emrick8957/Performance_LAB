@@ -345,7 +345,25 @@ def analysis_view(intent, rows, refs):
     )
 
 
-def build_scope(store, intent):
+class ScopeIndex:
+    """Server-only publication index, shared by history rows in one read transaction."""
+
+    def __init__(self, store):
+        # Governance keys are stripped from the browser projection. Use them only to
+        # verify the same active releases and frozen fields visible in the workbench.
+        snap = store.get(publisher=True)
+        self.revision, self.state = snap["revision"], snap["workspace"]
+        records = projection(self.state, config_fingerprint)["records"]
+        self.active = {p["runId"]: p for p in records}
+        self.runs = {r["id"]: r for r in self.state["results"]}
+        require(
+            len(self.active) == len(records) and len(self.runs) == len(self.state["results"]),
+            "存在身份不唯一的记录。未外发。",
+            409,
+        )
+
+
+def build_scope(store, intent, *, index=None):
     require(isinstance(intent, dict))
     entry = intent.get("entry")
     require(entry in ("history", "compare", "heatmap", "performanceAnalysis"))
@@ -355,14 +373,12 @@ def build_scope(store, intent):
         "请勾选有效且不重复的记录。",
     )
     require(len(ids) <= 500, "一次最多分析 500 条，请缩小范围。")
-    snap = store.get(publisher=True)
-    rev, state = snap["revision"], snap["workspace"]
+    index = index or ScopeIndex(store)
+    rev, state = index.revision, index.state
     require(intent.get("revision") == rev, "工作区已变化，请刷新页面重新确认。", 409)
-    records = projection(state, config_fingerprint)["records"]
-    active = {p["runId"]: p for p in records}
-    runs = {r["id"]: r for r in state["results"]}
+    active, runs = index.active, index.runs
     require(
-        len(active) == len(records) and all(k in active and k in runs for k in ids),
+        all(k in active and k in runs for k in ids),
         "存在未发布、已撤回或身份不唯一的记录。未外发。",
         409,
     )

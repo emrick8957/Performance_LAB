@@ -268,6 +268,12 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                     limit = 300 if script == "test_baseline_browser.py" else 160
                     run_command([interpreter, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, path],
                                 log, cwd=tree, env=test_env, timeout=limit)
+            if (tree / "team_gateway.py").is_file():
+                for script, flags in (("test_team_startup.py", []), ("test_team_gateway.py", []),
+                                      ("test_team_ai.py", []), ("test_team_ai_ui.py", ["--bundle"]),
+                                      ("test_team_work.py", []), ("test_team_work.py", ["--browser"])):
+                    run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree,
+                                 tree / "qa" / script, *flags], log, cwd=tree, env=env, timeout=300)
             test_workload_release(interpreter, tree, env, log)
             if has_pa:
                 for script in ("test_pa_projection.py", "test_pa_browser.py"):

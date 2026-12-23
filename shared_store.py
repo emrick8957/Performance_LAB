@@ -1,6 +1,7 @@
 """SQLite storage for the single-operator shared Performance LAB workspace."""
 from collections import Counter, defaultdict
-from contextlib import closing
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -1030,6 +1031,7 @@ def check_editor_imports(before, after):
 class WorkspaceStore:
     def __init__(self, path):
         self.path = Path(path)
+        self._command = ContextVar("workspace_command", default=None)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self.connect()) as connection, connection:
             connection.executescript("""
@@ -1084,7 +1086,34 @@ class WorkspaceStore:
                                "ON scene_limit_versions(version_id)")
             meta = {key: value for key, value in empty_workspace().items()
                     if key not in {"suites", "results", "imports"}}
-            connection.execute("INSERT OR IGNORE INTO workspace_meta VALUES (1, 0, ?)", (json_text(meta),))
+            if not connection.execute("SELECT 1 FROM workspace_meta WHERE singleton=1").fetchone():
+                connection.execute("INSERT INTO workspace_meta VALUES (1, 0, ?)", (json_text(meta),))
+
+    @contextmanager
+    def named_command(self):
+        """Keep the validated command, schema-6 mutation and receipt in one transaction."""
+        with closing(self.connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.create_function("lab_team_command", 0, lambda: 1)
+            token = self._command.set(connection)
+            try:
+                yield connection
+            finally:
+                self._command.reset(token)
+
+    @contextmanager
+    def _transaction(self, writing=True):
+        connection = self._command.get()
+        if connection is not None:
+            yield connection
+            return
+        with closing(self.connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE" if writing else "BEGIN")
+            if writing and connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_identity'"
+            ).fetchone():
+                raise ForbiddenChange("工作区已启用个人账号，原保存入口只读")
+            yield connection
 
     def connect(self):
         connection = sqlite3.connect(self.path, timeout=8)
@@ -1159,8 +1188,7 @@ class WorkspaceStore:
         if not isinstance(submitted, dict):
             raise InvalidWorkspace("工作区格式无效")
         proposed = {} if bindings is None else bindings
-        with closing(self.connect()) as connection, connection:
-            connection.execute("BEGIN IMMEDIATE")
+        with self._transaction() as connection:
             revision, previous = self.read(connection)
             current = snapshot(revision, previous, admin, publisher)["workspace"]
             protected = {"configCatalog", "configCatalogBindings", governance.FIELD}
@@ -1203,6 +1231,9 @@ class WorkspaceStore:
                 index = workload_case_index(directory)
                 for suite in submitted["suites"]:
                     prior = before.get(suite["id"])
+                    if (not prior and admin and self._command.get() is not None and suite.get("reconstructed")):
+                        # Built only from verified package evidence, with unknown execution controls.
+                        continue
                     if not prior and restored.get(suite["id"]) == suite:
                         continue
                     if prior and all(suite.get(k) == prior.get(k) for k in ("profile","rows","route","standard","version")):
@@ -1231,7 +1262,7 @@ class WorkspaceStore:
                 state = {**previous, **{key: submitted[key] for key in ("seq", "suites", "results")},
                          "imports": submitted.get("imports", [])}
                 updated = [key for key in ("suites", "results", "imports") if state[key] != previous[key]]
-                if updated:
+                if updated and self._command.get() is None:
                     event = {"id": f"SHARED-{uuid4().hex}", "at": datetime.now(timezone.utc).isoformat(),
                              "actor": "单人共享入口", "action": "共享工作区保存", "ids": updated, "reason": ""}
                     state["audit"] = [*previous.get("audit", []), event]
@@ -1295,8 +1326,7 @@ class WorkspaceStore:
             raise InvalidWorkspace("基线操作类型无效")
         actor = actor or ("本机管理员" if admin else "本机发布端")
         try:
-            with closing(self.connect()) as connection, connection:
-                connection.execute("BEGIN IMMEDIATE" if action == "commit" else "BEGIN")
+            with self._transaction(action == "commit") as connection:
                 revision, previous = self.read(connection)
                 if action == "preview":
                     return {"revision": revision, **governance.plan(previous, request, admin=admin)}
@@ -1337,8 +1367,7 @@ class WorkspaceStore:
         expected = request.get("revision")
         if type(expected) is not int or expected < 0:
             raise InvalidWorkspace("选型门限版本无效")
-        with closing(self.connect()) as connection, connection:
-            connection.execute("BEGIN IMMEDIATE")
+        with self._transaction() as connection:
             current = self._scene_limits(connection, False)
             if expected != current["revision"] or request.get("versionId") != current["versionId"]:
                 raise WorkspaceConflict("公网门限已更新")
@@ -1445,8 +1474,7 @@ class WorkspaceStore:
         if (set(request) not in (base | {"entries"}, base | {"restoreFrom", "restoreVersionId"})
                 or type(request["revision"]) is not int or type(request["workspaceRevision"]) is not int):
             raise InvalidWorkspace("建议并发请求无效")
-        with closing(self.connect()) as connection, connection:
-            connection.execute("BEGIN IMMEDIATE")
+        with self._transaction() as connection:
             current = self._scene_advice(connection, False)
             limits = self._scene_limits(connection, False)
             revision, state = self.read(connection)
@@ -1476,8 +1504,7 @@ class WorkspaceStore:
     def change_catalog(self, expected, change, *, actor=None):
         if type(expected) is not int or expected < 0:
             raise InvalidWorkspace("工作区修订号无效")
-        with closing(self.connect()) as connection, connection:
-            connection.execute("BEGIN IMMEDIATE")
+        with self._transaction() as connection:
             revision, previous = self.read(connection)
             if expected != revision:
                 raise WorkspaceConflict("工作区已更新，请刷新目录后重试")

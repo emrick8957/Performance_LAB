@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>个人登录 · Performance LAB</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6fa;color:#16374a;font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif;display:grid;min-height:100vh;place-items:center;padding:20px}
+main{max-width:442px;width:100%}article{margin-top:22px;background:white;border:1px solid #dae5eb;border-radius:16px;padding:28px;box-shadow:0 8px 36px #1939510a}header{display:flex;align-items:center;gap:12px;font-size:22px;font-weight:600}svg{background:#07878f;border-radius:10px;padding:7px}h1{font-size:22px;margin:0}
+label{display:block;font-size:14px;margin-top:16px;font-weight:600}input,button{display:block;font:inherit;width:100%;border-radius:7px;padding:10px 12px}input{border:1px solid #c6d4db;margin-top:5px;background:#fcfdff}input:focus{outline:2px solid #18838e}button{background:#007c83;color:#fff;border:none;margin:20px 0 6px;cursor:pointer;font-weight:600}button:disabled{opacity:.5}p{margin:8px 0;color:#526a7d;font-size:14px}nav{display:flex;gap:16px;margin-top:17px;justify-content:space-between}a{color:#006e7b;text-decoration:none;font-size:14px}a:hover{text-decoration:underline}[hidden]{display:none!important}#error{color:#ac3225}code{display:block;padding:12px;background:#ebf6f5;overflow-wrap:anywhere;user-select:all}footer{font-size:12px;color:#5a7485;text-align:center;margin-top:14px}
+</style></head><body><main>
+<header><svg width="39" height="39" viewBox="0 0 26 26" aria-hidden="true"><path stroke="#fff" stroke-width="2" fill="none" d="M1 14h6L11 3l5 19 4-12 2 4h4"/></svg>Performance LAB</header>
+<article><h1 id="title">个人登录</h1><p id="help"></p>
+<form id="login"><label>登录名<input name="login" autocomplete="username" required maxlength="32" autofocus></label>
+<label hidden>管理员签发的一次性凭证<input name="ticket" autocomplete="one-time-code" maxlength="128" disabled></label>
+<label hidden>本人恢复码<input name="recovery" type="password" autocomplete="off" maxlength="128" disabled></label>
+<label><span id="passwordLabel">密码</span><input name="password" type="password" required autocomplete="current-password" maxlength="192"></label>
+<label hidden>确认新密码<input name="repeat" type="password" autocomplete="new-password" disabled></label>
+<p id="error" role="alert"></p><button id="submit">登录</button></form>
+<div id="save" hidden><p>请单独保存此恢复码，重置密码时需与管理员签发的一次性凭证共同使用。本页只显示一次。</p><code id="secret"></code>
+<label><input id="saved" type="checkbox" style="width:auto;display:inline"> 我已妥善保存恢复码</label><button id="go" disabled>进入工作台</button></div>
+<nav><a href="/member/login">个人登录</a><a href="/member/activate">首次激活</a><a href="/member/recover">重置密码</a></nav></article>
+<footer>个人会话独立保存　·　测试套与结果由团队共享</footer></main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id), form=el('login'), op=location.pathname.split('/').pop();
+const title={activate:'首次激活',recover:'重置密码',login:'个人登录'}[op];
+el('title').textContent=title;
+document.querySelector('nav a[href="'+location.pathname+'"]').hidden=true;
+el('help').textContent=op==='login'?'使用管理员开通的个人账号进入团队工作台。':op==='activate'?'请输入激活凭证，并设置至少 12 位密码。':'请核验两项凭证，设置至少 12 位新密码。';
+if(op!=='login'){
+ for(const k of ['ticket','repeat',...(op==='recover'?['recovery']:[])]){
+  const field=form.elements[k];field.closest('label').hidden=false;field.disabled=false;field.required=true;
+ }
+ el('passwordLabel').textContent='新密码';form.elements.password.autocomplete='new-password';form.elements.password.minLength=12;
+ el('submit').textContent=title+'并登录';
+}
+el('go').onclick=()=>{el('secret').textContent='';location.replace('/member/index.html')};
+el('saved').onchange=()=>el('go').disabled=!el('saved').checked;
+addEventListener('pagehide',()=>{form.reset();el('secret').textContent=''});
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+form.onsubmit=async e=>{
+ e.preventDefault();const data=Object.fromEntries(new FormData(form));
+ if(op!=='login'&&data.repeat!==data.password){el('error').textContent='两次密码输入不一致。';return}
+ delete data.repeat;el('submit').disabled=true;el('error').textContent='';
+ try{
+  const r=await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),cache:'no-store'});
+  const out=await r.json();
+  if(!r.ok){el('error').textContent=out.error||'核验失败。';return}
+  form.reset();
+  if(!out.recovery){location.replace('/member/index.html');return}
+  form.hidden=true;document.querySelector('nav').hidden=true;el('help').hidden=true;
+  el('title').textContent='保存个人恢复码';el('secret').textContent=out.recovery;el('save').hidden=false;
+ }catch{el('error').textContent='服务暂不可用，请核对状态后重试。'}finally{el('submit').disabled=false}
+};
+</script></body></html>

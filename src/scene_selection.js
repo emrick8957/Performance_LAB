@@ -2465,6 +2465,7 @@ const scenarioSelection = (() => {
     }
     function downloadFile(name, content, type, scope = 'detail') {
       if (!mayExport(scope)) return false;
+      if (LAB_SHARED.named && !window.labTeamWork?.allowFile(scope==='book'?'scene.summary':'scene.detail')) return false;
       const anchor = document.createElement('a'),
         url = URL.createObjectURL(new Blob(['\ufeff', content], { type: type + ';charset=utf-8' }));
       anchor.href = url;

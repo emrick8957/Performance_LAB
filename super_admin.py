@@ -334,7 +334,10 @@ def mount(public, workbench, management, state, origin):
 
     def protected(env, start, method, path):
         # Background status checks must not extend a browser's idle session.
-        background = path in (PREFIX + "/api/ai/preferences", PREFIX + "/api/ai/poll")
+        background = ((method in ("GET", "HEAD") and path not in (PREFIX, PREFIX + "/", WORKBENCH, MANAGEMENT))
+                      or env.get("HTTP_X_LAB_PASSIVE") == "1" or path.endswith((
+            "/api/ai/preferences", "/api/ai/poll", "/api/ai/history", "/api/ai/usage",
+            "/api/ai/read", "/api/account/check", "/api/team/ai/state", "/api/team/ai/usage", "/api/team/users/list")))
         session = state.session(session_token(env), touch=not background)
         reading = method in {"GET", "HEAD"}
         same_origin = env.get("HTTP_ORIGIN") == origin and env.get("HTTP_SEC_FETCH_SITE") != "cross-site"

@@ -1359,6 +1359,7 @@ const baselineHeatmap = (() => {
       toast('导出失败');
       return;
     }
+    if (LAB_SHARED.named && !window.labTeamWork?.allowFile('heatmap.' + type)) return;
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     link.download =

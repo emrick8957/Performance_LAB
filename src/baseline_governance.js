@@ -418,7 +418,10 @@ function baselineReviewFields(group,index) {
 
 function baselineOpen(request, alreadyConfirmed = false) {
   try {
-    if (LAB_SHARED.publicEntry) throw Error('正式发布请使用本机工作台');
+    if (LAB_SHARED.publicEntry) {
+      if (LAB_SHARED.named) LAB_SHARED.command('baseline',request);
+      throw Error(LAB_SHARED.named?'仅管理员可以治理基线':'正式发布请使用本机工作台');
+    }
     const preview = LAB_SHARED.mode ? LAB_SHARED.baseline({...request, action:'preview'}) : baselineOfflinePlan(request);
     if (preview.requiresMigration) throw Error('工作区已有旧发布，请由管理员确认存量代表后再发布');
     const withdrawal = ['withdraw','deletepub'].includes(request.operation);

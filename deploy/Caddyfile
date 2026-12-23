@@ -9,7 +9,7 @@
 	route {
 		@adminHTTPS {
 			protocol https
-			path /super-admin /super-admin/*
+			path /super-admin /super-admin/* /member /member/*
 		}
 		reverse_proxy @adminHTTPS 127.0.0.1:{$LAB_EDITOR_PORT:8766} {
 			header_up -Authorization
@@ -17,7 +17,7 @@
 			header_up X-Performance-LAB-Admin-TLS verified
 			header_up X-Performance-LAB-Admin-Client {http.request.remote.host}
 		}
-		@adminPath path /super-admin /super-admin/*
+		@adminPath path /super-admin /super-admin/* /member /member/*
 		respond @adminPath 404
 
 		basic_auth {
@@ -41,6 +41,17 @@
 		@guest expression `{http.auth.user.id} == 'guest'`
 		handle @guest {
 			route {
+				@summary {
+					method POST
+					path /api/work/exports/preview /api/work/exports/issue
+				}
+				reverse_proxy @summary 127.0.0.1:{$LAB_EDITOR_PORT:8766} {
+					header_up -Authorization
+					header_up X-Performance-LAB-Access guest
+					header_up -X-Performance-LAB-Admin-TLS
+					header_up -X-Performance-LAB-Admin-Client
+					header_up -X-Performance-LAB-Team-TLS
+				}
 				@read {
 					method GET HEAD
 					path / /index.html /api/workspace /api/scene-limits /api/scene-advice
@@ -59,6 +70,7 @@
 			header_up -Authorization
 			# Always replace client input with the authenticated account.
 			header_up X-Performance-LAB-Access {http.auth.user.id}
+			header_up X-Performance-LAB-Team-TLS {http.request.scheme}
 			header_up -X-Performance-LAB-Admin-TLS
 			header_up -X-Performance-LAB-Admin-Client
 		}

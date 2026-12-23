@@ -2,8 +2,10 @@
 const LAB_SHARED = (() => {
  const mode=document.body.dataset.sharedLab||'', publicEntry=mode==='public';
  const guest=publicEntry&&document.body.dataset.guest==='true';
- const sceneSummaryOnly=guest||(publicEntry&&document.body.dataset.sceneSummary==='true');
+ const sceneSummaryOnly=guest||(publicEntry&&(!!window.LAB_TEAM||document.body.dataset.sceneSummary==='true'));
  const api=document.body.dataset.labApi||'', csrf=document.body.dataset.labCsrf;
+ const named=!!window.LAB_TEAM||document.body.dataset.team==='true';
+ let memoryDraft=null;
  const drafts=()=>api?sessionStorage:localStorage;
  const draftKey='performance-lab-batch12-draft';
  const keys=['suites','results','imports'];
@@ -11,7 +13,7 @@ const LAB_SHARED = (() => {
  const copy=value=>JSON.parse(JSON.stringify(value));
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  function request(method,payload,path='/api/workspace'){
-  if(guest&&method!=='GET')throw Error('游客账号仅可浏览');
+  if(guest&&method!=='GET'&&!(named&&path.startsWith('/api/work/')))throw Error('游客账号仅可浏览');
   const xhr=new XMLHttpRequest();
   xhr.open(method,api+path,false);
   if(csrf&&method!=='GET')xhr.setRequestHeader('X-LAB-CSRF',csrf);
@@ -24,10 +26,12 @@ const LAB_SHARED = (() => {
    response=JSON.parse(xhr.responseText);
   }catch{throw Object.assign(Error(unknown),{code:reading?'VERIFY_UNAVAILABLE':'SAVE_UNKNOWN'});}
   if(xhr.status!==200){
+   if(named&&xhr.status===401)window.labTeamWork?.expire();
    const fallback=xhr.status===403?'当前账号无权操作，请核对登录身份。':unknown;
    const message=response?.code&&response?.requestId?response.error+'（查询号 '+response.requestId+'）':fallback;
    throw Object.assign(Error(message),{code:response?.code,requestId:response?.requestId});
   }
+  if(path.startsWith('/api/work/'))return response;
   if(path==='/api/scene-limits'||path==='/api/scene-advice'){
    const advice=path==='/api/scene-advice';
    const valid=v=>Number.isSafeInteger(v?.revision)&&v.revision>=0&&
@@ -46,11 +50,27 @@ const LAB_SHARED = (() => {
       (payload?.action==='commit'&&!response.receipt)))throw Object.assign(Error(unknown),{code:reading?'VERIFY_UNAVAILABLE':'SAVE_UNKNOWN'});
   return response;
  }
+ function command(op,data){
+  if(!named)throw Error('当前入口未启用个人账号');
+  const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+  return request('POST',{revision:server.revision,requestId,...data},'/api/work/'+op);
+ }
+ function reconcile(){
+  server=request('GET');
+  const saved=migrate8(localCopy());
+  Object.assign(DB,saved);
+  DB.configCatalogBindings=saved.configCatalogBindings||{};
+  observe(DB);
+  lcStoredRaw=JSON.stringify(DB);
+  updateHistory();
+ }
  function readDraft(){
+  if(named)return memoryDraft?copy(memoryDraft):null;
   try{return JSON.parse(drafts().getItem(draftKey)||'null');}catch{return null;}
  }
  function saveDraft(draft){
   if(guest)return;
+  if(named){memoryDraft=draft?copy(draft):null;return;}
   try{drafts().setItem(draftKey,JSON.stringify(draft??null));}catch{}
  }
  function localCopy(){
@@ -79,6 +99,13 @@ const LAB_SHARED = (() => {
  function observe(state){prepared=copy(state);}
  function save(state){
   if(guest)throw Error('游客账号仅可浏览');
+  if(named){
+   const saved=window.labTeamWork.save(state,prepared);
+   saveDraft(state.draft);
+   if(saved)reconcile();
+   else observe(state);
+   return;
+  }
   const outgoing=copy(publicEntry?server.workspace:state);
   outgoing.seq=state.seq;
   for(const key of keys){
@@ -126,6 +153,7 @@ const LAB_SHARED = (() => {
   }
   server=latest;
   server=request('POST',{...change,revision:server.revision},'/api/config-catalog');
+  if(named)server=request('GET');
   return localCopy();
  }
  function backup(){
@@ -137,10 +165,10 @@ const LAB_SHARED = (() => {
  }
  function baseline(command){
   const reply=request('POST',command,'/api/baselines');
-  if(command.action==='commit'){server=reply;return {...reply,workspace:localCopy()};}
+  if(command.action==='commit'){server=named?request('GET'):reply;return {...reply,workspace:localCopy()};}
   return reply;
  }
- function isLocked(id){return publicEntry&&(server?.lockedSuites||[]).includes(id);}
+ function isLocked(id){return (publicEntry||named)&&(server?.lockedSuites||[]).includes(id);}
  function sceneAdvice(change){
   if(!mode)return null;
   if(change&&mode!=='local')throw Error('仅授权发布工作台可以更新建议并发。');
@@ -151,7 +179,8 @@ const LAB_SHARED = (() => {
   if(change&&mode!=='local')throw Error('仅授权发布工作台可以更新公网门限。');
   return request(change?'POST':'GET',change,'/api/scene-limits');
  }
- return {mode,publicEntry,guest,get sceneSummaryOnly(){return sceneSummaryOnly;},load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,sceneLimits,sceneAdvice,
+ return {mode,publicEntry,guest,named,command,reconcile,
+  actors:id=>server?.workActors?.[id]||{},fingerprint:id=>server?.workFingerprints?.[id],get sceneSummaryOnly(){return sceneSummaryOnly;},load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,sceneLimits,sceneAdvice,
   sceneReference:id=>server?.sceneRefs?.[id],
   revision:()=>server?.revision, comparison:()=>server?.dualPath};
 })();

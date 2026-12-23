@@ -7,7 +7,8 @@ param(
     [string] $Site = 'http://:8080',
     [int] $EditorPort = 8766,
     [int] $AdminPort = 8767,
-    [int] $CatalogPort = 8768
+    [int] $CatalogPort = 8768,
+    [switch] $Personal
 )
 
 $ErrorActionPreference = 'Stop'
@@ -74,6 +75,13 @@ try {
         $apiArgs += ' --super-admin-origin "{0}"' -f $Site
         $superAdminSite = $Site + '/super-admin/'
     }
+    if ($Personal) {
+        if (-not $superAdminSite) { throw 'Personal accounts require a provisioned HTTPS administrator.' }
+        $running = Get-CimInstance Win32_Process -Filter "Name='python.exe' or Name='pythonw.exe'" |
+            Where-Object { $_.CommandLine -and $_.CommandLine.Contains($dbPath, [StringComparison]::OrdinalIgnoreCase) -and $_.CommandLine -match '\sserve(\s|$)' }
+        if ($running) { throw 'Drain and stop the previous workspace process before enabling personal accounts.' }
+        $apiArgs += ' --personal'
+    }
     $api = Start-Process -FilePath $pythonPath -ArgumentList $apiArgs -WorkingDirectory $appRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'api.log') -RedirectStandardError (Join-Path $logs 'api-error.log')
     $ready = $false
     foreach ($attempt in 1..180) {
@@ -91,6 +99,8 @@ try {
     [pscustomobject] @{
         Site = $Site
         SuperAdmin = $superAdminSite
+        Personal = Test-Path -LiteralPath "$dbPath.team-private" -PathType Container
+        Members = if (Test-Path -LiteralPath "$dbPath.team-private" -PathType Container) { $Site + '/member/login' }
         DirectHttpSite = $directSite
         CompatHttpSite = $env:LAB_HTTP_COMPAT_SITE
         Administrator = "http://127.0.0.1:$CatalogPort/admin.html"

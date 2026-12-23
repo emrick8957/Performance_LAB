@@ -15,6 +15,11 @@ import ai_provider as api
 from ai_scope import AIError, build_scope, compact, digest, require
 
 
+# Keep ABI settings local. Another reader can register a different DATA_BLOB
+# class on ctypes.windll when accessing a separate credential vault.
+_dpapi = ctypes.WinDLL("crypt32") if os.name == "nt" else None
+
+
 def protect(data, decrypt=False):
     """Windows CurrentUser DPAPI. No plaintext fallback on unsupported systems."""
 
@@ -23,7 +28,8 @@ def protect(data, decrypt=False):
 
     buf = ctypes.create_string_buffer(data)
     src, dst = Blob(len(data), ctypes.addressof(buf)), Blob()
-    fn = getattr(ctypes.windll.crypt32, "CryptUnprotectData" if decrypt else "CryptProtectData")
+    require(_dpapi is not None, "当前平台不支持 Windows 凭据保护。", 503)
+    fn = getattr(_dpapi, "CryptUnprotectData" if decrypt else "CryptProtectData")
     try:
         require(
             fn(ctypes.byref(src), None, None, None, None, 1, ctypes.byref(dst)),

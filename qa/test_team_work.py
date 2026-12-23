@@ -1,0 +1,952 @@
+"""V1.2.1. Temporary, synthetic local workspaces only. No provider and no live service."""
+
+import json
+import sqlite3
+import sys
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from config_catalog import SEED, item_index
+from shared_store import (
+    ForbiddenChange,
+    InvalidWorkspace,
+    WorkspaceStore,
+    empty_workspace,
+)
+from team_state import Problem, TeamState, event
+from team_work import Work
+
+
+def principal(login, role="engineer", **settings):
+    prefix = "admin:" if role == "admin" else "member:"
+    return {
+        "id": prefix + login,
+        "name": "同名测试",
+        "login": login,
+        "role": role,
+        "ai": False,
+        "export": False,
+        "epoch": 1,
+        "session": uuid4().hex,
+        "control": False,
+        "verified": True,
+        "request_id": uuid4().hex,
+        **settings,
+    }
+
+
+def design(name="合成用例", route="MA_SERVICE", concurrency=32):
+    catalog = item_index(SEED)
+    profile = {
+        "mode": "fixed",
+        "cards": 16,
+        "pcards": 8,
+        "dcards": 8,
+        "p": 1,
+        "d": 1,
+        "context": 1048576,
+        "prefixContract": "prefix_ratio_v1",
+    }
+    columns = {}
+    for key, value in SEED["defaults"].items():
+        row = catalog[value]
+        columns[key] = {
+            k: row[k] for k in ("id", "value", "label", "behavior") if k in row
+        }
+        columns[key]["kind"] = "catalog"
+        profile[key] = row.get("behavior", row["value"])
+    case = {
+        "name": "PL_C03_001",
+        "case_id": "C03",
+        "phase": "完整PD",
+        "input_len": 16384,
+        "output_len": 1024,
+        "prefix_ratio": 0.3,
+        "prefix_num": 1,
+        "prefix_test": True,
+        "enable_think": False,
+        "dataset_type": "prefix_cache",
+        "data_num": 128,
+        "concurrency": concurrency,
+        "request_rate": 0,
+        "dp": 1,
+        "repeat": 2,
+        "seed": 0,
+        "ttft": 5,
+        "tpot": 20,
+        "ref_ttft": 5,
+        "ref_tpot": 20,
+    }
+    return {
+        "name": name,
+        "route": route,
+        "profile": profile,
+        "rows": [case],
+        "standard": "Unified",
+        "standardVersion": "V0.4",
+        "binding": {"catalogRevision": 0, "fields": columns},
+    }
+
+
+class TeamWork(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = WorkspaceStore(Path(tmp.name) / "work.sqlite")
+        self.team = TeamState(self.store, create=True)
+        self.work = Work(self.team)
+        self.a, self.b = principal("a"), principal("b")
+        self.viewer = principal("v", "analyst")
+        self.admin = principal("admin", "admin", control=True)
+
+    @property
+    def rev(self):
+        return self.store.get()["revision"]
+
+    def post(self, p, op, **data):
+        return self.work.handle(
+            p, op, {"revision": self.rev, "requestId": uuid4().hex, **data}
+        )
+
+    def create(self):
+        return self.post(self.a, "suites/create", suites=[design()])["suiteIds"][0]
+
+    def import_data(self, sid, execution="trial-1"):
+        view = self.work.read(self.a)
+        suite = next(s for s in view["workspace"]["suites"] if s["id"] == sid)
+        fp = view["workFingerprints"][sid]
+        raw = {
+            "Case ID": "C03",
+            "测试套ID": sid,
+            "运行名称": "PL_C03_001",
+            "Run ID": execution,
+            "配置版本": suite["version"],
+            "配置指纹": fp,
+            "TTFT P90(ms)": 4500,
+            "TPOT P90(ms)": 18,
+            "输入吞吐(tps)": 512,
+            "QPS(req/s)": 3,
+        }
+        return {
+            "suiteId": sid,
+            "version": suite["version"],
+            "fingerprint": fp,
+            "kind": "fixed",
+            "file": "藏在原文件里的哨兵.csv",
+            "rows": [raw],
+        }
+
+    def ingest(self, sid, execution="trial-1"):
+        data = self.import_data(sid, execution)
+        preview = self.post(self.a, "imports/preview", **data)
+        return self.post(self.a, "imports/commit", ticket=preview["ticket"], **data)
+
+    def audit(self, p=None, **filters):
+        return self.work.handle(
+            p or self.admin, "audit/mine" if p else "audit/list", filters
+        )["rows"]
+
+    def test_named_old_store_and_stale_write_protection(self):
+        other = WorkspaceStore(self.store.path)
+        for args in (
+            {"admin": True},
+            {"admin": True, "seed": True},
+            {"admin": True, "restore": True},
+            {"publisher": True},
+            {},
+        ):
+            with self.assertRaises(ForbiddenChange):
+                other.save(0, empty_workspace(), **args)
+        with (
+            closing(sqlite3.connect(other.path)) as stale,
+            self.assertRaises(sqlite3.Error),
+        ):
+            stale.execute("UPDATE workspace_meta SET revision=4")
+        self.assertEqual(self.rev, 0)
+        self.assertEqual(Work(self.team).read(self.a)["revision"], 0)
+
+    def test_create_copy_and_replay(self):
+        data = {"suites": [design()], "revision": 0, "requestId": uuid4().hex}
+        first = self.post(self.a, "suites/create", **data)
+        sid = first["suiteIds"][0]
+        self.assertEqual(first, self.post(self.a, "suites/create", **data))
+        with self.assertRaises(Problem):
+            self.post(self.a, "suites/create", **{**data, "suites": [design("异载荷")]})
+        with self.assertRaises((Problem, InvalidWorkspace)):
+            self.post(self.a, "suites/create", suites=[design()])
+        self.ingest(sid)
+        new = self.post(
+            self.b,
+            "suites/copy",
+            sourceId=sid,
+            sourceVersion="1.0",
+            suites=[design("副本")],
+        )["suiteIds"][0]
+        self.assertFalse(
+            any(r["suiteId"] == new for r in self.store.get()["workspace"]["results"])
+        )
+        # R2 3-P1-2. Both lookups resolve the same copy event without widening the actor scope.
+        by_source = self.audit(self.b, object=sid)
+        by_new = self.audit(self.b, object=new)
+        self.assertEqual(by_source, by_new)
+        self.assertEqual(by_source[0]["detail"], "复制方向 · " + sid + " → " + new)
+        self.assertFalse(self.audit(self.a, object=new))
+
+    def test_revise_and_linked_guard(self):
+        sid = self.create()
+        new = dict(**design(concurrency=64), suiteId=sid, version="1.0")
+        for changes in (
+            {"route": "ASCEND_NATIVE"},
+            {"version": "1.1"},
+            {"published": True},
+            {"revisions": []},
+        ):
+            with self.assertRaises(Problem):
+                self.post(
+                    self.b, "suites/revise", suites=[{**new, **changes}], reason="变更"
+                )
+        self.post(self.b, "suites/revise", suites=[new], reason="改并发")
+        view = self.work.read(self.a)
+        suite = view["workspace"]["suites"][0]
+        self.assertEqual(suite["version"], "1.1")
+        self.assertEqual(
+            suite["revisions"][0]["snapshot"]["rows"][0]["concurrency"], 32
+        )
+        self.assertEqual(suite["rows"][0]["concurrency"], 64)
+        self.assertEqual(view["workActors"][sid]["create"]["login"], "a")
+        self.assertEqual(view["workActors"][sid]["revise1.1"]["login"], "b")
+        snapshot = self._export(
+            self.a, kind="suite.revision", suiteId=sid, version="1.1", fromVersion="1.0"
+        )
+        self.assertEqual(snapshot["suite"]["rows"][0]["concurrency"], 32)
+        self.assertIn("32 → 64", self.audit(self.b, object=sid)[0]["detail"])
+        self.ingest(sid)
+        with self.assertRaises(Problem):
+            self.post(
+                self.a,
+                "suites/revise",
+                suites=[dict(**design(), suiteId=sid, version="1.1")],
+                reason="已锁",
+            )
+        self.post(self.b, "suites/note", suiteId=sid, version="1.1", remark="备注哨兵")
+        self.assertNotIn("备注哨兵", json.dumps(self.audit(), ensure_ascii=False))
+        self.assertEqual(
+            view["workFingerprints"], self.work.read(self.a)["workFingerprints"]
+        )
+
+    def test_import_guard_and_ticket(self):
+        sid = self.create()
+        data = self.import_data(sid)
+        for change in (
+            {"Case ID": "bad"},
+            {"配置指纹": "fake"},
+            {"配置版本": "0.8"},
+            {"qps": -1},
+            {"发布状态": "已发布", "导出类型": "LAB完整测试结果"},
+            {"published": True},
+        ):
+            bad = deepcopy(data)
+            bad["rows"][0].update(change)
+            with self.assertRaises((Problem, InvalidWorkspace)):
+                self.post(self.a, "imports/preview", **bad)
+        with self.assertRaises(Problem):
+            self.post(self.a, "imports/preview", **{**data, "rows": data["rows"] * 2})
+        ticket = self.post(self.a, "imports/preview", **data)["ticket"]
+        for who, change in (
+            (self.b, {}),
+            (self.a, {"rows": [{**data["rows"][0], "Run ID": "other"}]}),
+            (self.a, {"published": True}),
+            ({**self.a, "session": "other"}, {}),
+        ):
+            with self.assertRaises(Problem):
+                self.post(who, "imports/commit", **{**data, **change}, ticket=ticket)
+        with (
+            patch("team_work.time.time", return_value=time.time() + 605),
+            self.assertRaises(Problem),
+        ):
+            self.post(self.a, "imports/commit", **data, ticket=ticket)
+        self.assertEqual(self.rev, 1)
+        args = dict(**data, ticket=ticket, requestId=uuid4().hex, revision=1)
+        first = self.post(self.a, "imports/commit", **args)
+        self.assertEqual(first, self.post(self.a, "imports/commit", **args))
+        with self.assertRaises(Problem):
+            self.post(self.a, "imports/preview", **data)
+        self.ingest(sid, "trial-2")
+        result = self.work.read(self.viewer)["workspace"]
+        self.assertEqual(len(result["results"]), 2)
+        self.assertNotIn("藏在原文件", json.dumps(result, ensure_ascii=False))
+        self.assertEqual(result["results"][0]["values"]["input_tps_per_card"], 32)
+
+    def test_review_issue_1_and_publication(self):
+        sid = self.create()
+        receipt = self.ingest(sid)
+        rid, batch = receipt["runIds"][0], receipt["batchId"]
+        command = {
+            "action": "commit",
+            "operation": "publish",
+            "revision": self.rev,
+            "requestId": uuid4().hex,
+            "runIds": [rid],
+            "choices": [{"runId": rid, "expectedReleaseId": None}],
+        }
+        # R2 3-P1-1. A readable object is linked even if the caller cannot govern it.
+        with self.assertRaises(Problem):
+            self.work.govern(self.a, "baseline", command, lambda: None, verified=False)
+        denied = [
+            self.audit(self.a, object=x, outcome="拒绝") for x in (sid, rid, batch)
+        ]
+        self.assertEqual(denied[0], denied[1])
+        self.assertEqual(denied[1], denied[2])
+        self.assertEqual(len(denied[0]), 1)
+        with self.assertRaises(Problem):
+            self.work.govern(
+                self.admin, "baseline", command, lambda: None, verified=False
+            )
+        with self.assertRaises(Problem):
+            self.work.govern(
+                self.b,
+                "baseline",
+                {"runIds": ["UNKNOWN-ID"]},
+                lambda: None,
+                verified=False,
+            )
+        self.assertNotIn("UNKNOWN-ID", json.dumps(self.audit()))
+        self.work.govern(
+            self.admin,
+            "baseline",
+            command,
+            lambda: self.store.baseline(command, admin=True),
+        )
+        self.assertIn(
+            "发布基线", [r["action"] for r in self.audit(object=batch, outcome="成功")]
+        )
+        self.assertEqual(len(self.audit(object=batch, outcome="拒绝")), 2)
+        with self.assertRaises(Problem):
+            self.post(self.admin, "govern/delete-run", ids=[rid], reason="撤销前拒绝")
+        self._export(
+            {**self.viewer, "export": True}, kind="baseline.selection", ids=[rid]
+        )
+
+    def _export(self, who, **scope):
+        ticket = self.post(who, "exports/preview", **scope)["ticket"]
+        result = self.post(who, "exports/issue", ticket=ticket, **scope)
+        with self.assertRaises(Problem):
+            self.post(who, "exports/issue", ticket=ticket, **scope)
+        return result
+
+    def test_roles_and_summary(self):
+        sid = self.create()
+        rid = self.ingest(sid)["runIds"][0]
+        scoped = {"suiteId": sid, "version": "1.0"}
+        for who in (
+            self.viewer,
+            {**self.viewer, "ai": True},
+            principal("guest", "visitor"),
+            principal("lab", "shared", id="shared:lab"),
+            principal("guest", "visitor", id="shared:guest"),
+        ):
+            self._export(who, kind="scene.summary")
+            for op, args in [
+                ("exports/preview", dict(kind="result.summary", ids=[rid], **scoped)),
+                ("suites/note", dict(remark="无权", **scoped)),
+                ("suites/create", {"suites": [design("无权")]}),
+            ]:
+                with self.assertRaises(Problem):
+                    self.post(who, op, **args)
+        analyst = {**self.viewer, "export": True}
+        exported = self._export(analyst, kind="result.summary", ids=[rid], **scoped)
+        self.assertIn(rid, exported["csv"])
+        self.assertNotIn("哨兵", exported["csv"])
+        self.assertNotIn("同名测试", exported["csv"])
+        self.assertNotIn("试验记录", exported["csv"])
+        for kind in (
+            "baseline.selection",
+            "result.full",
+            "suite.conf",
+            "result.template",
+            "unknown",
+        ):
+            with self.assertRaises(Problem):
+                self.post(analyst, "exports/preview", kind=kind, ids=[rid], **scoped)
+        self.assertIn("suite", self._export(self.a, kind="result.template", **scoped))
+
+    def test_visitor_projection_and_access(self):
+        with self.team.transaction() as c:
+            uid = event(
+                c,
+                self.a,
+                "请求已计费",
+                "REQ-SECRET",
+                module="AI",
+                detail="GPT $42 支付人",
+                links=["AI-ID"],
+            )
+        guest = {**self.a, "role": "visitor"}
+        for term in ["GPT", "REQ-SECRET", "42", "AI-ID", "支付人"]:
+            self.assertEqual([], self.audit(guest, q=term))
+        detail = self.work.handle(guest, "audit/detail", {"id": uid})["event"]
+        self.assertNotIn("detail", detail)
+        with self.assertRaises(Problem):
+            self.work.handle(self.b, "audit/detail", {"id": uid})
+        with self.assertRaises(Problem):
+            self.work.handle(self.b, "audit/list", {})
+        self.assertTrue(self.audit(q="GPT"))
+
+    def test_lifecycle_and_restore(self):
+        sid = self.create()
+        earlier = self.store.get(admin=True)["workspace"]
+        result = self.ingest(sid)
+        rid = result["runIds"][0]
+        args = {"ids": [rid], "reason": "旧记录回收"}
+        for who in (
+            self.b,
+            {**self.admin, "verified": False},
+            {**self.admin, "control": False},
+        ):
+            with self.assertRaises(Problem):
+                self.post(who, "govern/delete-run", **args)
+        self.post(self.admin, "govern/delete-run", **args)
+        self.assertEqual(self.store.get()["workspace"]["results"], [])
+        recycle = self.store.get(admin=True)["workspace"]["trash"][0]
+        self.assertIn(sid, self.work.read(self.a)["lockedSuites"])
+        self.post(self.admin, "govern/restore", ids=[recycle["id"]], reason="核对记录")
+        self.assertEqual(self.store.get()["workspace"]["results"][0]["id"], rid)
+
+        def restore(ws):
+            revision = self.rev
+            return self.work.govern(
+                self.admin,
+                "restore",
+                {"workspace": ws, "revision": revision},
+                lambda: self.store.save(revision, ws, admin=True, restore=True),
+            )
+
+        altered = deepcopy(earlier)
+        altered["suites"][0]["rows"][0]["concurrency"] = 8
+        with self.assertRaises(Problem):
+            restore(altered)
+        altered = self.store.get(admin=True)["workspace"]
+        altered["results"][0].update(published=True, releaseId="ghost")
+        with self.assertRaises(Problem):
+            restore(altered)
+        restore(earlier)
+        self.assertIn(sid, self.work.read(self.a)["lockedSuites"])
+        with self.assertRaises(Problem):
+            self.post(
+                self.a,
+                "suites/revise",
+                suites=[dict(**design(concurrency=16), suiteId=sid, version="1.0")],
+                reason="恢复后再试",
+            )
+        with self.assertRaises(Problem):
+            self.ingest(sid)
+        self.assertTrue(self.audit(object=rid))
+
+    def test_linked_revision_and_catalog(self):
+        a, b = [design("A"), design("B", "ASCEND_NATIVE")]
+        ids = self.post(self.a, "suites/create", suites=[a, b])["suiteIds"]
+        self.ingest(ids[1])
+        items = [
+            dict(**item, suiteId=sid, version="1.0") for sid, item in zip(ids, (a, b))
+        ]
+        for item in items:
+            item["rows"][0]["concurrency"] = 64
+        with self.assertRaises(Problem):
+            self.post(self.a, "suites/revise", suites=items, reason="双路径并发修改")
+        self.assertEqual(
+            [s["version"] for s in self.store.get()["workspace"]["suites"]],
+            ["1.0", "1.0"],
+        )
+        catalog = {
+            "version": 1,
+            "definitions": [],
+            "disabled": [],
+            "tagsById": {"W01": ["合成标签"]},
+        }
+        pressure = {
+            "version": 1,
+            "changes": [
+                {
+                    "workloadId": "W01",
+                    "revision": 1,
+                    "default_data_num": 128,
+                    "default_concurrency": 16,
+                    "default_request_rate": 0,
+                }
+            ],
+        }
+        self.post(
+            self.admin,
+            "govern/workloads",
+            workloadCatalog=catalog,
+            fixedPressureCatalog=pressure,
+        )
+        self.assertEqual(
+            self.store.get()["workspace"]["fixedPressureCatalog"], pressure
+        )
+        events = self.audit(object="W01")[0]
+        self.assertIn("修改默认压力", events["detail"])
+        self.assertIn("修改负载标签", events["detail"])
+
+    def test_process_and_scoped_file_issuance(self):
+        config = design()
+        config["profile"].update(mode="slo", searchAxis="concurrency")
+        row = config["rows"][0]
+        row.update(
+            scanAxis="concurrency",
+            scanKey="g01",
+            scanPlan={"min": 32, "max": 32, "step": 1},
+        )
+        sid = self.post(self.a, "suites/create", suites=[config])["suiteIds"][0]
+        scope = {"suiteId": sid, "version": "1.0"}
+        self._export(self.a, kind="suite.package", **scope)
+        view = self.work.read(self.a)
+        self.assertTrue(view["workspace"]["suites"][0]["exported"])
+        for kind in ("process", "existing"):
+            data = self.import_data(sid, "trial-" + kind)
+            data["kind"] = kind
+            if kind == "existing":
+                data["rows"][0].update(
+                    baseline_source="合成基线", total_req=512, max_concurrency=71
+                )
+            ticket = self.post(self.a, "imports/preview", **data)["ticket"]
+            receipt = self.post(self.a, "imports/commit", ticket=ticket, **data)
+            rid = receipt["runIds"][0]
+            saved = self.store.get()["workspace"]["results"][-1]
+            self.assertFalse(saved["published"])
+            if kind == "existing":
+                self.assertEqual(saved["baselineBinding"]["concurrency"], 71)
+                with self.assertRaises(Problem):
+                    self.post(self.b, "process/save", runIds=[rid])
+            else:
+                self.post(self.b, "process/save", runIds=[rid])
+                updated = self.store.get()["workspace"]["results"][-1]
+                self.assertEqual(
+                    [k for k in updated if updated[k] != saved[k]], ["processSavedAt"]
+                )
+                with self.assertRaises(Problem):
+                    self.post(self.b, "process/save", runIds=[rid], published=True)
+
+    def test_cursor_retention_and_historical_projection(self):
+        with self.team.transaction() as db:
+            first = [event(db, self.a, "改密", module="安全") for _ in range(31)]
+            event(db, self.b, "改密", module="安全")
+            old = event(db, self.a, "过期", module="安全")
+            db.execute(
+                "UPDATE team_events SET at=? WHERE id=?",
+                (int(time.time()) - 180 * 86400, old),
+            )
+        page = self.work.handle(self.a, "audit/mine", {})
+        self.assertEqual(page["total"], 31)
+        self.assertEqual(len(page["rows"]), 30)
+        self.assertTrue(page["cursor"])
+        self.assertNotIn("seq", page["rows"][0])
+        cursor = {"cursor": page["cursor"]}
+        for who in (self.b, {**self.a, "session": "new"}, {**self.a, "epoch": 3}):
+            with self.assertRaises(Problem):
+                self.work.handle(who, "audit/mine", cursor)
+        remaining = self.work.handle(self.a, "audit/mine", cursor)["rows"]
+        self.assertCountEqual(first, [v["id"] for v in page["rows"] + remaining])
+        with self.assertRaises(Problem):
+            self.work.handle(self.a, "audit/detail", {"id": old})
+        sid = self.create()
+        batch = self.ingest(sid)["batchId"]
+        uid = self.audit(self.a, object=batch)[0]["id"]
+        detail = self.work.handle(self.a, "audit/detail", {"id": uid})["event"]
+        parent = self.work.handle(self.a, "audit/detail", {"id": detail["parent"]})[
+            "event"
+        ]
+        self.assertEqual(parent["action"], "导入预检")
+        self.assertEqual(parent["restore_epoch"], self.team.restore_epoch)
+        self.assertNotIn(
+            "team_events", json.dumps(self.store.get(admin=True)["workspace"])
+        )
+
+    def test_race_and_rollback(self):
+        sid = self.create()
+        data = self.import_data(sid)
+        ticket = self.post(self.a, "imports/preview", **data)["ticket"]
+        requests = [
+            ("imports/commit", {**data, "ticket": ticket}),
+            (
+                "suites/revise",
+                {
+                    "suites": [
+                        dict(**design(concurrency=48), suiteId=sid, version="1.0")
+                    ],
+                    "reason": "竞态",
+                },
+            ),
+        ]
+
+        def run(pair):
+            try:
+                self.post(self.a, pair[0], revision=1, **pair[1])
+                return "ok"
+            except Problem as error:
+                return error.status
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertCountEqual(["ok", 409], list(pool.map(run, requests)))
+        with (
+            patch("team_work.event", side_effect=sqlite3.OperationalError),
+            self.assertRaises(Problem),
+        ):
+            self.post(self.a, "suites/create", suites=[design("写日志失败")])
+        self.assertEqual(self.rev, 2)
+        self.assertEqual(len(self.store.get()["workspace"]["suites"]), 1)
+
+
+def browser_check():
+    """Drive the actual built application over an in-process WSGI route. No external network."""
+    import csv
+    import io
+    import os
+    from urllib.parse import urlsplit
+
+    from playwright.sync_api import sync_playwright
+
+    from build import render
+    from serve_shared import named_site
+    from super_admin import COOKIE, TLS_HEADER, AdminState, totp
+    from team_gateway import MEMBER_COOKIE
+
+    origin = "https://workbench.invalid"
+    with TemporaryDirectory() as temp, sync_playwright() as pw:
+        d = Path(temp)
+        for folder in ("dist", "super-admin", "build-support"):
+            (d / folder).mkdir()
+        (d / "legacy_cases.json").write_text("[]", encoding="utf8")
+        dataset = {
+            "rules": {},
+            "raw": {},
+            "sources": [],
+            "target": {},
+            "matrix": [],
+            "history": [],
+            "facts": [],
+            "workloads": [
+                {
+                    "基础负载ID": f"W{num:02d}",
+                    "名称": "QA",
+                    "输入Token": 4096,
+                    "输出Token": 1024,
+                    "目标复用率(%)": 30,
+                }
+                for num in range(1, 8)
+            ],
+            "cases": [
+                {
+                    "Case ID": "C03",
+                    "基础负载ID": "W02",
+                    "测试方式": "完整PD",
+                    "输入Token": 4096,
+                    "实际输出目标": 1024,
+                    "TTFT上限(s)": 5,
+                    "TPOT上限(ms)": 20,
+                    "prefix_ratio": 0.3,
+                }
+            ],
+        }
+        dataset["cases"].append(
+            {**dataset["cases"][0], "Case ID": "C11", "基础负载ID": "W04"}
+        )
+        dataset["facts"] = [
+            {
+                "Case ID": cid,
+                "Run ID": "SYNTH-" + cid,
+                "源页签": "QA",
+                "源行": i + 2,
+                "A｜模型": "DeepSeek-V4.1-Flash",
+                "L｜设备": "Atlas 800I A3",
+                "B｜数据格式": "W4A8C16",
+                "T｜平均输入": 4096,
+                "U｜平均输出": 1024,
+                "V｜总请求数": 128,
+                "W｜最大并发数": 32,
+                "AH｜QPS": 1,
+            }
+            for i, cid in enumerate(("C03", "C11"))
+        ]
+        dataset["history"] = [{"交付页签": "QA", "交付行号": i} for i in (2, 3)]
+        dataset["raw"] = {"QA": [["产品组合"], ["双机灵衢"], ["双机灵衢"]]}
+        (d / "dataset.json").write_text(
+            json.dumps(dataset, ensure_ascii=False), encoding="utf8"
+        )
+        outputs, shells = render(d)
+        (d / "build-support/nav-shell.json").write_bytes(shells)
+        for name, html in outputs.items():
+            (d / "dist" / name).write_bytes(html)
+        auth = AdminState(d / "super-admin")
+        factor, pwd = b"12345678901234567890", "test-only-password"
+        auth.provision("qa-super", origin, pwd, factor)
+        admin_status, admin_cookie = auth.authenticate(
+            {
+                "username": "qa-super",
+                "password": pwd,
+                "code": totp(factor, int(time.time()) // 30),
+            },
+            "qa",
+        )
+        assert admin_status == "ok"
+        store = WorkspaceStore(d / "workspace.sqlite")
+        app, gateway = named_site(store, d / "dist", origin, create=True)
+        browser = pw.chromium.launch(
+            headless=True, executable_path=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
+        )
+        errors, failures = [], []
+
+        def open_page(role, view):
+            page = browser.new_page(viewport={"width": 1460, "height": 960})
+            page.set_default_timeout(4500)
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.on("dialog", lambda dialog: dialog.accept())
+            login = "qa-" + role
+            if role == "admin":
+                cookie = COOKIE + "=" + admin_cookie
+            else:
+                data = {
+                    "login": login,
+                    "roster": login,
+                    "name": "QA 测试",
+                    "role": role,
+                    "confirmed": True,
+                    "ai": False,
+                    "export": role == "analyst",
+                }
+                invite = gateway.state.manage(
+                    principal("qa-super", "admin", control=True), "create", data
+                )
+                token, _ = gateway.state.authenticate(
+                    "activate",
+                    {"login": login, "password": pwd, "ticket": invite["ticket"]},
+                    "qa",
+                )
+                cookie = MEMBER_COOKIE + "=" + token
+
+            def dispatch(route):
+                req = route.request
+                url = urlsplit(req.url)
+                if url.netloc != "workbench.invalid":
+                    return route.abort()
+                body = req.post_data_buffer or b""
+                env = {
+                    "REQUEST_METHOD": req.method,
+                    "PATH_INFO": url.path,
+                    "QUERY_STRING": url.query,
+                    "HTTP_HOST": url.netloc,
+                    "HTTP_COOKIE": cookie,
+                    "HTTP_ORIGIN": origin,
+                    "HTTP_SEC_FETCH_SITE": "same-origin",
+                    TLS_HEADER: "verified",
+                    "HTTP_X_LAB_CSRF": req.headers.get("x-lab-csrf", ""),
+                    "CONTENT_TYPE": "application/json",
+                    "CONTENT_LENGTH": str(len(body)),
+                    "wsgi.input": io.BytesIO(body),
+                }
+                info = {}
+
+                def start(status, headers, *_):
+                    info.update(status=int(status.split()[0]), headers=dict(headers))
+
+                payload = b"".join(app(env, start))
+                if info["status"] >= 400:
+                    failures.append(
+                        (
+                            url.path,
+                            info["status"],
+                            payload[:300].decode(errors="ignore"),
+                        )
+                    )
+                route.fulfill(body=payload, **info)
+
+            page.route("**/*", dispatch)
+            page.goto(
+                origin
+                + (
+                    "/super-admin/admin.html"
+                    if role == "admin"
+                    else "/member/index.html"
+                )
+                + "?view="
+                + view
+            )
+            assert not errors and not failures, (errors, failures)
+            return page
+
+        engineer = open_page("engineer", "design")
+        engineer.evaluate("""() => {
+            W.selected=['C03'];W.paths=['MA_SERVICE'];makeRows();
+            W.step=W.maxStep=7; W.confirmed=true;saveDraft();render();
+        }""")
+        name = engineer.locator("[data-suite109-name]").first
+        name.fill("团队合成测试")
+        engineer.locator('.side [data-team-action="log"]').click()
+        engineer.locator(".tw-dialog .tw-heading button").click()
+        assert name.input_value() == "团队合成测试"
+        engineer.locator('[data-v6="create-suite"]').click()
+        assert len(store.get()["workspace"]["suites"]) == 1, (
+            errors,
+            failures,
+            engineer.locator("#toast").inner_text(),
+        )
+        engineer.locator('.side [data-view="suites"]').click()
+        engineer.locator('[data-rev105="edit"]').first.click()
+        engineer.evaluate("""() => {
+            const row=W.rows[0]; notePressureEdit(row,{concurrency:64});
+            row.concurrency=64; W.step=W.maxStep=7; W.confirmed=true; render();
+        }""")
+        engineer.locator("#edit105-reason").fill("核对并发")
+        engineer.locator('.side [data-team-action="log"]').click()
+        engineer.locator(".tw-dialog .tw-heading button").click()
+        assert engineer.locator("#edit105-reason").input_value() == "核对并发"
+        engineer.locator('[data-rev105="save"]').click()
+        assert store.get()["workspace"]["suites"][0]["version"] == "1.1", (
+            errors,
+            failures,
+            engineer.locator("#toast").inner_text(),
+        )
+        engineer.locator('.side [data-view="results"]').click()
+        engineer.locator('[data-v6="open-suite"]').first.click()
+        assert not engineer.locator('[data-v6="publish"]').count()
+        assert not engineer.locator('[data-lc="delete-suite"]').count()
+        with engineer.expect_download() as downloaded:
+            engineer.locator('[data-v6="result-template"]').click()
+        text = downloaded.value.path().read_text("utf-8-sig")
+        rows = list(csv.DictReader(io.StringIO(text)))
+        rows[0].update(
+            {"Run ID": "QA-TEST-RUN", "QPS(req/s)": "2", "TTFT P90(ms)": "2000"}
+        )
+        engine_file = {
+            "name": "qa.json",
+            "mimeType": "application/json",
+            "buffer": json.dumps(rows).encode(),
+        }
+        prior = store.get()["revision"]
+        with engineer.expect_response("**/api/work/imports/decode-failure") as failed:
+            engineer.locator("#result-file").set_input_files(
+                {**engine_file, "name": "FILE-SENTINEL.json", "buffer": b"{"}
+            )
+        assert failed.value.ok and store.get()["revision"] == prior
+        with closing(store.connect()) as c:
+            failed_event = c.execute(
+                "SELECT * FROM team_events WHERE action='文件读取失败' AND outcome='失败'"
+            ).fetchone()
+            assert failed_event and "FILE-SENTINEL" not in str(failed_event)
+        engineer.locator("#result-file").set_input_files(engine_file)
+        engineer.locator('[data-v6="commit-import"]').wait_for()
+        assert engineer.locator('[data-v6="commit-import"]').is_enabled(), (
+            errors,
+            failures,
+            engineer.locator("#content").inner_text()[-1300:],
+        )
+        engineer.locator('[data-v6="commit-import"]').click()
+        assert len(store.get()["workspace"]["results"]) == 1, (errors, failures)
+        with engineer.expect_download() as complete:
+            engineer.locator('[data-v6="export-suite-results"]').click()
+        report = complete.value.path().read_text("utf-8-sig")
+        assert "LAB完整测试结果" in report and "qa.json" not in report, (
+            errors,
+            failures,
+        )
+        rid = store.get()["workspace"]["results"][0]["id"]
+        engineer.evaluate("doPublish(DB.results.map(run=>run.id))")
+        assert len(failures) == 1 and failures.pop()[1] == 403
+        denial = gateway.work.handle(
+            principal("qa-super", "admin", control=True),
+            "audit/list",
+            {"object": rid, "outcome": "拒绝"},
+        )
+        assert len(denial["rows"]) == 1 and denial["rows"][0]["action"] == "发布基线"
+        analyst = open_page("analyst", "results")
+        assert analyst.locator('.side [data-view="design"]').is_disabled()
+        analyst.locator('[data-v6="open-suite"]').first.click()
+        assert not analyst.locator("#result-file").count()
+        assert not analyst.locator('[data-v6="result-template"]').count()
+        with analyst.expect_download() as exported:
+            analyst.locator("[data-tw-summary]").click()
+        assert "qa.json" not in exported.value.path().read_text("utf-8-sig")
+        engineer.locator('.side [data-view="results"]').click()
+        engineer.locator('[data-v6="clone-suite"],[data-rev105="copy"]').first.click()
+        engineer.evaluate("W.step=W.maxStep=7;W.confirmed=true;render()")
+        engineer.locator("[data-suite109-name]").first.fill("团队合成副本")
+        engineer.locator('[data-v6="create-suite"]').click()
+        suites = store.get()["workspace"]["suites"]
+        assert len(suites) == 2 and suites[1]["copyOf"] == suites[0]["id"], (
+            errors,
+            failures,
+            engineer.locator("#toast").inner_text(),
+        )
+        engineer.evaluate("reconstructHistorical()")
+        assert not errors and not failures, (errors, failures)
+        assert engineer.locator('[data-v6="commit-import"]').is_enabled(), (
+            errors,
+            failures,
+            engineer.locator("#content").inner_text()[-1400:],
+        )
+        engineer.locator('[data-v6="commit-import"]').click()
+        assert len(store.get()["workspace"]["results"]) == 3, (errors, failures)
+        publish = {
+            "action": "commit",
+            "operation": "publish",
+            "requestId": uuid4().hex,
+            "revision": store.get()["revision"],
+            "runIds": [rid],
+            "choices": [{"runId": rid, "expectedReleaseId": None}],
+        }
+        gateway.work.govern(
+            principal("qa-super", "admin", control=True),
+            "baseline",
+            publish,
+            lambda: store.baseline(publish, admin=True),
+        )
+        analyst.goto(origin + "/member/index.html?view=history")
+        assert not errors and not failures, (errors, failures)
+        analyst.locator('[data-ai-id="' + rid + '"]').check()
+        with analyst.expect_download() as selected:
+            analyst.locator("[data-tw-summary]").click()
+        assert rid in selected.value.path().read_text("utf-8-sig")
+        admin = open_page("admin", "audit")
+        admin.locator(".tw-audit table tr").first.wait_for()
+
+        def count():
+            with closing(store.connect()) as c:
+                return c.execute(
+                    "SELECT COUNT(*) FROM team_events WHERE action='查询全员日志'"
+                ).fetchone()[0]
+
+        assert count() == 2
+        admin.locator('.tw-audit [name="actor"]').fill("qa-engineer")
+        admin.locator('.tw-audit [name="module"]').select_option("业务")
+        admin.locator('.tw-audit [name="outcome"]').select_option("成功")
+        admin.wait_for_timeout(550)
+        assert count() == 3, (count(), errors, failures)
+        admin.evaluate("render();render()")
+        admin.wait_for_timeout(420)
+        assert count() == 3
+        admin.locator(".tw-audit [type=submit]").click()
+        admin.wait_for_timeout(200)
+        assert count() == 4
+        admin.locator(".tw-audit table button").first.click()
+        admin.locator(".tw-dialog dl").wait_for()
+        assert not errors and not failures, (errors, failures)
+        browser.close()
+    print(
+        "PASS named workbench create, revise, copy, draft, template, import, sample, analyst summary, audit filters and redraw"
+    )
+
+
+if __name__ == "__main__":
+    if "--browser" in sys.argv:
+        browser_check()
+    else:
+        unittest.main()

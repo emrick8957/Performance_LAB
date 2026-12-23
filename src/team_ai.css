@@ -1,0 +1,83 @@
+/* Team surfaces stay outside #content so a dialog never replaces business drafts. */
+#team-ai {
+  --ta-ink:#16364a; --ta-sub:#5a7183; --ta-line:#dae5ec; --ta-accent:#047e8b;
+  color:var(--ta-ink); font-size:14px; line-height:1.6; width:min(820px,95vw);
+  max-width:100%; max-height:92dvh; padding:0; border:0; border-radius:12px;
+  background:#fff; box-shadow:0 15px 70px #112f4540; overflow:hidden; overflow-wrap:anywhere;
+}
+#team-ai[open] {display:flex; flex-direction:column}
+#team-ai[data-page="cost"], #team-ai[data-page="usage"] {width:min(1040px,95vw)}
+#team-ai::backdrop {background:#152f4766}
+#team-ai header, #team-ai footer {padding:13px 21px; flex:none}
+#team-ai header {border-bottom:1px solid var(--ta-line); background:linear-gradient(110deg,#ecf8f9,#fff)}
+#team-ai h2 {font-size:18px; margin:0; color:var(--ta-ink)}
+#team-ai h3 {font-size:14px; margin:18px 0 8px; color:#2f586e}
+#team-ai .tai-body {padding:17px 22px; min-height:70px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin}
+#team-ai[aria-busy] .tai-body, #team-ai[aria-busy] footer {cursor:progress}
+#team-ai .tai-row, #team-ai .tai-row>div, #team-ai footer, #team-ai .tai-filters,
+#team-ai .tai-history>div:last-child {display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0}
+#team-ai .tai-row {width:100%; justify-content:space-between}
+#team-ai .tai-row+.tai-row {margin-top:8px}
+#team-ai footer {border-top:1px solid var(--ta-line); justify-content:flex-end}
+#team-ai button, #team-ai select, #team-ai input:not([type=checkbox]), #ai-turn-limit {
+  font:inherit; color:#21445b; border:1px solid #cddce5; border-radius:6px;
+  padding:6px 10px; background:#fff; line-height:1.5; min-width:0; font-size:13px;
+}
+#team-ai button {cursor:pointer; font-weight:500}
+#team-ai button:not(:disabled):hover {border-color:var(--ta-accent); color:var(--ta-accent); background:#f0f9fa}
+#team-ai button:disabled {opacity:.46; cursor:not-allowed}
+#team-ai .ta-link,#team-ai .ta-warn,#team-ai .ta-title {padding:3px 5px; border-color:transparent; background:none; color:#046f7d}
+#team-ai .ta-warn {color:#ad3147}
+#team-ai .ta-title {padding:2px; font-size:14px; text-align:left; font-weight:600; color:var(--ta-ink); max-width:100%; white-space:normal; overflow-wrap:anywhere}
+#team-ai .ta-main {background:var(--ta-accent); border-color:var(--ta-accent); color:white}
+#team-ai .ta-danger {background:#b52e49; border-color:#b52e49; color:white}
+#team-ai .ta-main:not(:disabled):hover {background:#056875; color:#fff}
+#team-ai .ta-danger:not(:disabled):hover {background:#90233a; border-color:#90233a; color:#fff}
+#team-ai button:focus-visible,#team-ai input:focus-visible,#team-ai select:focus-visible {outline:2px solid #1594a8; outline-offset:2px}
+#team-ai .tai-hint,#team-ai small {font-size:12px; color:var(--ta-sub); margin:6px 0}
+#team-ai .tai-hint:empty,#team-ai .tai-error:empty {display:none}
+#team-ai .tai-none {text-align:center; color:var(--ta-sub); margin:34px auto}
+#team-ai .tai-note, #team-ai .tai-error {padding:9px 12px; margin:10px 0; border-radius:6px; background:#fff6e7; color:#815315; font-size:13px}
+#team-ai .tai-error {margin:8px 21px 12px; background:#fff1f0; color:#942e40}
+#team-ai .tai-proof, #team-ai .tai-live {padding:12px; background:#eff8f8; border-radius:8px; color:#075f6c; margin:0 0 10px}
+#team-ai .tai-live p {margin-bottom:0}
+#team-ai .tai-filters {align-items:end; margin:12px 0}
+#team-ai .tai-filters label {flex:1 1 130px}
+#team-ai label {display:flex; flex-direction:column; gap:4px; color:#425f73; font-size:12px; min-width:0}
+#team-ai label.tai-check {margin:10px 0; flex-direction:row; align-items:baseline; font-size:13px}
+#team-ai input[type=checkbox] {accent-color:var(--ta-accent); width:15px; height:15px; flex:none; margin:0; vertical-align:middle}
+#team-ai label :is(input:not([type=checkbox]),select) {width:100%; height:35px}
+#team-ai .tai-history {display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:13px; padding:10px 0; border-bottom:1px solid #e6eef3}
+#team-ai .tai-history p {margin:1px}
+#team-ai .tai-cards, #team-ai .tai-fields {display:grid; gap:10px; margin:10px 0; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr))}
+#team-ai .tai-fields {grid-template-columns:repeat(3,minmax(0,1fr))}
+#team-ai .tai-cards>div {min-width:0; padding:10px 13px; border:1px solid #e0eaef; background:#f6fafb; border-radius:8px}
+#team-ai .tai-cards strong {display:block; font-size:15px; font-variant-numeric:tabular-nums}
+#team-ai .tai-scroll {overflow:auto; max-height:45vh; margin:12px 0; scrollbar-width:thin}
+#team-ai table {width:100%; font-size:12px; border-collapse:collapse; font-variant-numeric:tabular-nums}
+#team-ai :is(th,td) {white-space:nowrap; padding:7px 10px; border-bottom:1px solid #e6edf2; text-align:left}
+#team-ai th {position:sticky; top:0; background:#eff5f8; color:#446175; font-weight:600}
+#team-ai .tai-tabs {display:flex; flex-wrap:wrap; gap:6px; border-bottom:1px solid var(--ta-line); margin:0 0 12px}
+#team-ai .tai-tabs button {background:none; border:0; border-bottom:2px solid transparent; color:var(--ta-sub); font-size:14px; border-radius:0; padding:8px 15px}
+#team-ai .tai-tabs .ta-active {color:var(--ta-accent); border-color:var(--ta-accent); font-weight:600}
+#team-ai details {padding:10px 13px; border:1px solid var(--ta-line); border-radius:8px; margin:12px 0}
+#team-ai summary {font-size:13px; font-weight:600; cursor:pointer; color:#23536b}
+#team-ai .tai-tier {padding:10px; border-radius:7px; background:#f3f8fa}
+#lab-ai .tai-empty {margin-top:15%; line-height:1.75; color:var(--mut); font-size:13px}
+#lab-ai .tai-empty b {font-size:16px; color:var(--dark)}
+#lab-ai .tai-empty button {margin:4px 6px 0 0}
+#lab-ai .tai-model {font-size:12px; color:#056b76}
+#lab-ai .tai-caption {font-size:12px; color:var(--mut); margin:0 0 14px}
+#lab-ai[data-team-ui] .ai-compose {overflow-y:auto; max-height:45dvh}
+#ai-turn-limit {width:145px}
+@media(max-width:670px) {
+  #team-ai {width:100vw!important; max-height:100dvh; border-radius:0}
+  #team-ai .tai-body, #team-ai header, #team-ai footer {padding:12px 14px}
+  #team-ai .tai-history {gap:5px 10px; grid-template-columns:auto minmax(0,1fr)}
+  #team-ai .tai-history>div:last-child {grid-column:2}
+  #team-ai .tai-fields,#team-ai .tai-cards {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #team-ai .tai-tabs button {padding:7px; font-size:13px}
+  #team-ai .tai-cards>div {padding:9px}
+  #team-ai .tai-cards strong {font-size:13px}
+  #team-ai .tai-fields label:has([name=source], [name=until]) {grid-column:1/-1}
+}

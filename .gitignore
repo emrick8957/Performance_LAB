@@ -26,6 +26,10 @@
 
 # Private model credentials and usage receipts
 *.ai-private/
+*.team-private/
+*.team-watermark.sqlite*
+*.pre-personal-*.sqlite*
+*.team.lock
 
 # Local environments and caches
 __pycache__/
