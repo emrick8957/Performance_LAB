@@ -182,5 +182,6 @@ const LAB_SHARED = (() => {
  return {mode,publicEntry,guest,named,command,reconcile,
   actors:id=>server?.workActors?.[id]||{},fingerprint:id=>server?.workFingerprints?.[id],get sceneSummaryOnly(){return sceneSummaryOnly;},load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,sceneLimits,sceneAdvice,
   sceneReference:id=>server?.sceneRefs?.[id],
+  restoreEpoch:()=>server?.workCapabilities?.restoreEpoch,
   revision:()=>server?.revision, comparison:()=>server?.dualPath};
 })();

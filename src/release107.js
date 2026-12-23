@@ -5,9 +5,50 @@ function url107(admin,view,extra={}){const q=new URLSearchParams({view,...extra}
 function normalEntry107(){return document.body.dataset.normalUrl || 'index.html';}
 function navigate107(admin,view,extra={}){location.assign(url107(admin,view,extra));}
 const go107Before=go;
+const memberViews107=['overview','performanceAnalysis'];
+let routeSerial107=0;
+async function memberView107(view,back,serial){
+ const from=S.view, target=new URL(location.href);
+ target.searchParams.set('view',view);
+ try{
+  const state=await LAB_TEAM.post('/api/account/view');
+  if(serial!==routeSerial107||S.view!==from)return;
+  if(state.id!==LAB_TEAM.id||state.role!==LAB_TEAM.role||state.epoch!==LAB_TEAM.epoch||
+     !Number.isSafeInteger(state.revision)||state.revision!==LAB_SHARED.revision()||
+     state.restoreEpoch==null||state.restoreEpoch!==LAB_SHARED.restoreEpoch()){
+   document.body.replaceChildren();
+   location.replace(target);return;
+  }
+  if(!back){
+   const current=new URL(location.href);
+   current.searchParams.set('view',from);
+   history.replaceState(history.state,'',current);
+   history.pushState(null,'',target);
+  }
+  closeDrawer();
+  go107Before(view);
+ }catch{
+  if(serial!==routeSerial107)return;
+  document.body.replaceChildren();
+  location.replace(target);
+ }
+}
+if(window.LAB_TEAM?.member){
+ window.addEventListener('pagehide',()=>{routeSerial107++;});
+ window.addEventListener('popstate',()=>{
+  const next=new URL(location.href).searchParams.get('view')||'overview';
+  if(memberViews107.includes(next)&&memberViews107.includes(S.view))
+   return memberView107(next,true,++routeSerial107);
+  routeSerial107++;
+  location.reload();
+ });
+}
 function baselineView107(v){return v==='hardware'?'versions':v;}
 go=function(v){
  v=baselineView107(v);
+ const serial=++routeSerial107;
+ if(window.LAB_TEAM?.member&&v!==S.view&&memberViews107.includes(v)&&memberViews107.includes(S.view))
+  return memberView107(v,false,serial);
  if(['multimodal','prediction'].includes(v))v='overview';
  if(isManaged107(v)){
   if(LAB_SHARED.publicEntry){toast('此入口仅在本机管理员工作台可用');return;}
@@ -58,7 +99,7 @@ document.addEventListener('click',e=>{
 function exportWorkspaceBackup(){
  try{
   const workspace=LAB_SHARED.mode==='admin' ? LAB_SHARED.backup() : DB;
-  download('Performance_LAB_V1.2.1_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
+  download('Performance_LAB_V1.2.2_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
  }catch(error){toast(error.code==='STEP_UP_REQUIRED'||error.code==='SESSION_REQUIRED'?error.message:'未能生成备份。请检查连接后重新下载。');}
 }
 

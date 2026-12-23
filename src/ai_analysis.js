@@ -249,7 +249,7 @@ window.labAI = (() => {
     try {
       await config();
       if(!valid())return;
-      if(!prefs.canUse||!current()||current().blocked)return toast('团队 AI 暂不可用，请联系管理员。');
+      if(!prefs.canUse||!current()||current().blocked)return toast(prefs.unavailable||'团队 AI 暂不可用，请联系管理员。');
       const result=await api('scope',rangeTicket?{intent:s.intent,rangeTicket}:{intent:s.intent});
       if(!valid())return;
       const diff=result.change;

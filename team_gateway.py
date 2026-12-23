@@ -422,6 +422,14 @@ class Gateway:
                             module="成员",
                         )
                     raise
+            elif op == "account/view" and p["id"].startswith("member:"):
+                # The session, origin, CSRF and current permissions were checked above.
+                with closing(self.state.store.connect()) as conn:
+                    rev = conn.execute("SELECT revision FROM workspace_meta WHERE singleton=1").fetchone()[0]
+                result = {
+                    "id": p["id"], "role": p["role"], "epoch": p["epoch"],
+                    "revision": rev, "restoreEpoch": self.state.restore_epoch,
+                }
             elif op == "account/check":
                 result = {"ok": True, "epoch": p["epoch"]}
             elif op.startswith("account/") and p["id"].startswith("member:"):

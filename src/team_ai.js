@@ -348,7 +348,7 @@ window.labTeamAI = (() => {
     const choice=d.memo.get(id);
     d.effort=choice?.effort||opt.default;
     d.tools=opt.modes[0]!=='auto'&&(choice?.tools??true);
-    d.price=choice?.price||{};
+    d.price=choice?.price||(id===d.recommended?.model?{...d.recommended.price}:{});
     d.proof=null;
   }
   async function provider(s,p){
@@ -379,7 +379,9 @@ window.labTeamAI = (() => {
       const res=await post('catalog',data);
       if(s!==screen)return;
       if(res.version!==s.state.version)throw Error('团队配置已更新，请关闭后重新打开。');
-      d.models=res.models;d.draft=res.draft;d.ready=true;d.replace=false;
+      d.models=res.models;d.draft=res.draft;d.ready=true;
+      d.recommended=res.recommended;
+      if(!d.model&&d.recommended)selectModel(d,d.recommended.model);d.replace=false;
       if(key)d.newKey=true;
       if(d.models.find(m=>m.id===d.model)?.modes[0]==='auto')d.tools=false;
       d.message=d.models.length?'可选择 '+d.models.length+' 个型号。':'该凭据未返回可用型号。';
@@ -475,6 +477,10 @@ window.labTeamAI = (() => {
       if(item){
         body+=item.modes[0]==='auto'?hint('此型号使用厂商默认参数，仅支持直读。'):
           '<label class="tai-check"><input name="tools" type="checkbox" '+(d.tools?'checked':'')+'> 允许模型按需使用所选数据的只读计算和绘图工具</label>';
+        if(item.id==='gpt-6.3-astra'){
+          if(d.recommended)body+=button('recommended','填入推荐价格','ta-link');
+          body+=hint('每次推理前向 OpenAI 核对完整输入长度，含工具回交。连接测试每次最多 12000 个输入 Token。推荐价格适用标准短上下文、默认缓存和无附加费账户，请核实后勾选。');
+        }
         body+=priceControls(d);
       }
       if(saved?.verified)body+=hint('上次验证　'+time(saved.verified));
@@ -523,6 +529,11 @@ window.labTeamAI = (() => {
       }
       case 'replace':d.proof=null;d.replace=true;return drawProvider(s);
       case 'undo':d.replace=false;return catalog(s);
+      case 'recommended':{
+        if(d.model!==d.recommended?.model)return;
+        d.price={...d.recommended.price};d.proof=null;d.expand=true;
+        remember(d);drawProvider(s);return;
+      }
       case 'tier':case 'drop-tier':{
         d.proof=null;d.price.tiers??=[];
         if(op==='tier')d.price.tiers.push({});else d.price.tiers.splice(+i,1);

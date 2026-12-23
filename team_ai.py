@@ -222,8 +222,34 @@ def charge(price, counts=None):
     return amount
 
 
-def quote(config, *, probe=False):
+ASTRA = "gpt-6.3-astra"
+ASTRA_PROBE_INPUT = 12000
+
+
+def astra_price():
+    # Reviewed Standard rates with default 30-minute writes. No renewal on reload.
+    return dict(
+        source="OpenAI Standard · gpt-6.3-astra · 2026-12-23",
+        validUntil=int(datetime(2027, 1, 22, 15, 59, tzinfo=timezone.utc).timestamp()),
+        currency="USD", fx="1", inputLimit=128000, outputLimit=8192,
+        inputRate="8", outputRate="40", cachedRate="0.4", cacheWriteRate="10",
+        fixedMicros=0, verified=False,
+    )
+
+
+def bounded_astra(config):
+    return config.get("provider") == "gpt" and config.get("model") == ASTRA
+
+
+def request_price(config, probe):
     price = config["price"]
+    if probe and bounded_astra(config):
+        return dict(price, inputLimit=min(price["inputLimit"], ASTRA_PROBE_INPUT))
+    return price
+
+
+def quote(config, *, probe=False):
+    price = request_price(config, probe)
     bound = charge(price)
     require(price["validUntil"] > now(), PRICE_ERROR, 409)
     steps = (2 if probe else 10) if config["tools"] else 1
@@ -396,8 +422,24 @@ class TeamAI:
             ]
         try:
             _, cfg, q = self._active(db)
-        except AIError:
+        except AIError as exc:
+            if not p["ai"]:
+                info["unavailable"] = "当前账号未开通 AI，请联系管理员。"
+            elif not self.healthy:
+                info["unavailable"] = "团队 AI 账本异常，请联系管理员核查。"
+            elif not policy["active"]:
+                saved = db.execute("SELECT 1 FROM ai_model WHERE wid=?", (self.wid,)).fetchone()
+                info["unavailable"] = (
+                    "团队 AI 已暂停，请管理员检查统一模型。" if saved
+                    else "团队尚未发布模型，请管理员在「统一模型」中测试并发布。"
+                )
+            elif str(exc) == PRICE_ERROR:
+                info["unavailable"] = "模型报价已过期或无效，请管理员复核价格。"
+            else:
+                info["unavailable"] = "团队模型暂不可用，请管理员检查配置。"
             return info
+        if not p["ai"]:
+            info["unavailable"] = "当前账号未开通 AI，请联系管理员。"
         info.update(
             active=cfg["provider"],
             bindings={cfg["provider"]: self._public(cfg)},
@@ -630,9 +672,9 @@ class TeamAI:
         )
         return {"ok": True, "overrun": bill > row["bound"]}
 
-    def _reserve(self, db, p, cfg, job, step, limit, probe, body):
+    def _reserve(self, db, p, cfg, job, step, limit, probe, body, *, preview=False):
         q = quote(cfg, probe=probe)
-        bound, price = q["nextMicros"], cfg["price"]
+        bound, price = q["nextMicros"], request_price(cfg, probe)
         require(
             step <= q["maxRequests"]
             and body["model"] == cfg["model"]
@@ -656,6 +698,8 @@ class TeamAI:
             f"额度不足，本次需 {bound} 微美元，可用 {max(0, available)} 微美元。请核对单轮限额或等待额度恢复。",
             429,
         )
+        if preview:
+            return
         db.execute(
             """INSERT INTO ai_attempt
                    (wid,id,owner,login,pool,kind,job,step,provider,model,account,price,created,day,bound,state)
@@ -749,6 +793,19 @@ class TeamAI:
         def send(provider, key, path, body, progress):
             nonlocal step
             step += 1
+            if bounded_astra(cfg):
+                # Validate before disclosing input, and again before paid dispatch.
+                # Count every tool continuation with the same reasoning and tools.
+                with self.lock, closing(self.team.connect()) as db:
+                    require(self.healthy, "团队账本或审计异常，已停止发送。", 503)
+                    check()
+                    self._reserve(db, p, cfg, job, step, limit, probe, body, preview=True)
+                fields = {k: body[k] for k in ("model", "input", "tools", "reasoning") if k in body}
+                counts, _ = self.transport(provider, key, "/v1/responses/input_tokens", fields, None)
+                size = counts.get("input_tokens") if isinstance(counts, dict) else None
+                require(integer(size, 1), "无法核实输入长度，已停止推理。", 502)
+                cap = request_price(cfg, probe)["inputLimit"]
+                require(size <= cap, f"输入超过 {cap} Token，请缩小选区或新开对话。", 413)
             with self.lock:
                 require(self.healthy, "团队账本或审计异常，已停止发送。", 503)
                 check()
@@ -846,7 +903,10 @@ class TeamAI:
                 "principal": principal,
                 "expires": now() + 600,
             }
-            return {"models": models, "draft": draft_id, "version": version}
+            result = {"models": models, "draft": draft_id, "version": version}
+            if provider == "gpt" and ASTRA in names and astra_price()["validUntil"] > now():
+                result["recommended"] = {"model": ASTRA, "effort": "medium", "price": astra_price()}
+            return result
 
     def _candidate(self, db, p, data):
         provider, model, effort, tools = (data[k] for k in ("provider", "model", "effort", "tools"))
@@ -871,6 +931,10 @@ class TeamAI:
         )
         price = data.get("price")
         charge(price)
+        if provider == "gpt" and model == ASTRA:
+            require(price["inputLimit"] <= 922000 and price["outputLimit"] <= 128000, PRICE_ERROR)
+            if price["source"] == astra_price()["source"]:
+                require(price["inputLimit"] <= 272000, "标准短上下文价格最多覆盖 272000 个输入 Token。")
         return {
             "provider": provider,
             "model": model,

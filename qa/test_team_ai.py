@@ -281,6 +281,51 @@ class TeamCases(unittest.TestCase):
         result = self.poll(self.start(subject), subject)
         return self.op("read", {"session": result["session"]}, subject)
 
+    def test_astra_budget_and_counted_continuations(self):
+        self.assertIn("尚未发布", self.op("preferences")["unavailable"])
+        self.wire.models.append(team_ai.ASTRA)
+        self.limits("team", 10_000_000, 50_000_000)
+        self.limits("test", 1_000_000)
+        self.limits("default", 5_000_000, 10_000_000)
+        state = self.manage("state")
+        cat = self.manage("catalog", provider="gpt", key=SECRET, version=state["version"])
+        price = team_ai.astra_price()
+        self.assertFalse(price["verified"])
+        if price["validUntil"] > team_ai.now():
+            self.assertEqual(cat["recommended"]["price"], price)
+        cfg = dict(provider="gpt", draft=cat["draft"], version=cat["version"],
+                   model=team_ai.ASTRA, effort="medium", tools=True,
+                   price=dict(price, validUntil=PRICE["validUntil"], verified=True))
+        self.assertEqual(self.manage("quote", **cfg)["turnMicros"], 895360)
+        counts = []
+
+        def dispatch(provider, key, path, body=None, progress=None):
+            if path == "/v1/responses/input_tokens":
+                self.assertEqual(set(body), {"model", "input", "tools", "reasoning"})
+                self.assertEqual(body["reasoning"], {"effort": "medium"})
+                return {"input_tokens": counts.pop(0)}, ""
+            return self.wire(provider, key, path, body, progress)
+
+        self.ai.transport = dispatch
+        for invalid in (None, True, 12001):
+            counts.append(invalid)
+            with self.assertRaises(AIError):
+                self.manage("test", **cfg)
+        self.assertEqual(len(self.wire.sent), 0)
+        counts.extend([12000, 12001])
+        with self.assertRaises(AIError):
+            self.manage("test", **cfg)
+        self.assertEqual(len(self.wire.sent), 1)
+        counts.extend([112, 240])
+        proof = self.manage("test", **cfg)["proof"]
+        self.manage("publish", **cfg, proof=proof, confirm=True)
+        self.assertEqual(self.op("preferences")["nextMicros"], 1607680)
+        counts.extend([128000, 128000])
+        self.poll(self.start())
+        self.assertEqual(counts, [])
+        self.assertEqual(len(self.wire.sent), 5)
+        print("PASS Astra bounded probes, tool continuations and member analysis")
+
     def test_publication_and_tool_proofs(self):
         self.assertFalse(self.op("preferences")["canUse"])
         for p in (self.a, LAB, dict(self.admin, control=False)):

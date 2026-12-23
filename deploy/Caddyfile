@@ -7,6 +7,17 @@
 (lab_workbench) {
 	header X-Performance-LAB shared-single-operator
 	route {
+		# Authenticated reads only. Exclude login, redirects, errors and all commands.
+		@memberRead {
+			protocol https
+			method GET
+			path /member/ /member/index.html /member/api/workspace
+		}
+		encode @memberRead zstd gzip {
+			match {
+				status 200
+			}
+		}
 		@adminHTTPS {
 			protocol https
 			path /super-admin /super-admin/* /member /member/*

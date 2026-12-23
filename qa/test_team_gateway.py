@@ -272,6 +272,30 @@ def run():
         )
         a2, _ = member(browser, origin, errors, "alice")
         assert a.evaluate("LAB_TEAM.role") == "analyst"
+        for p in (a, b, visitor):
+            v = send(p, "account/view")
+            assert [v["revision"], v["restoreEpoch"], v["epoch"]] == p.evaluate(
+                "[LAB_SHARED.revision(), LAB_SHARED.restoreEpoch(), LAB_TEAM.epoch]"
+            )
+        for path in ("/member/", "/member/index.html", "/member/api/workspace"):
+            zipped = a.request.get(origin + path, headers={"Accept-Encoding": "gzip"})
+            plain_body = a.request.get(origin + path, headers={"Accept-Encoding": "identity"})
+            assert zipped.status == plain_body.status == 200
+            assert zipped.headers.get("content-encoding") == "gzip"
+            assert "no-store" in zipped.headers["cache-control"]
+            assert zipped.body() == plain_body.body()
+        assert "content-encoding" not in a.request.get(origin + "/member/login").headers
+        stamp = a.evaluate("performance.timeOrigin")
+        a.locator('button[data-view="performanceAnalysis"]').first.click()
+        a.wait_for_function("S.view==='performanceAnalysis'")
+        a.go_back()
+        a.wait_for_function("S.view==='overview'")
+        a.go_forward()
+        a.wait_for_function("S.view==='performanceAnalysis'")
+        a.locator('button[data-view="overview"]').first.click()
+        a.wait_for_function("S.view==='overview'")
+        assert a.evaluate("performance.timeOrigin") == stamp
+        print("PASS member compression and checked history navigation")
         assert b.evaluate("LAB_TEAM.role") == "engineer"
         for p in (a, b, visitor):
             expect(
@@ -398,6 +422,7 @@ def run():
         send(admin, "team/users/disable", target, status=409)
         send(a, "account/check", status=401)
         send(a2, "account/check", status=401)
+        send(a2, "account/view", status=401)
         new, _ = member(browser, origin, errors, "alice")
         assert new.evaluate("LAB_TEAM.export && !LAB_TEAM.ai")
         assert send(new, "ai/read", sid)["rounds"] == 1
