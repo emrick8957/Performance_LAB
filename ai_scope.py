@@ -107,7 +107,22 @@ def screening(row, ttft, tpot):
     return "通过初筛" if valid and len(valid) == len(checks) else "待核"
 
 
-def make_record(key, item, run, batches):
+def batch_labels(imports, runs, refs):
+    """Only an import belonging to this suite proves a shared batch, as in scene selection."""
+    owners = {b["id"]: b.get("suiteId") for b in imports}
+    batches, labels = {}, {}
+    for k, ref in refs.items():
+        run = runs[k]
+        source = run.get("importId")
+        if source and run.get("suiteId") and owners.get(source) == run["suiteId"]:
+            labels[k] = batches.setdefault(source, f"B{len(batches) + 1}")
+        else:
+            # Keep unknowns separate even when lab_slice groups by batch.
+            labels[k] = "待核-" + ref
+    return labels
+
+
+def make_record(key, item, run, batch):
     require(
         not item.get("issues") and "load" in item and run.get("valid"),
         "记录缺少唯一的冻结执行依据，未发送。",
@@ -117,10 +132,9 @@ def make_record(key, item, run, batches):
     load = item["load"]
     observed = run.get("values") or {}
     targets = item["targets"]
-    source = run.get("file") or run.get("suiteId")
     row = dict(
         id=key,
-        batch=batches.setdefault(source, "B" + str(len(batches) + 1)),
+        batch=batch,
         path="MA" if item["path"] == "MA_SERVICE" else "昇腾",
         kind=item["kind"],
         phase=load["phase"]["value"],
@@ -353,8 +367,8 @@ def build_scope(store, intent):
         409,
     )
     refs = {k: f"R{i + 1:02d}" for i, k in enumerate(ids)}
-    batches = {}
-    rows = [make_record(refs[k], active[k], runs[k], batches) for k in ids]
+    labels = batch_labels(state.get("imports", []), runs, refs)
+    rows = [make_record(refs[k], active[k], runs[k], labels[k]) for k in ids]
     links = [
         {"id": refs[k], "run": k, "release": active[k]["releaseId"], "digest": digest(runs[k])} for k in ids
     ]
@@ -377,7 +391,7 @@ def build_scope(store, intent):
         fields={k: v[1] for k, v in METRICS.items()},
         records=rows,
         view=view,
-        notes="RAW 实测，CALCULATED 为明确派生值。input/output 是计划 Token 数，prefix 是公共前缀比例，g 是前缀数。"
+        notes="batch 是本轮匿名导入批次。待核编号仅代表单条记录，不能据此判断同批或异批。RAW 实测，CALCULATED 为明确派生值。input/output 是计划 Token 数，prefix 是公共前缀比例，g 是前缀数。"
         "ttftGoal 单位秒，tpotGoal 单位 ms。screen 为 LAB 依原目标重算的 P90 初筛，非正式验收。null 表示缺证或不适用。单次最高值不代表容量上限。",
     )
     require(len(compact(material).encode()) < 460000, "所选材料过长，请缩小范围。")

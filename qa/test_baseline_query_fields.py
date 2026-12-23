@@ -684,3 +684,8 @@ def main():
 
 if __name__=="__main__":
     main()
+    # Existing consoles know the query entry point but may predate the dedicated AI job.
+    if os.environ.get("LAB_QA_AI_SEPARATE") != "1":
+        from test_ai_analysis import main as test_ai_analysis
+        print("Running test_ai_analysis.py with baseline query acceptance", flush=True)
+        test_ai_analysis()

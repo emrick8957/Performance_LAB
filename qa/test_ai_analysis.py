@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -19,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import ai_provider
 import ai_service
-from ai_scope import AIError, build_scope, compact, compute, digest
+from ai_scope import AIError, batch_labels, build_scope, compact, compute, digest
 from shared_store import WorkspaceStore, empty_workspace
 from serve_shared import make_app
 from test_baseline_query_fields import fixture_pair, publish
@@ -29,12 +30,13 @@ GPT = "gpt-6.2-sol"
 SECRET = "synthetic-key-for-test"
 
 
-def populate(folder, lengths=(4096,), concurrencies=(1, 2, 4, 8)):
+def populate(folder, lengths=(4096,), concurrencies=(1, 2, 4, 8), mixed_rates=False):
     db = empty_workspace()
     for route in (MA, ASC):
         for length in lengths:
             for x in concurrencies:
-                suite, run = fixture_pair(f"{route}-{length}-{x}", 1, route=route, total=4 * x)
+                rate = 2 if mixed_rates and x == 1 else 0
+                suite, run = fixture_pair(f"{route}-{length}-{x}", 1, rate=rate, route=route, total=4 * x)
                 suite["profile"].update(model="example", version="0.34.0", quant="FP16", parallel="TP8")
                 suite["rows"][0].update(input_len=length, output_len=1024, concurrency=x, prefix_ratio=0)
                 run["values"].update(
@@ -217,6 +219,43 @@ def stream_test():
     )
 
 
+def batch_test():
+    imports = [dict(id=k, suiteId="suite", file="results.xlsx") for k in ("first", "second")]
+    runs = {
+        str(i): dict(suiteId="suite", importId=k, file="results.xlsx")
+        for i, k in enumerate(("first", "first", "second", None, None, "missing"))
+    }
+    runs["6"] = dict(suiteId="wrong", importId="first", file="results.xlsx")
+    refs = {k: "R" + k for k in runs}
+    labels = batch_labels(imports, runs, refs)
+    assert list(labels.values()) == ["B1", "B1", "B2", "待核-R3", "待核-R4", "待核-R5", "待核-R6"]
+    material = dict(records=[dict(id=refs[k], batch=labels[k], qps=10 + int(k)) for k in runs])
+    stats = compute(material, "lab_slice", dict(group="batch", ids=[], metrics=["qps"]), [])
+    assert len(stats) == 6 and stats["B1"]["qps"]["mean"] == 10.5 and stats["B2"]["qps"]["mean"] == 12
+    assert all(v["qps"]["count"] == 1 for k, v in stats.items() if k != "B1")
+    print("PASS same file across imports, shared import, missing and mismatched batch ownership")
+
+
+def check_reopen(store, active):
+    # A new interpreter has no access to the service's in-memory account cache.
+    code = """
+import sys
+from pathlib import Path
+sys.path[:0] = [sys.argv[1], sys.argv[1] + '/qa']
+from test_ai_analysis import Protocol, SECRET, WorkspaceStore, ai_service, digest
+service = ai_service.Service(WorkspaceStore(Path(sys.argv[2])), Protocol())
+actor = digest('QA')
+assert service.handle(actor, 'preferences', {})['active'] == sys.argv[3]
+assert not service.handle(digest('other'), 'preferences', {})['bindings']
+if sys.argv[3]:
+    assert service.account(actor)['bindings']['gpt']['key'] == SECRET
+else:
+    assert not service.account(actor)['bindings']
+"""
+    subprocess.run([sys.executable, "-B", "-X", "utf8", "-c", code, ROOT, store.path, active],
+                   check=True, timeout=25)
+
+
 def backend_test(store):
     transport = Protocol()
     service = ai_service.Service(store, transport)
@@ -260,7 +299,7 @@ def backend_test(store):
     assert SECRET not in compact(api("preferences"))
     if os.name == "nt":
         assert SECRET.encode() not in (service.dir / actor).read_bytes()
-        assert ai_service.Service(store, transport).handle(actor, "preferences", {})["active"] == "gpt"
+        check_reopen(store, "gpt")
     data = dict(
         generation=1, messageId=uuid4().hex, question="请比较", intent=intent, scopeId=scope["scopeId"]
     )
@@ -293,6 +332,9 @@ def backend_test(store):
     assert api("catalog", provider="gpt", version=1)["prefs"]["bindings"]["gpt"]["blocked"]
     denial(lambda: api("start", **data))
     assert not api("delete", provider="gpt", version=2, confirm=True)["bindings"]
+    if os.name == "nt":
+        check_reopen(store, "")
+        print("PASS Windows CurrentUser DPAPI save, fresh process reopen, actor isolation and deletion")
     print(
         "PASS frozen rows, tool scope, isolated credentials, no replay, stop, late response, revocation and deletion"
     )
@@ -445,6 +487,11 @@ def browser_tests(browser, store):
         ready(page)
         finished(page)
         assert transport.catalogs >= 5
+        click(page, "hide")
+        page.locator("select[data-pa=axis]").select_option("rate")
+        page.locator("[data-pa=all]").first.click()
+        expect(page.locator("[data-ai=open]")).to_be_disabled()
+        expect(page.locator(".pa-tools .ai-zone")).to_contain_text("8 条记录均无可分析档位")
         page.close()
         assert not errors, errors
     assert before == store.get(publisher=True)
@@ -452,6 +499,30 @@ def browser_tests(browser, store):
     print(
         "PASS 14 comparison metrics, heatmap A/B, PA groups, GPT/Kimi, per-model settings, no workspace writes"
     )
+
+
+def mixed_rates_test(browser, store):
+    transport = Protocol()
+    with server(store, transport) as (base, _):
+        page = browser.new_page(viewport=dict(width=1500, height=910))
+        page.goto(base + "/?view=performanceAnalysis")
+        bind(page)
+        axis = page.locator("select[data-pa=axis]")
+        axis.select_option("rate")
+        page.locator("[data-pa=all]").first.click()
+        expect(page.locator(".pa-tools .ai-zone")).to_contain_text("2 组 · 2 条 · 已排除 6 条")
+        click(page, "open")
+        finished(page)
+        material = json.loads(transport.requests[-1]["input"][1]["content"])["LAB"]
+        assert len(material["view"]["groups"]) == len(material["records"]) == 2
+        assert all(r["rate"] == 2 for r in material["records"])
+        click(page, "hide")
+        axis.select_option("c")
+        page.locator("[data-pa=all]").first.click()
+        expect(page.locator(".pa-tools .ai-zone")).to_contain_text("8 条")
+        expect(page.locator(".pa-tools .ai-zone")).not_to_contain_text("已排除")
+        page.close()
+    print("PASS zero and mixed request rate, filtered AI scope and axis change")
 
 
 def cross_page(browser, store):
@@ -512,12 +583,15 @@ def cross_page(browser, store):
 
 def main():
     stream_test()
+    batch_test()
     with TemporaryDirectory() as folder, sync_playwright() as pw:
         store = populate(folder)
         backend_test(store)
         browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"))
         try:
             browser_tests(browser, store)
+            with TemporaryDirectory() as mixed:
+                mixed_rates_test(browser, populate(mixed, mixed_rates=True))
             with TemporaryDirectory() as larger:
                 cross_page(browser, populate(larger, (1024, 2048, 4096, 8192), (1, 2, 4, 8, 16, 32, 64)))
         finally:

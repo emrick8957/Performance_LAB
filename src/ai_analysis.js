@@ -68,7 +68,7 @@ window.labAI = (() => {
     const entry=S.view;
     if(!names[entry]) return null;
     const records=v7rows();
-    let ids=[], extra={}, blocked='', hidden=[];
+    let ids=[], extra={}, blocked='', hidden=[], excluded='';
     if(entry==='history') {
       const found=new Set(v7queryRows().map(r=>r.key));
       ids=sorted(query);
@@ -84,8 +84,14 @@ window.labAI = (() => {
       if(!heat.pairs.length) blocked='当前勾选没有完整配对，可返回普通对比分析原值。';
     } else {
       if(paState.source!=='baseline') blocked='本期 AI 仅使用已发布基线，未授权发送摸高过程轨迹。';
-      const groups=paActive.map(a=>a.levels.map(l=>({ids:l.points.map(p=>p.runId),rep:l.rep?.runId??null})));
+      const groups=paActive.filter(a=>a.levels.length).map(a=>a.levels.map(l=>({ids:l.points.map(p=>p.runId),rep:l.rep?.runId??null})));
       ids=groups.flat(1).flatMap(l=>l.ids);
+      const skipped=paActive.reduce((n,a)=>n+a.group.points.length,0)-ids.length;
+      if(skipped && !blocked) {
+        const reason=paState.axis==='rate'?'请求速率为 0 或无效':'当前轴无有效档位';
+        excluded=' · 已排除 '+skipped+' 条（'+reason+'）';
+        if(!ids.length) blocked='所选 '+skipped+' 条记录均无可分析档位（'+reason+'），请切换分析维度或重新选择。';
+      }
       extra={groups,axis:paState.axis,slo:{...paState.slo},rules:{...paState.rules},strict:paState.strict};
     }
     const byKey=new Map(records.map(r=>[r.key,r]));
@@ -93,7 +99,7 @@ window.labAI = (() => {
     const intent={entry,revision:LAB_SHARED.revision(),...extra,ids,releases};
     const info=(extra.groups?extra.groups.length+' 组 · ':'')+ids.length+' 条'+
       (extra.pairs?' · '+extra.pairs.length+' 对 · '+(ids.length-2*extra.pairs.length)+' 条未配':'');
-    return {intent,hidden,blocked,info,serial:JSON.stringify(intent)};
+    return {intent,hidden,blocked,info:info+excluded,serial:JSON.stringify([intent,excluded])};
   }
   function stop() {
     const old=running;

@@ -1,6 +1,7 @@
 """Final combined-version archive and offline recovery. No old service required."""
 from contextlib import closing
 import hashlib
+import io
 from pathlib import Path
 import sqlite3
 import sys
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy"))
 import release_recovery as archive
+import release_pipeline as pipeline
 
 
 def legacy_fixture(root):
@@ -32,6 +34,31 @@ def legacy_fixture(root):
         """)
         db.execute("INSERT INTO objects VALUES (?,?)", (key, len(content)))
     return objects / key
+
+
+class PipelineCleanupTests(unittest.TestCase):
+    @patch.object(pipeline, "TemporaryDirectory")
+    @patch.object(pipeline.time, "sleep")
+    def test_cleanup_error_keeps_original_failure(self, sleep, temporary):
+        log = io.BytesIO()
+        temporary.return_value.cleanup.side_effect = PermissionError("driver busy")
+        with self.assertRaisesRegex(pipeline.ReleaseError, "original"):
+            with pipeline.pipeline_directory(log):
+                raise pipeline.ReleaseError("original")
+        self.assertIn(b"driver busy", log.getvalue())
+        with self.assertRaises(PermissionError):
+            with pipeline.pipeline_directory(log):
+                pass
+
+    @patch.object(pipeline, "TemporaryDirectory")
+    @patch.object(pipeline.time, "sleep")
+    def test_retry_only_cleanup(self, sleep, temporary):
+        cleanup = temporary.return_value.cleanup
+        cleanup.side_effect = [PermissionError("driver busy"), None]
+        with patch.object(pipeline.os, "name", "nt"):
+            with pipeline.pipeline_directory(io.BytesIO()):
+                self.assertFalse(cleanup.called)
+        self.assertEqual(cleanup.call_count, 2)
 
 
 class RetirementArchiveTests(unittest.TestCase):

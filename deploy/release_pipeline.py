@@ -1,4 +1,5 @@
 """Build and test an exact Git revision, then call the Windows release switch."""
+from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 import os
@@ -168,6 +169,28 @@ def test_workload_release(interpreter, tree, env, log):
                      tree / "qa" / script, *args], log, cwd=tree, env=env, timeout=240)
 
 
+@contextmanager
+def pipeline_directory(log):
+    """Allow the Windows browser driver to release its handle without masking a test failure."""
+    temp = TemporaryDirectory(prefix="performance-lab-ci-")
+    try:
+        yield temp.name
+    finally:
+        original = sys.exc_info()[1]
+        for attempt in range(8):
+            try:
+                temp.cleanup()
+                break
+            except OSError as exc:
+                if os.name == "nt" and isinstance(exc, PermissionError) and attempt < 7:
+                    time.sleep(0.5)
+                    continue
+                if original is None:
+                    raise
+                log_line(log, f"临时目录清理失败，保留原始测试错误：{exc}")
+            break
+
+
 def run_pipeline(config, git, revision, profile, deploy, log, stage):
     if profile not in PROFILES:
         raise ReleaseError("未知验收范围")
@@ -175,7 +198,7 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
         raise ReleaseError("找不到 Node.js，JS 语法检查需要 --node")
     if not config.qa_python.is_file():
         raise ReleaseError("找不到 QA Python，请检查 --qa-python")
-    with TemporaryDirectory(prefix="performance-lab-ci-") as directory:
+    with pipeline_directory(log) as directory:
         work = Path(directory).resolve()
         tree = work / "tree"
         archive = work / "commit.zip"
@@ -238,8 +261,13 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                            "test_dual_path_compare.py", "test_ai_analysis.py", "test_baseline_browser.py"):
                 path = tree / "qa" / script
                 if path.is_file() or script in ("test_shared_web.py", "test_nav_first_render.py"):
+                    # Older consoles run AI as part of query acceptance. This runner gives it a separate timeout.
+                    test_env = env
+                    if script == "test_baseline_query_fields.py" and (tree / "qa/test_ai_analysis.py").is_file():
+                        test_env = {**env, "LAB_QA_AI_SEPARATE": "1"}
+                    limit = 300 if script == "test_baseline_browser.py" else 160
                     run_command([interpreter, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, path],
-                                log, cwd=tree, env=env, timeout=160)
+                                log, cwd=tree, env=test_env, timeout=limit)
             test_workload_release(interpreter, tree, env, log)
             if has_pa:
                 for script in ("test_pa_projection.py", "test_pa_browser.py"):

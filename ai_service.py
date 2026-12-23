@@ -27,7 +27,8 @@ def protect(data, decrypt=False):
     try:
         require(
             fn(ctypes.byref(src), None, None, None, None, 1, ctypes.byref(dst)),
-            "当前系统用户无法访问凭据，请联系工作台管理员。",
+            "Windows 无法解密模型凭据，请核对 LAB 服务账号和用户配置文件。"
+            if decrypt else "Windows 无法保护模型凭据，设置未保存。请检查 LAB 服务账号是否已加载用户配置文件。",
             503,
         )
         return ctypes.string_at(dst.data, dst.size)
