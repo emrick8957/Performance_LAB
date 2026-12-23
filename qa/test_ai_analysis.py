@@ -256,6 +256,39 @@ else:
                    check=True, timeout=25)
 
 
+def credential_replace_test():
+    with TemporaryDirectory() as folder:
+        target = Path(folder) / "synthetic"
+        target.write_bytes(b"old")
+        replace = os.replace
+        errors = []
+        for code in (5, 32, 33, 112):
+            failure = OSError()
+            failure.winerror = code
+            errors.append(failure)
+
+        def busy(src, dst):
+            if pending:
+                raise pending.pop(0)
+            replace(src, dst)
+
+        pending = errors[:3]
+        with patch.object(ai_service.os, "replace", side_effect=busy) as call:
+            ai_service.save_encrypted(target, b"updated")
+            assert call.call_count == 4 and target.read_bytes() == b"updated"
+        for exc, attempts in ((errors[0], 6), (errors[-1], 1)):
+            with patch.object(ai_service.os, "replace", side_effect=exc) as call:
+                try:
+                    ai_service.save_encrypted(target, b"discard")
+                except AIError as error:
+                    assert error.status == 503 and str(target) not in str(error)
+                else:
+                    raise AssertionError("Failed write reported success")
+                assert call.call_count == attempts
+            assert target.read_bytes() == b"updated" and list(target.parent.iterdir()) == [target]
+    print("PASS credential replace retry, bounded failure, unrelated IO error and original file retained")
+
+
 def backend_test(store):
     transport = Protocol()
     service = ai_service.Service(store, transport)
@@ -331,6 +364,14 @@ def backend_test(store):
     transport.models = ["gpt-5.4"]
     assert api("catalog", provider="gpt", version=1)["prefs"]["bindings"]["gpt"]["blocked"]
     denial(lambda: api("start", **data))
+    if os.name == "nt":
+        before = api("preferences")
+        protected = (service.dir / actor).read_bytes()
+        with patch.object(ai_service.os, "replace", side_effect=PermissionError()):
+            denial(lambda: api("delete", provider="gpt", version=2, confirm=True))
+        assert api("preferences") == before and (service.dir / actor).read_bytes() == protected
+        assert not list(service.dir.glob("*.tmp"))
+        print("PASS failed credential deletion retains protected file and current settings")
     assert not api("delete", provider="gpt", version=2, confirm=True)["bindings"]
     if os.name == "nt":
         check_reopen(store, "")
@@ -584,6 +625,7 @@ def cross_page(browser, store):
 def main():
     stream_test()
     batch_test()
+    credential_replace_test()
     with TemporaryDirectory() as folder, sync_playwright() as pw:
         store = populate(folder)
         backend_test(store)

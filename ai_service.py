@@ -7,7 +7,7 @@ import re
 import secrets
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, suppress
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 
@@ -53,6 +53,25 @@ def clean_error(exc):
     return exc if isinstance(exc, AIError) else AIError("请求无效或模型响应不完整，请重新核对后再试。", 502)
 
 
+def save_encrypted(target, encrypted):
+    """Install one encrypted snapshot. Windows readers can briefly deny replacement."""
+    tmp = target.with_name(target.name + "." + token() + ".tmp")
+    try:
+        tmp.write_bytes(encrypted)
+        for delay in (0.02, 0.05, 0.1, 0.2, 0.4, None):
+            try:
+                os.replace(tmp, target)
+                return
+            except OSError as exc:
+                if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
+                    raise
+                time.sleep(delay)
+    except OSError:
+        with suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        raise AIError("模型设置未保存，原配置已保留。请稍后重试，若仍失败请检查存储权限和空间。", 503) from None
+
+
 class Service:
     def __init__(self, store, transport=api.request):
         self.store, self.transport = store, transport
@@ -82,9 +101,7 @@ class Service:
         )
         if os.name == "nt":
             self.dir.mkdir(mode=0o700, exist_ok=True)
-            tmp = self.dir / (actor + "." + token() + ".tmp")
-            tmp.write_bytes(protect(compact(nxt).encode()))
-            os.replace(tmp, self.dir / actor)
+            save_encrypted(self.dir / actor, protect(compact(nxt).encode()))
         prefs.update(nxt)
         for k in list(self.drafts):
             if self.drafts[k]["actor"] == actor:
