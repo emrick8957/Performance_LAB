@@ -211,11 +211,21 @@ def setup(h):
     assert h.protocol.calls == 2
     p.locator('select[name="effort"]').select_option("low")
     expect(p.locator('[data-ta="publish"]')).to_be_disabled()
+    expect(p.locator('[data-ta="publish"]')).to_have_text("请先测试连接")
     click(p, "quote")
     click(p, "test")
     click(p, "publish")
     click(p, "activate")
     expect(p.locator(".tai-live")).to_contain_text("gpt-5.4-mini")
+    expect(p.locator('[data-ta="publish"]')).to_have_text("当前配置已生效")
+    expect(p.locator('[data-ta="publish"]')).to_be_disabled()
+    click(p, "close")
+    opening(p, "model")
+    expect(p.locator('[data-ta="publish"]')).to_have_text("当前配置已生效")
+    p.locator('select[name="effort"]').select_option("medium")
+    expect(p.locator('[data-ta="publish"]')).to_have_text("请先测试连接")
+    p.locator('select[name="effort"]').select_option("low")
+    expect(p.locator('[data-ta="publish"]')).to_have_text("当前配置已生效")
     h.protocol.offline = True
     click(p, "catalog")
     expect(p.locator("#team-ai")).to_contain_text("目录读取失败")
@@ -228,20 +238,96 @@ def setup(h):
     expect(p.locator('select[name="effort"]')).to_be_disabled()
     click(p, "close")
     print("PASS budget pools, inheritance, GPT quote/test/proof/publish, stale catalog and Kimi mode")
+    print("PASS model status distinguishes active, changed and tested candidates")
     return p
 
 
-def ask(p, question, expected, *, adjust=False):
+def ask(p, question, expected):
     p.locator("#ai-question").fill(question)
     ai(p, "send")
-    expect(p.locator("#ai-dialog")).to_contain_text("发送前确认")
-    if adjust:
-        p.locator("#ai-turn-limit").fill("0.75")
-        ai(p, "authorize")
-        expect(p.locator("#ai-turn-limit")).to_have_value("0.75")
-    ai(p, "authorize")
+    expect(p.locator("#ai-dialog")).not_to_be_visible()
     expect(p.locator("#ai-body .ai-content")).to_have_count(expected)
     expect(p.locator("#ai-body img")).to_have_count(0)
+
+
+def pause_preview(p):
+    # Hold only the local preview reply to exercise cancellation/races without a model call.
+    p.evaluate("""()=>{
+      const original=LAB_TEAM.post;
+      window.qaResumePreview=null;
+      LAB_TEAM.post=async (path,data,...rest)=>{
+        const reply=await original(path,data,...rest);
+        if(path==='/api/ai/preview'){
+          window.qaPreview={data,reply};
+          await new Promise(resolve=>window.qaResumePreview=resolve);
+        }
+        return reply;
+      };
+      window.qaRestorePreview=()=>{
+        LAB_TEAM.post=original;
+        window.qaResumePreview();
+      };
+    }""")
+
+
+def resume_preview(p):
+    p.evaluate("qaRestorePreview()")
+
+
+def direct_budget(h):
+    admin = actor("root", "admin", control=True)
+    def limits(day, month):
+        h.service.handle(admin, "admin/limits",
+                         dict(scope="default", dayMicros=day, monthMicros=month), lambda: True)
+    limits(750000, 2000000)
+    p = h.page(actor("auto-budget"))
+    try:
+        p.locator("[data-ai-id]").first.check()
+        ai(p, "open")
+        expect(p.locator('[data-ai="target"],[data-ai="temporary"],[data-ai-check="once"]')).to_have_count(0)
+        p.locator(".ai-send-details summary").click()
+        expect(p.locator("[data-ai-budget]")).to_have_text("$0.75")
+        h.screen(p, "team-direct-details")
+        pause_preview(p)
+        before = h.protocol.calls
+        starts = h.requests.count("start")
+        p.locator("#ai-question").fill("取消尚未发送的请求")
+        p.locator("#ai-question").press("Enter")
+        p.wait_for_function("typeof qaResumePreview==='function'")
+        quote = p.evaluate("qaPreview")
+        assert quote["data"]["autoLimit"] and quote["reply"]["turnMicros"] == 750000
+        expect(p.locator("#ai-live")).to_contain_text("核对范围和额度")
+        expect(p.locator("#ai-dialog")).not_to_be_visible()
+        assert h.protocol.calls == before
+        previews = h.requests.count("preview")
+        p.locator("#ai-question").evaluate(
+            """el=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))"""
+        )
+        assert h.requests.count("preview") == previews
+        ai(p, "stop")
+        expect(p.locator("#ai-body .ai-note")).to_contain_text("已取消发送")
+        resume_preview(p)
+        p.wait_for_timeout(200)
+        assert h.requests.count("start") == starts and h.protocol.calls == before
+        ask(p, "直接发送并保存", 1)
+        ai(p, "new")
+        expect(p.locator("#ai-body .ai-content")).to_have_count(0)
+        ask(p, "独立新对话", 1)
+        assert "直接发送并保存" not in json.dumps(h.protocol.requests[-1], ensure_ascii=False)
+        ai(p, "history")
+        expect(p.locator(".tai-history")).to_have_count(2)
+        click(p, "close")
+        limits(0, 2000000)
+        before = h.protocol.calls
+        p.locator("#ai-question").fill("额度不足仍保留草稿")
+        ai(p, "send")
+        expect(p.locator("#ai-body .ai-note")).to_contain_text("额度不足")
+        expect(p.locator("#ai-question")).to_have_value("额度不足仍保留草稿")
+        assert h.protocol.calls == before
+    finally:
+        p.close()
+        limits(7000000, 50000000)
+    print("PASS direct send, automatic budget, stop before dispatch and simple controls")
 
 
 def conversation(h):
@@ -255,19 +341,16 @@ def conversation(h):
     ai(p, "accept")
     before = h.protocol.calls
     expect(p.locator("#lab-ai")).to_contain_text("已选择 2 条")
-    p.locator("#ai-question").fill("本人独有问题")
-    ai(p, "send")
-    h.screen(p, "team-confirm")
-    ai(p, "close")
     assert h.protocol.calls == before
-    ask(p, "本人独有问题", 1, adjust=True)
+    expect(p.locator('[data-ai="target"],[data-ai="temporary"],[data-ai-check="once"]')).to_have_count(0)
+    ask(p, "本人独有问题", 1)
     expect(p.locator("#ai-body svg")).to_have_count(1)
-    p.locator("[data-ai-check=once]").check()
-    ask(p, "仅此一题", 2)
-    assert "本人独有问题" not in json.dumps(h.protocol.requests[-1], ensure_ascii=False)
     ask(p, "连续第二轮", 2)
-    sent = json.dumps(h.protocol.requests[-1], ensure_ascii=False)
-    assert "本人独有问题" in sent and "仅此一题" not in sent
+    assert "本人独有问题" in json.dumps(h.protocol.requests[-1], ensure_ascii=False)
+    ai(p, "again")
+    expect(p.locator("#ai-body .ai-content")).to_have_count(3)
+    assert "本人独有问题" not in json.dumps(h.protocol.requests[-1], ensure_ascii=False)
+    expect(p.locator("#ai-dialog")).not_to_be_visible()
     ai(p, "history")
     expect(p.locator(".tai-history")).to_have_count(1)
     click(p, "pin:0")
@@ -295,9 +378,8 @@ def conversation(h):
     assert p.evaluate("labAI.selected()") == h.fixture["ids"][:2]
     p.evaluate("filtered=false;render()")
     ai(p, "open")
-    ai(p, "temporary")
-    expect(p.locator("#lab-ai")).to_contain_text("临时对话")
-    ask(p, "临时私有问题", 1)
+    ai(p, "new")
+    expect(p.locator("#ai-body .ai-content")).to_have_count(0)
     ai(p, "hide")
     opening(p, "history")
     expect(p.locator(".tai-history")).to_have_count(1)
@@ -307,7 +389,7 @@ def conversation(h):
     assert p.evaluate("localStorage.length+sessionStorage.length") == 0
     p.close()
     print(
-        "PASS scoped preview, cancel, lower turn cap, continuous, once, temporary, edit/search and restored charts"
+        "PASS direct questions, regeneration, continuous history, edit/search and restored charts"
     )
 
 
@@ -450,7 +532,6 @@ def billing(h, admin):
     h.protocol.hold_receipt = True
     p.locator("#ai-question").fill("不完整回执")
     ai(p, "send")
-    ai(p, "authorize")
     expect(p.locator("#ai-body .ai-note")).to_contain_text("回执")
     h.protocol.hold_receipt = False
     expect(p.locator("#ai-question")).to_have_value("不完整回执")
@@ -478,9 +559,11 @@ def model_change(h, admin):
     p.locator("[data-ai-id]").first.check()
     ai(p, "open")
     ask(p, "旧型号的私有问题", 1)
-    p.locator("#ai-question").fill("旧型号待确认")
+    pause_preview(p)
+    p.locator("#ai-question").fill("旧型号待发送")
     ai(p, "send")
-    expect(p.locator("#ai-dialog")).to_contain_text("GPT")
+    p.wait_for_function("typeof qaResumePreview==='function'")
+    assert p.evaluate("qaPreview.reply.provider") == "gpt"
     opening(admin, "model")
     click(admin, "provider:kimi")
     choose_model(admin, "kimi-k2.6")
@@ -496,20 +579,15 @@ def model_change(h, admin):
     expect(admin.locator(".tai-live")).to_contain_text("Kimi")
     click(admin, "close")
     assert h.protocol.calls == before + 1
-    ai(p, "authorize")
+    resume_preview(p)
     expect(p.locator("#lab-ai")).to_contain_text("模型已变化")
     expect(p.locator("#ai-question")).to_have_count(0)
     assert h.protocol.calls == before + 1
     ai(p, "new")
     ai(p, "accept")
     expect(p.locator("#lab-ai")).to_contain_text("Kimi")
-    p.locator("#ai-question").fill("新型号首问")
-    ai(p, "send")
-    expect(p.locator("#ai-dialog")).to_contain_text("Kimi")
-    expect(p.locator("#ai-dialog")).not_to_contain_text("回交")
-    assert h.protocol.calls == before + 1
-    ai(p, "authorize")
-    expect(p.locator("#ai-body .ai-content")).to_have_count(1)
+    ask(p, "新型号首问", 1)
+    assert h.protocol.calls == before + 2
     ask(p, "再问一次", 2)
     assert h.protocol.calls == before + 3
     assert "旧型号" not in json.dumps(h.protocol.requests[-1], ensure_ascii=False)
@@ -521,7 +599,7 @@ def model_change(h, admin):
     click(admin, "suspend")
     expect(admin.locator(".tai-live")).to_contain_text("已暂停")
     click(admin, "close")
-    print("PASS expired GPT confirmation, isolated Kimi direct-mode branch, one call per turn and pause")
+    print("PASS stale direct GPT preview, isolated Kimi direct-mode branch, one call per turn and pause")
 
 
 def bundled(h):
@@ -688,6 +766,7 @@ def main():
             admin = setup(h)
             if args.bundle:
                 bundled(h)
+            direct_budget(h)
             conversation(h)
             isolation(h)
             entrypoints(h)

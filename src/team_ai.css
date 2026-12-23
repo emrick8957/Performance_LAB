@@ -32,6 +32,7 @@
 #team-ai .ta-main {background:var(--ta-accent); border-color:var(--ta-accent); color:white}
 #team-ai .ta-danger {background:#b52e49; border-color:#b52e49; color:white}
 #team-ai .ta-main:not(:disabled):hover {background:#056875; color:#fff}
+#team-ai .ta-current:disabled {background:#e9f6ef;border-color:#b8dfc8;color:#11633b;opacity:1;cursor:default}
 #team-ai .ta-danger:not(:disabled):hover {background:#90233a; border-color:#90233a; color:#fff}
 #team-ai button:focus-visible,#team-ai input:focus-visible,#team-ai select:focus-visible {outline:2px solid #1594a8; outline-offset:2px}
 #team-ai .tai-hint,#team-ai small {font-size:12px; color:var(--ta-sub); margin:6px 0}

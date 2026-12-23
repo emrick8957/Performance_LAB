@@ -26,6 +26,9 @@ body.ai-split{--ai-width:clamp(440px,35vw,660px);padding-right:var(--ai-width)}
 .ai-content p,#ai-live{margin:7px 0;line-height:1.8;white-space:pre-wrap}.ai-content h3{margin:12px 0 5px;font-size:16px}
 #lab-ai details,#ai-dialog details{padding:8px 10px;background:#f6f9fb;border-radius:7px;margin:12px 0;font-size:12px}
 #lab-ai summary,#ai-dialog summary{color:#356078;cursor:pointer}
+#lab-ai .ai-send-details{margin:6px 0 0;padding:5px 8px}
+#lab-ai .ai-send-info{max-height:26vh;overflow:auto}
+#lab-ai .ai-send-info p{margin:6px 0;line-height:1.5}
 #lab-ai .ai-ref,#ai-dialog .ai-ref{border:0;background:#e7f5f6;color:#076477;padding:1px 5px;margin:1px 2px}
 .ai-compose{border-top:1px solid var(--stroke);padding:11px 14px}.ai-compose>.ai-row button{color:#156576;border-radius:15px!important;padding:4px 9px!important}
 .ai-box{padding:7px 10px;border:1px solid #b9d2de;margin:8px 0;border-radius:10px}

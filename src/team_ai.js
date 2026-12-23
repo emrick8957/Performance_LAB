@@ -356,7 +356,7 @@ window.labTeamAI = (() => {
     s.provider=p;
     if(!s.providers[p]){
       const d=s.providers[p]={provider:p,model:saved?.model||'',effort:saved?.effort||'',tools:saved?.tools??true,
-        models:[],replace:!saved,memo:new Map(),price:saved?.price||{},ready:false};
+        models:[],replace:!saved,memo:new Map(),price:structuredClone(saved?.price||{}),ready:false};
       if(saved){
         for(const [model,effort] of Object.entries(saved.memo||{}))d.memo.set(model,{effort});
         remember(d);
@@ -443,19 +443,46 @@ window.labTeamAI = (() => {
     if(field('tools'))d.tools=field('tools').checked;
     remember(d);
   }
+  const comparable=obj=>JSON.stringify(obj,(_key,value)=>
+    value&&typeof value==='object'&&!Array.isArray(value)?
+      Object.fromEntries(Object.entries(value).sort(([a],[b])=>a<b?-1:a>b?1:0)):value);
+  const validPrice=p=>p?.verified&&p.validUntil*1000>Date.now();
+  function publishState(s){
+    const d=candidate(s), saved=s.state.bindings[d.provider];
+    const tested=!!d.proof&&d.proof.expires*1000>Date.now();
+    const active=s.state.active===d.provider&&saved&&!saved.blocked&&validPrice(saved.price)&&
+      !d.newKey&&!d.replace&&saved.model===d.model&&saved.effort===d.effort&&saved.tools===d.tools&&
+      comparable(saved.price)===comparable(d.price);
+    return {tested,active};
+  }
+  function refreshPublishState(s){
+    const d=candidate(s), publish=find('[data-ta="publish"]');
+    if(!publish)return;
+    const {tested,active}=publishState(s);
+    publish.disabled=!tested;
+    publish.textContent=tested?'发布团队配置':active?'当前配置已生效':'请先测试连接';
+    publish.classList.toggle('ta-main',tested);
+    publish.classList.toggle('ta-current',!tested&&!!active);
+    const msg=find('.tai-proof');
+    if(msg){
+      msg.hidden=!d.proof&&!active;
+      msg.textContent=tested?'测试通过 · 发布凭据有效至 '+time(d.proof.expires):
+        active?'当前配置正在使用，修改后需重新测试。':'测试凭据已过期，请重新测试。';
+    }
+  }
   function invalidate(s){
     const d=candidate(s);d.proof=null;
-    const publish=find('[data-ta="publish"]');
-    if(publish)publish.disabled=true;
-    const msg=find('.tai-proof');
-    if(msg)msg.textContent='设置已变化，请重新测试。';
+    collect(s);
+    refreshPublishState(s);
   }
   function drawProvider(s,loading=''){
     const d=candidate(s),{active,bindings,generation,retentionDays}=s.state;
     const saved=bindings[d.provider],live=bindings[active];
     const item=d.models.find(m=>m.id===d.model);
     const ok=d.ready&&item?.modes.includes(d.effort);
-    const summary='<div class="tai-live"><small>当前团队配置'+(generation?' · 第 '+value(generation)+' 版':'')+'</small>'+
+    const enabled=live&&!live.blocked&&validPrice(live.price);
+    const summary='<div class="tai-live"><small>'+(enabled?'当前生效配置':live?'当前绑定 · 价格待复核':'当前团队配置')+
+      (generation?' · 第 '+value(generation)+' 版':'')+'</small>'+
       row('<b>'+esc(live?modelLabel(live):generation?'已暂停':'尚未发布')+'</b>',active?button('pause','停用团队 AI','ta-warn'):'')+
       (saved?.blocked?notice(saved.reason||'此型号已暂停，需要重新验证。'):'')+
       hint('用于基线查询、基线对比和性能分析。共享临时分析请在「账号管理」单独授权。')+'</div>';
@@ -484,14 +511,15 @@ window.labTeamAI = (() => {
         body+=priceControls(d);
       }
       if(saved?.verified)body+=hint('上次验证　'+time(saved.verified));
-      if(d.proof)body+='<p class="tai-proof">测试通过 · 发布凭据有效至 '+time(d.proof.expires)+' · 现用配置尚未更改</p>';
-      foot=button('quote','测试连接','',!ok)+button('publish','发布团队配置','ta-main',!d.proof);
+      body+='<p class="tai-proof" hidden></p>';
+      foot=button('quote','测试连接','',!ok)+button('publish','请先测试连接','',true);
     }
     body+=hint(loading||d.message||'')+
       '<details><summary>个人历史保留策略 · '+value(retentionDays)+' 天</summary><div class="tai-filters">'+
       select('days','新会话保留天数',[30,90,180].map(n=>[String(n),n+' 天']),String(retentionDays))+button('retain','保存策略')+
       '</div>'+hint('只影响之后新建的会话。旧会话沿用原策略，成功的连续回答会重新计算到期时间。')+'</details>';
     draw(s,body,foot);
+    refreshPublishState(s);
   }
   function testPayload(s){
     const {provider,model,effort,tools,draft,price}=candidate(s);
@@ -554,17 +582,27 @@ window.labTeamAI = (() => {
         draw(s,hint('正在验证团队配置，已受理的请求可能计费。'));
         try{
           d.proof=await post('test',d.request);
-          d.message='测试请求 '+d.proof.receipts.length+' 次。可在「用量与费用」核对。';
+          const proof=d.proof;
+          d.message='测试请求 '+proof.receipts.length+' 次。可在「用量与费用」核对。';
+          setTimeout(()=>{
+            if(s===screen&&candidate(s)===d&&d.proof===proof){
+              refreshPublishState(s);
+              const activate=find('[data-ta="activate"]');
+              if(activate){activate.disabled=true;alert('测试凭据已过期，请重新测试。')}
+            }
+          },Math.max(0,proof.expires*1000-Date.now()+20));
         }catch(e){d.message='测试未通过，未发布。'+e.message}
         if(s===screen)drawProvider(s);return;
       }
       case 'publish':{
-        if(!d.proof||JSON.stringify(d.request)!==JSON.stringify(testPayload(s)))return alert('配置已变化，请重新测试。');
+        if(!publishState(s).tested||comparable(d.request)!==comparable(testPayload(s)))return alert('配置已变化或测试凭据过期，请重新测试。');
         return modelConfirm(s,'activate','确认发布团队配置',
           '<p>现用　'+esc(modelLabel(s.state.bindings[s.state.active]))+'</p><p>发布　'+esc(modelLabel(d))+'</p>'+
           notice('更换配置后，旧会话仅可回看，旧任务停止后续请求。已受理的费用仍将结算。相同配置复检不切换版本。'),'确认发布');
       }
-      case 'activate':return updateState(s,'publish',{...d.request,proof:d.proof.proof,confirm:true});
+      case 'activate':
+        if(!publishState(s).tested)return alert('测试凭据已过期，请重新测试。');
+        return updateState(s,'publish',{...d.request,proof:d.proof.proof,confirm:true});
       case 'pause':return modelConfirm(s,'suspend','停用团队 AI',notice('将停止新请求和后续回交，保留已有费用与有权回看的历史。恢复前需要重新测试并发布。'),'确认停用');
       case 'suspend':return updateState(s,'pause',{version});
       case 'remove-key':return modelConfirm(s,'remove','删除 '+providers[p]+' 凭据',

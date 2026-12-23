@@ -415,6 +415,7 @@ class TeamAI:
             "nextMicros": 0,
             "maxRequests": 0,
             "maxTurnMicros": 0,
+            "defaultTurnMicros": 0,
         }
         with closing(self.team.store.connect()) as c:
             info["revision"] = c.execute("SELECT revision FROM workspace_meta WHERE singleton=1").fetchone()[
@@ -447,6 +448,7 @@ class TeamAI:
             nextMicros=q["nextMicros"],
             maxRequests=q["maxRequests"],
             maxTurnMicros=q["turnMicros"],
+            defaultTurnMicros=self._default_turn_limit(db, p, q) if p["ai"] else 0,
         )
         return info
 
@@ -548,6 +550,10 @@ class TeamAI:
             "monthMicros": available[1],
             "priorMicros": prior,
         }
+
+    def _default_turn_limit(self, db, p, cost):
+        balance = self._balance(db, personal_pool(p))
+        return min(cost["turnMicros"], balance["dayMicros"], balance["monthMicros"])
 
     def _usage(self, db, p, data, admin):
         only(data, "from to model subject" if admin else "from to model")
@@ -1367,6 +1373,20 @@ class TeamAI:
         }
 
     def _preview(self, db, p, data):
+        if "autoLimit" in data:
+            require(data["autoLimit"] is True and "turnMicros" not in data)
+            _, _, cost = self._active(db)
+            limit = self._default_turn_limit(db, p, cost)
+            require(
+                limit >= cost["nextMicros"],
+                f"额度不足，单次请求需预占 ${cost['nextMicros'] / 1000000:.6f}，"
+                f"当前可用 ${limit / 1000000:.6f}。请核对用量或等待额度恢复。",
+                429,
+            )
+            # The ticket signs the exact cap returned to the caller. Existing
+            # explicit-cap previews continue to use the same API contract.
+            data = {k: v for k, v in data.items() if k != "autoLimit"}
+            data["turnMicros"] = limit
         ctx = self._context(db, p, data)
         ticket = self._ticket(p, "send", signature=ctx["signature"])
         expires = min(self.tickets[ticket]["expires"], ctx["cfg"]["price"]["validUntil"])

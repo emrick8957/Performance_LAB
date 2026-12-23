@@ -2,7 +2,7 @@
 window.labAI = (() => {
   'use strict';
   const team = window.LAB_TEAM, hub = window.labTeamAI;
-  const shared = team?.role==='shared';
+  const shared = team?.role==='shared', temporary=!!shared;
   const enabled = !LC_ADMIN && (team ? !team.control && (shared ? team.ai :
     ['engineer','analyst','admin'].includes(team.role)) : !LAB_SHARED.publicEntry);
   if (!enabled) return {enabled};
@@ -28,7 +28,7 @@ window.labAI = (() => {
   let prefs, edits, activeTab, scope, key='', stamp=0, session=null, target=null, once=false;
   let turns=[], draft='', running=null, error='', pending=false, view='', pendingAction=null;
   let prefsRequest, settingsBusy=false;
-  let frozen=null, temporary=!!shared, version=0, opening=0, previewing=false;
+  let frozen=null, version=0, opening=0, previewing=false;
   let onceJob=null, activeView='', disposed=false, tempExpiry=0;
   const catalogCache={};
   const current = () => prefs?.bindings[prefs.active];
@@ -65,7 +65,6 @@ window.labAI = (() => {
   function close() {
     if(edits) for(const d of Object.values(edits)) if(d.draft) api('discard',{draft:d.draft}).catch(()=>{});
     edits=null; view=''; settingsBusy=false; pendingAction=null; dialog.close(); dialog.replaceChildren();
-    previewing=false;
   }
   dialog.addEventListener('cancel',e=>{e.preventDefault();if(!settingsBusy)close()});
   function confirm(title,message,yes,fn) {
@@ -118,7 +117,8 @@ window.labAI = (() => {
   function stop(closing=false) {
     const old=running;
     if(old) api(team&&(once||temporary&&closing)?'clear':'cancel',{job:old}).catch(()=>{});
-    running=null; pending=false; stamp++;
+    running=null; pending=false; previewing=false; stamp++;
+    if(team)once=false;
   }
   function discardOnce() {
     if(!team)return;
@@ -131,7 +131,7 @@ window.labAI = (() => {
     discardOnce();
     if(team&&temporary&&session)api('clear',{session}).catch(()=>{});
     stop(true);
-    frozen=null;temporary=!!shared;version=0;activeView='';previewing=false;tempExpiry=0;
+    frozen=null;version=0;activeView='';previewing=false;tempExpiry=0;
     panel.replaceChildren(); scope=null; key=''; session=null; once=false; target=null; turns=[]; draft=''; error=reason;
     if(dialog.open && !edits && view!=='offline') close();
   }
@@ -242,7 +242,7 @@ window.labAI = (() => {
   }
   // A scope check has no billable side effects. An independent map changes the
   // business selection only after a second check with the server's range ticket.
-  async function openTeam(s,temp,rangeTicket=null) {
+  async function openTeam(s,rangeTicket=null) {
     const seq=++opening;
     const valid=()=>!disposed&&seq===opening&&snapshot()?.serial===s.serial;
     if(!valid())return toast('选区或方向已变化，请重新核对。');
@@ -260,19 +260,19 @@ window.labAI = (() => {
           note('原勾选 '+B7.picked.size+' 条，新增 '+diff.add.length+' 条，移出 '+diff.drop.length+' 条，保留 '+diff.keep.length+' 条。')+
           '<b>'+text(s.info)+'</b><p>'+heatDirection(result.material)+'</p>'+show('新增',diff.add)+show('移出',diff.drop)+
           '<small>确认后同步普通对比的勾选，打开空白对话。发送问题前不计费。</small>',
-          '同步勾选并分析',()=>openTeam(s,temp,result.rangeTicket));
+          '同步勾选并分析',()=>openTeam(s,result.rangeTicket));
         return;
       }
       if(rangeTicket)B7.picked=new Set(s.intent.ids);
       reset();hide();
-      activeView=S.view;temporary=!!(shared||temp);
+      activeView=S.view;
       if(temporary)tempExpiry=Date.now()+3600000;
       key=snapshot().serial;
       scope={...result,...s};
       reveal();paint();
     } catch(e){if(seq===opening)toast(e.message)}
   }
-  function choose(temp=false,restart=false) {
+  function choose(restart=false) {
     if(!connected) return offline();
     const s=snapshot();
     if(!s)return toast('请在基线查询、基线对比或性能分析中选择数据。');
@@ -280,7 +280,7 @@ window.labAI = (() => {
     if(team){
       if(!team.ai)return;
       if(!restart&&!frozen&&key===s.serial&&scope){reveal();paint();return}
-      const run=()=>openTeam(s,temp);
+      const run=()=>openTeam(s);
       if(s.hidden.length){
         const isQuery=s.intent.entry==='history';
         confirm(isQuery?'核对筛选范围':'确认跨页范围',
@@ -303,16 +303,16 @@ window.labAI = (() => {
         '确认并分析',()=>{B7.picked=full;run()});
     } else run();
   }
-  function newTeam(temp=false) {
-    if(!team||!team.ai||pending)return;
-    if(!frozen)return choose(temp,true);
+  function newTeam() {
+    if(!team||!team.ai||pending||previewing)return;
+    if(!frozen)return choose(true);
     const next=snapshot();
     if(!next?.intent.ids.length)return toast('请先在业务页选择新对话的数据。');
-    confirm(temp?'开始临时对话':'开始新对话',
+    confirm('开始新对话',
       '<p>原会话　'+text(names[scope.intent.entry]+' · '+scope.info)+'</p>'+
       '<p>当前业务选择　'+text(names[next.intent.entry]+' · '+next.info)+'</p>'+
       note('将使用当前选择和团队现用模型，原问题、回答与试算条件均不会转入新对话。'),
-      '核对当前选择',()=>{if(next.serial!==snapshot()?.serial)return toast('选择已变化，请重新核对。');choose(temp,true)});
+      '核对当前选择',()=>{if(next.serial!==snapshot()?.serial)return toast('选择已变化，请重新核对。');choose(true)});
   }
   function restore(h,settings) {
     if(!team||shared||disposed||!h.readable||!h.scope)return;
@@ -329,8 +329,9 @@ window.labAI = (() => {
   function beforeHistory() {
     ++opening;
     if(temporary){reset();hide();return}
-    if(once&&pending){stop();draft=''}
-    if(once)draft='';
+    const single=once;
+    if(previewing||single&&pending)stop();
+    if(single)draft='';
     if(dialog.open)close();
     once=false;previewing=false;discardOnce();paint();
   }
@@ -610,15 +611,15 @@ window.labAI = (() => {
       detail+='<details><summary>试算暂不计 '+text(id)+' · 原始勾选不变</summary>'+
         table(['等权改善均值','全图（有效对）','暂不计后（有效对）'],Object.keys(p.improvementPct).map(k=>
           [text(m.fields[k]),text(mean(m.view.pairs,k)),text(mean(stats,k))]))+
-          (writable()?button('omit:'+id,'仅这次追问影响','ai-link',pending):'')+'</details>';
+          (writable()?button('omit:'+id,'仅这次追问影响','ai-link',pending||previewing):'')+'</details>';
     }
-    modal(id+' · 数据依据',detail,button('range','返回范围')+(writable()?button('follow:'+id,'追问此处','ai-main',pending):''));
+    modal(id+' · 数据依据',detail,button('range','返回范围')+(writable()?button('follow:'+id,'追问此处','ai-main',pending||previewing):''));
   }
   function showRange(){
     if(!scope)return;
     const {records,view:v,fields,notes}=scope.material;
     modal('本轮范围 · '+scope.info,`<p>${text(label())}　·　版本 ${scope.revision}　·　${target?'试算首字 '+target+' ms':'原目标'}</p>
-      ${note((frozen?'以下为历史会话的原始材料。查看不计费。':'')+'自动整理的材料不含内部 Run 编号、文件名和配置脚本。'+(once?'仅问这次不带历史。':''))}
+      ${note((frozen?'以下为历史会话的原始材料。查看不计费。':'')+'自动整理的材料不含内部 Run 编号、文件名和配置脚本。'+(once?'单次试算不带历史。':''))}
       ${team&&v.pairs?'<p>'+heatDirection(scope.material)+'</p>'+table(['指标','有效配对数'],Object.keys(v.pairs[0].improvementPct).map(k=>[text(fields[k]||k),v.pairs.filter(p=>Number.isFinite(p.improvementPct[k])).length])):''}
       ${team&&v.columns?'<h3>对比原值</h3>'+table(['指标',...v.order,...(v.changePct?['第 2 项相对第 1 项']:[])],v.columns.map(k=>[text(fields[k]||k),...records.map(r=>text(r[k])),...(v.changePct?[v.changePct[k]==null?'—':text(short(v.changePct[k]))+'%']:[])])):''}
       ${v.pairs?'<h3>配对 · A 相对 B</h3>'+v.pairs.map(p=>ref(p.id)).join(' ')+'<p>未配 '+(v.unpaired.map(ref).join(' ')||'无')+'</p>':''}
@@ -636,27 +637,32 @@ window.labAI = (() => {
   function teamPanel(entry,html) {
     const allowed=writable()&&turns.filter(a=>!a.once).length<40;
     const reason=frozen?.reason||(!writable()?'当前仅可回看和管理历史会话。':'本对话已有 40 轮，请新建对话。');
-    const kinds=shared?'共享临时分析':temporary?'临时对话':frozen?'历史会话':'AI 分析';
-    const next=team.ai?button('new','新对话','ai-link',pending):'';
+    const kinds=shared?'共享临时分析':frozen?'历史会话':'AI 分析';
+    const busy=pending||previewing;
+    const next=team.ai?button('new','新对话','ai-link',busy):'';
     const head=row('<strong>✦　'+kinds+'</strong>',
       (!shared?button('history','历史会话','ai-link'):'')+
       button('zoom',panel.classList.contains('ai-large')?'还原':'放大','ai-link')+button('hide','×','ai-x'))+
       row('<span class="tai-model">'+text(label())+'</span>',next)+
       '<div class="ai-range">'+row(text(names[entry]+' · '+scope.info),button('range','查看范围 ›','ai-link'))+'</div>';
-    const empty='<div class="tai-empty"><b>已选择 '+text(scope.info)+'</b><p>先核对范围，再输入问题。发送前可查看费用并调低单轮上限。</p>'+
-      button('suggest:0','分析主要发现','ai-config')+button('suggest:1',entry==='heatmap'?'排除单点':'如何留余量？','ai-config')+'</div>';
+    const empty='<div class="tai-empty"><b>已选择 '+text(scope.info)+'</b><p>输入问题即可分析选定记录。</p>'+
+      button('suggest:0','分析主要发现','ai-config',busy)+button('suggest:1',entry==='heatmap'?'排除单点':'如何留余量？','ai-config',busy)+'</div>';
     let compose=note(reason)+(team.ai?button('new','使用当前选择新建','ai-main'):'');
     if(allowed){
       const prior=turns.filter(a=>!a.once).length;
-      const price='<small>下次请求上限 '+hub.money(prefs.nextMicros)+' · 每轮最多 '+text(prefs.maxRequests)+' 次</small>';
-      const help=temporary?'不保存，关闭后清除':once?'不带历史，不保存本次问答':prior?'已保存 '+prior+' 轮，仅本人可见':'首答成功后保存，仅本人可见';
-      const switches=(shared?'':button('temporary',temporary?'切回普通对话':'临时对话','ai-link',pending))+
-        (turns.length&&!pending?button('again','重新生成','ai-link'):'');
-      compose=row(price,switches)+
-        '<div class="ai-box"><textarea rows="2" maxlength="8000" id="ai-question" aria-label="向模型提问" placeholder="输入问题，Shift + Enter 换行" '+(pending?'disabled':'')+'>'+text(pending?'':draft)+'</textarea>'+
-        row(button('target',target?'首字 ≤ '+text(target)+' ms':'临时目标','ai-link',pending)+
-          (pending?'':check('once','仅问这次',once)),pending?button('stop','停止'):button('send','发送 ↑','ai-main',previewing))+'</div>'+
-        row('<small>'+text(help)+'</small>',shared?'':button('usage','我的用量','ai-link'));
+      const provider=brands[current()?.provider]||'团队模型';
+      const help=temporary?'关闭后清除':'自动保存，仅本人可见';
+      const expanded=panel.querySelector('.ai-send-details')?.open;
+      const details='<details class="ai-send-details" '+(expanded?'open':'')+'><summary>费用与发送材料</summary>'+
+        '<div class="ai-send-info"><p>单轮自动上限 <b data-ai-budget>'+hub.money(prefs.defaultTurnMicros)+'</b> · 单次预占 '+hub.money(prefs.nextMicros)+'</p>'+
+        '<small>每轮至多 '+text(prefs.maxRequests)+' 次请求。发送时按个人及团队剩余额度重新核定，实际按用量结算。</small>'+
+        '<p>发送选定的性能指标、模型及部署说明、问题、条件和当前对话的有效历史（'+prior+' 轮）。请确认有权外发，勿输入密钥或客户标识。</p>'+
+        (target?' <p>当前历史试算条件为 TTFT P90 ≤ '+text(target)+' ms。</p>':'')+
+        row(button('range','查看发送字段','ai-link'),shared?'':button('usage','我的用量','ai-link'))+'</div></details>';
+      compose='<div class="ai-box"><textarea rows="2" maxlength="8000" id="ai-question" aria-label="向模型提问" placeholder="输入问题，Shift + Enter 换行" '+(busy?'disabled':'')+'>'+text(busy?'':draft)+'</textarea>'+
+        row('<small>发送所选数据至 '+text(provider)+'</small>',busy?button('stop','停止'):button('send','发送 ↑','ai-main'))+'</div>'+
+        row('<small>'+text(once&&busy?'单次试算，不保存本次问答':help)+'</small>',
+          turns.length&&!busy?button('again','重新生成','ai-link'):'')+details;
     }
     return '<div class="ai-title">'+head+'</div><div id="ai-body">'+
       (frozen?'<p class="tai-caption">'+text(frozen.title)+' · 有效至 '+text(hub.time(frozen.expires))+'</p>':'')+
@@ -672,7 +678,7 @@ window.labAI = (() => {
        <p>${text(a.tools.map(t=>t.name).join('、')||'直接分析')} · ${text(a.receipts.length)} 次模型请求</p>
        ${table(['返回型号','输入 Token','输出 Token','耗时 s'],a.receipts.map(r=>[r.model,r.inputTokens,r.outputTokens,r.seconds].map(text)))}
        <small>材料摘要　${text(scope.scopeId)}</small></details></article>`).join('');
-    if(pending)html+='<article><div class="ai-question">'+text(draft)+'</div><div id="ai-live" role="status">正在分析…</div></article>';
+    if(pending||previewing)html+='<article><div class="ai-question">'+text(draft)+'</div><div id="ai-live" role="status">'+(previewing?'正在核对范围和额度…':'正在分析…')+'</div></article>';
     if(error)html+=note(error);
     panel.innerHTML=team?teamPanel(entry,html):`<div class="ai-title">${row('<strong>✦　AI 分析</strong>',button('zoom',panel.classList.contains('ai-large')?'还原':'放大','ai-link')+button('hide','×','ai-x'))}
       ${row(button('settings',text(label())+' ▾','ai-config'),button('new','＋ 新对话','ai-link',pending))}
@@ -689,51 +695,34 @@ window.labAI = (() => {
   }
 
 
-  async function preview(q,trial,limit) {
+  async function preview(q,trial) {
     if(previewing||!writable()||pending||!liveScope())return;
-    discardOnce();draft=q;error='';paint();
+    discardOnce();draft=q;error='';
     const seq=++stamp;
     const data={messageId:crypto.randomUUID(),question:q,target:trial,once,session,
       generation:prefs.generation,intent:scope.intent,scopeId:scope.scopeId,temporary,version};
-    if(limit!=null)data.turnMicros=limit;
-    previewing=true;
+    previewing=true;paint(true);
     try{
-      const cost=await api('preview',data);
-      if(seq!==stamp||!previewing||!liveScope())return;
-      if(!cost.ticket||!Number.isSafeInteger(cost.turnMicros)||!Number.isSafeInteger(cost.nextMicros))throw Error('费用上限不完整，请联系管理员。');
-      const context=once?'不带历史，仅本次显示。':'同时发送'+(temporary?'本临时对话':'当前会话')+'的有效历史（'+turns.length+' 轮）。';
-      const body='<b>'+text(hub.modelLabel(cost))+'</b><p>'+text(names[scope.intent.entry]+' · '+scope.info)+
-        ' · '+(trial?'首字 ≤ '+text(trial)+' ms':'原目标')+'</p>'+
-        '<div class="ai-tip">下次请求上限 <b>'+hub.money(cost.nextMicros)+'</b> · 本轮最多 '+text(cost.maxRequests)+' 次请求'+
-        (cost.tools?'，每次回交前重新校验额度。':'，仅直读。')+'</div>'+
-        '<p><label>单轮费用上限（USD） <input id="ai-turn-limit" type="number" step="0.000001" min="'+hub.amount(cost.nextMicros)+'" max="'+
-        hub.amount(cost.turnMicros)+'" value="'+hub.amount(cost.turnMicros)+'" '+(cost.turnMicros===cost.nextMicros?'readonly':'')+'></label></p>'+
-        '<small>'+(cost.turnMicros>cost.nextMicros?'可调低上限，调整后请重新核对费用。':'')+'已受理的请求即使停止也可能计费。</small>'+
-        note('将向 '+(brands[cost.provider]||'当前厂商')+' 发送选定的性能指标、模型及部署说明、问题与明确条件。'+context+'请确认有权外发，勿输入密钥或客户标识。')+
-        '<details><summary>查看问题和发送材料</summary><p>'+text(q)+'</p><pre>'+text(JSON.stringify(scope.material,null,2))+'</pre></details>';
-      pendingAction=()=>{
-        const cap=hub.micros($('#ai-turn-limit').value);
-        if(!cap||cap<cost.nextMicros||cap>cost.turnMicros){
-          const field=$('#ai-turn-limit');
-          field.setCustomValidity('请输入 '+hub.money(cost.nextMicros)+' 到 '+hub.money(cost.turnMicros)+' 之间的金额，最多 6 位小数。');
-          field.reportValidity();return;
-        }
-        close();
-        if(seq!==stamp||!liveScope()||once!==data.once||session!==data.session||version!==data.version||draft!==data.question){
-          return toast('材料或对话已变化，请重新核对。');
-        }
-        if(cap!==cost.turnMicros)return preview(q,trial,cap);
-        send(q,trial,{...data,ticket:cost.ticket});
-      };
-      modal('发送前确认',body,button('close','取消')+button('authorize','确认发送','ai-main'),'authorize');
+      const cost=await api('preview',{...data,autoLimit:true});
+      if(seq!==stamp||!previewing)return;
+      if(!writable()||!liveScope()||prefs.generation!==data.generation||
+        once!==data.once||session!==data.session||version!==data.version||draft!==data.question){
+        throw Error('材料或对话已变化，请重新发送。');
+      }
+      if(!cost.ticket||!Number.isSafeInteger(cost.turnMicros)||!Number.isSafeInteger(cost.nextMicros)||
+        cost.nextMicros<0||cost.turnMicros<cost.nextMicros)throw Error('费用上限不完整，请联系管理员。');
+      prefs.defaultTurnMicros=cost.turnMicros;
+      previewing=false;
+      return send(q,trial,{...data,turnMicros:cost.turnMicros,ticket:cost.ticket});
     }catch(e){
-      if(seq===stamp){previewing=false;error=e.message;paint();revalidate()}
+      if(seq===stamp){error=e.message;revalidate()}
     }finally{
-      if(seq===stamp&&view!=='authorize')previewing=false;
+      if(seq===stamp){previewing=false;once=false;paint(true)}
     }
   }
+
   async function send(question,trial=target,prepared=null) {
-    if(pending||!scope)return;
+    if(pending||previewing||!scope)return;
     const q=String(question||draft||(team?'':prompts[scope.intent.entry])).trim();
     if(!q)return $('#ai-question')?.focus();
     if(!liveScope()){reset();hide();return toast('选择已变化，请重新发起分析。')}
@@ -776,10 +765,15 @@ window.labAI = (() => {
       if(seq===stamp) {
         error=e.message;
         if(running)api('cancel',{job:running}).catch(()=>{});
-        revalidate();
+        if(!team)revalidate();
       }
     }finally{
-      if(seq===stamp){pending=false;running=null;paint(true)}
+      if(seq===stamp){
+        pending=false;running=null;
+        if(team)once=false;
+        paint(true);
+        if(team)revalidate();
+      }
     }
   }
   function condition(){
@@ -794,17 +788,16 @@ window.labAI = (() => {
         const seq=stamp;
         return recheckTeam().then(()=>{if(seq===stamp&&scope&&!disposed)dispatch(k,v,true)});
       }
-      if(k==='authorize'&&view==='authorize')return pendingAction?.();
-      if(k==='settings')return;
+      if(['settings','target','trial','unset','temporary'].includes(k))return;
+      if((pending||previewing)&&['send','suggest','again','omit','follow','new'].includes(k))return;
       if(k==='history'||k==='usage')return hub.open(k);
       if(k==='hide'){reset();hide();return}
-      if(k==='new'||k==='unset'||k==='temporary'){close();return newTeam(k==='temporary'?!temporary:k==='unset'&&temporary)}
+      if(k==='new'){close();return newTeam()}
       if(k==='trim-now'){
         const shot=snapshot();close();
         if(shot?.intent.entry==='history'){for(const id of shot.hidden)query.delete(id);render()}
         return;
       }
-      if(k==='target'&&frozen&&!once)return newTeam();
     }
     if(k==='close'){if(!settingsBusy)close();return}
     if(k==='settings')return settings();
@@ -836,11 +829,16 @@ window.labAI = (() => {
       case 'hide':hide();break;
       case 'range':showRange();break;
       case 'ref':evidence(v);break;
-      case 'omit':close();once=true;send('仅这次试算暂不计 '+v+'，等权改善均值和主要结论有何变化？');break;
+      case 'omit':if(team&&!writable())break;close();once=true;send('仅这次试算暂不计 '+v+'，等权改善均值和主要结论有何变化？');break;
       case 'follow':close();send('请进一步分析 '+v+' 的结果，给出依据和复测建议。');break;
       case 'copy':navigator.clipboard?.writeText(turns[+v].answer).then(()=>toast('已复制回答'),()=>toast('复制失败，请选中文字复制'));break;
       case 'new':case 'unset':close();stop();target=null;once=false;draft='';turns=[];session=null;error='';paint();break;
-      case 'stop':stop();error='已停止。已受理的请求仍可能计费。';paint();break;
+      case 'stop':{
+        const preparing=previewing;
+        stop();
+        error=preparing?'已取消发送。':'已停止。已受理的请求仍可能计费。';
+        paint();break
+      };
       case 'target':condition();break;
       case 'trial':{
         const n=$('#ai-limit').valueAsNumber;
@@ -853,7 +851,7 @@ window.labAI = (() => {
       }
       case 'suggest':send(v==='0'?prompts[scope.intent.entry]:scope.intent.entry==='heatmap'?
         '如果排除影响最大的单点，平均改善还成立吗？':'如果要保留时延余量，优先复测哪档？');break;
-      case 'again':{const a=turns.at(-1);once=true;send(a.q,a.target);break}
+      case 'again':{const a=turns.at(-1);if(!a||team&&!writable())break;once=true;send(a.q,a.target);break}
       case 'send':send();break;
     }
   }
@@ -875,16 +873,9 @@ window.labAI = (() => {
       render();
     } else if(el.id==='ai-model'){pick(edits[activeTab],el.value);modelForm()}
     else if(el.dataset.aiCheck==='tools'){edits[activeTab].tools=el.checked;modelForm()}
-    else if(el.dataset.aiCheck==='once'){once=el.checked;paint()}
+    else if(!team&&el.dataset.aiCheck==='once'){once=el.checked;paint()}
   });
   panel.addEventListener('input',e=>{if(e.target.id==='ai-question')draft=e.target.value});
-  dialog.addEventListener('input',e=>{
-    if(e.target.id==='ai-turn-limit'){
-      e.target.setCustomValidity('');
-      const node=dialog.querySelector('[data-ai="authorize"]');
-      if(node)node.textContent=Number(e.target.value)===Number(e.target.max)?'确认发送':'重新核对费用';
-    }
-  });
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape'&&!dialog.open&&!panel.hidden&&!document.querySelector('dialog[open]')) {panel.classList.contains('ai-large')?dispatch('zoom'):dispatch('hide')}
     if(e.target.id==='ai-question'&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
@@ -913,6 +904,8 @@ window.labAI = (() => {
         throw Error('数据、权限或模型配置已变化，请重新核对。');
       }
       prefs=cfg;
+      const budget=panel.querySelector('[data-ai-budget]');
+      if(budget)budget.textContent=hub.money(prefs.defaultTurnMicros);
       if(frozen&&h)frozen=h;
     }catch(e){
       if(valid()){reset();hide();toast(e.message)}
