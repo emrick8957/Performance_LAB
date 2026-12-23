@@ -36,6 +36,29 @@ def legacy_fixture(root):
     return objects / key
 
 
+class TeamReleaseTests(unittest.TestCase):
+    @patch.object(pipeline, "run_command")
+    def test_staged_groups_match_full_suite(self, run):
+        log = io.BytesIO()
+        tree = Path(__file__).resolve().parents[1]
+        pipeline.run_team_tests(sys.executable, tree, {}, log)
+        separate = run.call_args_list[:]
+        self.assertEqual(len(separate), 6)
+        run.reset_mock()
+        for group in ("gateway", "work"):
+            pipeline.run_team_tests(sys.executable, tree, {}, log, group=group)
+        self.assertEqual(run.call_args_list, separate)
+        self.assertEqual(log.getvalue().count(b"TEAM_CHECK_OK"), 12)
+
+    @patch.object(pipeline, "run_command", side_effect=pipeline.ReleaseError("failed"))
+    def test_team_failure_stops_acceptance(self, run):
+        log = io.BytesIO()
+        with self.assertRaises(pipeline.ReleaseError):
+            pipeline.run_team_tests(sys.executable, Path("."), {}, log, group="gateway")
+        self.assertEqual(run.call_count, 1)
+        self.assertNotIn(b"TEAM_CHECK_OK", log.getvalue())
+
+
 class PipelineCleanupTests(unittest.TestCase):
     @patch.object(pipeline, "TemporaryDirectory")
     @patch.object(pipeline.time, "sleep")

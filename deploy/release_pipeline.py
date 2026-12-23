@@ -161,6 +161,22 @@ def test_rollback(interpreter, tree, rollback, env, log):
                      tree / "qa" / script, *args], log, cwd=tree, env=env, timeout=300)
 
 
+TEAM_TESTS = {
+    "gateway": (("test_team_startup.py", ()), ("test_team_gateway.py", ())),
+    "work": (("test_team_ai.py", ()), ("test_team_ai_ui.py", ("--bundle",)),
+             ("test_team_work.py", ()), ("test_team_work.py", ("--browser",))),
+}
+
+
+def run_team_tests(interpreter, tree, env, log, *, group=None):
+    """Use the same test commands and failure handling in current and legacy consoles."""
+    for batch in (TEAM_TESTS if group is None else (group,)):
+        for script, flags in TEAM_TESTS[batch]:
+            run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree,
+                         tree / "qa" / script, *flags], log, cwd=tree, env=env, timeout=300)
+            log_line(log, f"TEAM_CHECK_OK {script}" + (" " + " ".join(flags) if flags else ""))
+
+
 def test_workload_release(interpreter, tree, env, log):
     for script, args in (("test_workload_management.py", ["--mode", "shared"]),
                          ("test_workload_management.py", ["--mode", "offline"]),
@@ -252,6 +268,9 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
             env = {**env, "PLAYWRIGHT_CHROMIUM_EXECUTABLE": str(config.browser),
                    "LAB_QA_CADDY": str(config.install / "runtime" / "caddy.exe"),
                    "PYTHONPATH": str(tree)}
+            team = (tree / "team_gateway.py").is_file()
+            if team:
+                env["LAB_QA_TEAM_SEPARATE"] = "1"
             if rollback is not None:
                 test_rollback(interpreter, tree, rollback, env, log)
             for script in ("test_shared_web.py", "test_nav_first_render.py", "test_workload_catalog.py", "test_prefix_ratio.py",
@@ -268,12 +287,8 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                     limit = 300 if script == "test_baseline_browser.py" else 160
                     run_command([interpreter, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, path],
                                 log, cwd=tree, env=test_env, timeout=limit)
-            if (tree / "team_gateway.py").is_file():
-                for script, flags in (("test_team_startup.py", []), ("test_team_gateway.py", []),
-                                      ("test_team_ai.py", []), ("test_team_ai_ui.py", ["--bundle"]),
-                                      ("test_team_work.py", []), ("test_team_work.py", ["--browser"])):
-                    run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree,
-                                 tree / "qa" / script, *flags], log, cwd=tree, env=env, timeout=300)
+            if team:
+                run_team_tests(interpreter, tree, env, log)
             test_workload_release(interpreter, tree, env, log)
             if has_pa:
                 for script in ("test_pa_projection.py", "test_pa_browser.py"):

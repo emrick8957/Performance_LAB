@@ -99,3 +99,6 @@ if __name__ == "__main__":
             editor.goto(workbench)
             check(editor, admin, admin_url, store)
             browser.close()
+
+    from team_acceptance import legacy_team_checks
+    legacy_team_checks("work")

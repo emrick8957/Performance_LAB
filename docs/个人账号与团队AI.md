@@ -57,6 +57,8 @@ python serve_shared.py --db D:\LAB\private\workspace.sqlite serve --super-admin-
 
 ## 回归入口
 
+发布台端到端验收需覆盖以下六次团队测试。新版发布台单独调度。旧版常驻发布台通过共享网关和工作区复测入口加载候选包内的同一份测试清单，按组执行。每次成功均应有一条 `TEAM_CHECK_OK` 回执，失败会中止验收。Windows 环境还应有 `PASS team DPAPI fresh process`，确认新进程能读回合成模型配置、历史和用量，且其他账号不可见、删除后不再出现。正式验收不使用内存凭据替身。
+
 在已生成两份 HTML 和导航清单、配置 QA Python、Waitress、Playwright、`PLAYWRIGHT_CHROMIUM_EXECUTABLE` 与 `LAB_QA_CADDY` 后执行。以下脚本使用合成数据和协议替身，不会调用真实厂商。
 
 ```powershell

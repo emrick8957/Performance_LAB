@@ -3,6 +3,7 @@
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -23,6 +24,7 @@ import ai_provider
 import team_ai
 from ai_scope import AIError, compact
 from team_ai import TeamAI, charge
+from shared_store import WorkspaceStore
 from team_state import TeamState
 
 ADMIN = {
@@ -143,6 +145,22 @@ class FeeMath(unittest.TestCase):
         ):
             with self.assertRaises(AIError):
                 charge(broken)
+
+
+def check_reopen():
+    """Read this test's disposable database in a new interpreter with an empty process cache."""
+    args = json.load(sys.stdin)
+    team = TeamState(WorkspaceStore(Path(args["path"])))
+    ai = TeamAI(team, transport=Wire())
+    with closing(team.connect()) as db:
+        assert ai._binding(db, "gpt")["key"] == SECRET
+    actor = args["actor"]
+    assert ai.handle(actor, "usage", {}, lambda: True)["totals"] == args["totals"]
+    assert ai.handle(args["peer"], "history", {}, lambda: True)["total"] == 0
+    assert ai.handle(actor, "history", {}, lambda: True)["total"] == int(not args["deleted"])
+    if not args["deleted"]:
+        item = ai.handle(actor, "read", {"session": args["session"]}, lambda: True)
+        assert item["turns"][0]["question"] == "QA_PRIVATE_001"
 
 
 @unittest.skipUnless(os.name == "nt", "Windows DPAPI required for actual team-private persistence")
@@ -295,6 +313,24 @@ class TeamCases(unittest.TestCase):
         self.assertNotIn("reasoning_content", compact(h))
         v = self.manage("state")["version"]
         self.assertFalse(self.manage("remove", provider="kimi", version=v, confirm=True)["active"])
+
+    def test_windows_reopen(self):
+        self.activate()
+        peer = self.create("qa-bob")
+        tid = self.history()["session"]
+        self.wait_idle()
+        totals = self.op("usage")["totals"]
+        self.assertEqual(totals["requests"], 1)
+        for deleted in (False, True):
+            if deleted:
+                preview = self.op("delete-preview", {"sessions": [tid]})
+                self.assertEqual(self.op("delete-history", {"ticket": preview["ticket"]})["deleted"], 1)
+            data = dict(path=str(self.store.path), actor=self.a, peer=peer, session=tid, totals=totals, deleted=deleted)
+            subprocess.run(
+                [sys.executable, "-B", "-X", "utf8", __file__, "--check-reopen"],
+                input=compact(data).encode(), check=True, timeout=30,
+            )
+        print("PASS team DPAPI fresh process model, history, actor isolation, deletion and usage", flush=True)
 
     def test_persistent_history_and_isolation(self):
         self.activate()
@@ -764,4 +800,7 @@ class TeamCases(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    if sys.argv[1:] == ["--check-reopen"]:
+        check_reopen()
+    else:
+        unittest.main(verbosity=2)

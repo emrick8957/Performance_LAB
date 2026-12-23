@@ -396,3 +396,5 @@ if __name__ == "__main__":
     from test_super_admin import run as test_super_admin
     test_super_admin()
     main()
+    from team_acceptance import legacy_team_checks
+    legacy_team_checks("gateway")
