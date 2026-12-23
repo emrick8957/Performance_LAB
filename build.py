@@ -105,7 +105,9 @@ def shared_shells(catalog, template, outputs):
 
 
 def render(data_dir):
-    template = TEMPLATE.read_bytes()
+    # Match the repository's LF policy even when Windows editors wrote CRLF.
+    # Keep external source data byte-for-byte intact.
+    template = TEMPLATE.read_bytes().replace(b'\r\n', b'\n')
     paths = [path.decode('ascii') for path in re.findall(INCLUDE_PATTERN, template)]
     allowed = SOURCE_FILES | DATA_FILES
     if set(paths) != allowed or len(paths) != len(allowed):
@@ -121,7 +123,7 @@ def render(data_dir):
             except (UnicodeError, ValueError) as error:
                 raise ValueError(f'Invalid UTF-8 JSON in {data_file}: {error}') from error
         else:
-            contents[path] = (ROOT / path).read_bytes()
+            contents[path] = (ROOT / path).read_bytes().replace(b'\r\n', b'\n')
 
     catalog = json.loads((ROOT / 'src/navigation_catalog.json').read_text(encoding='utf8'))
     html = re.sub(INCLUDE_PATTERN, lambda match: contents[match[1].decode('ascii')], template)
