@@ -43,12 +43,12 @@ class TeamReleaseTests(unittest.TestCase):
         tree = Path(__file__).resolve().parents[1]
         pipeline.run_team_tests(sys.executable, tree, {}, log)
         separate = run.call_args_list[:]
-        self.assertEqual(len(separate), 6)
+        self.assertEqual(len(separate), 7)
         run.reset_mock()
         for group in ("gateway", "work"):
             pipeline.run_team_tests(sys.executable, tree, {}, log, group=group)
         self.assertEqual(run.call_args_list, separate)
-        self.assertEqual(log.getvalue().count(b"TEAM_CHECK_OK"), 12)
+        self.assertEqual(log.getvalue().count(b"TEAM_CHECK_OK"), 14)
 
     @patch.object(pipeline, "run_command", side_effect=pipeline.ReleaseError("failed"))
     def test_team_failure_stops_acceptance(self, run):

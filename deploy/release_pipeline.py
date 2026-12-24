@@ -164,7 +164,7 @@ def test_rollback(interpreter, tree, rollback, env, log):
 TEAM_TESTS = {
     "gateway": (("test_team_startup.py", ()), ("test_team_gateway.py", ())),
     "work": (("test_team_ai.py", ()), ("test_team_ai_ui.py", ("--bundle",)),
-             ("test_team_work.py", ()), ("test_team_work.py", ("--browser",))),
+             ("test_team_work.py", ()), ("test_v124.py", ()), ("test_team_work.py", ("--browser",))),
 }
 
 
@@ -172,6 +172,8 @@ def run_team_tests(interpreter, tree, env, log, *, group=None):
     """Use the same test commands and failure handling in current and legacy consoles."""
     for batch in (TEAM_TESTS if group is None else (group,)):
         for script, flags in TEAM_TESTS[batch]:
+            if script=="test_v124.py" and not (tree / "qa" / script).is_file():
+                continue # earlier release archives do not contain the V1.2.4 suite
             run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree,
                          tree / "qa" / script, *flags], log, cwd=tree, env=env, timeout=300)
             log_line(log, f"TEAM_CHECK_OK {script}" + (" " + " ".join(flags) if flags else ""))

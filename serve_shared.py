@@ -197,7 +197,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
                     with gateway.state.lock:
                         if not authorized():
                             raise Problem("会话已过期。",401)
-                        state = gateway.work.read(p,admin=admin,publisher=publisher,comparison=method=="GET")
+                        state = gateway.work.read(p,admin=admin,publisher=publisher,comparison=method=="GET" and parse_qs(env.get("QUERY_STRING","")).get("projection") != ["light"])
                 else:
                     state = store.get(admin, publisher=publisher, comparison=method=="GET")
                 return reply(start,"200 OK",state,method)

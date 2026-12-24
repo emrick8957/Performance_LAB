@@ -112,7 +112,7 @@ const scenarioSelection = (() => {
     cleanup?.();
     cleanup = null;
   }
-  function mount(content) {
+  async function mount(content) {
     close();
     const host = document.createElement('div');
     host.id = 'scene-selection';
@@ -167,9 +167,21 @@ const scenarioSelection = (() => {
     }
     let published, advice;
     try {
-      published = LAB_SHARED.sceneLimits();
-      advice = LAB_SHARED.sceneAdvice();
+      // Only the inner content waits. Abort old requests on route changes.
+      if(LAB_SHARED.mode&&LAB_SHARED.named){
+        const loading=document.createElement('section');
+        loading.className='panel empty';loading.setAttribute('role','status');loading.textContent='正在读取场景门限与建议并发…';
+        workspace.hidden=true; workspace.before(loading);
+        [published,advice]=await Promise.all([LAB_SHARED.sceneLimitsAsync(signal),LAB_SHARED.sceneAdviceAsync(signal)]);
+        if(!isLive())return;
+        loading.remove();workspace.hidden=false;
+      }else{
+        published = LAB_SHARED.sceneLimits();
+        advice = LAB_SHARED.sceneAdvice();
+      }
     } catch {
+      if(!isLive())return;
+      workspace.hidden=false;workspace.previousElementSibling?.matches('[role="status"]')&&workspace.previousElementSibling.remove();
       $('content').innerHTML =
         '<div class="pagehead"><h1>场景选型推荐</h1></div><section class="panel empty"><h3>无法读取公网门限或建议并发</h3>' +
         '<p>已暂停推荐和导出。请检查连接或登录状态后重试。</p><button type="button">重新读取</button></section>';

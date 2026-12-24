@@ -99,12 +99,13 @@ if (LAB_SHARED.named) (() => {
   }
 
   reconstructHistorical=function(){
+    if(!team.admin||!team.control||!LC_ADMIN||lcAdminTab!=='review'){toast('历史迁移仅在管理员控制台操作');return;}
     try{
-      const known=DB.suites.find(s=>s.reconstructed);
-      selectedSuite=known?.id||cmd('suites/reconstruct',{}).suiteIds[0];
-      if(!known)LAB_SHARED.reconcile();
-      go('resultDetail');
-      if(!known)prepImport(suiteOf(selectedSuite),'C03-C11历史样例.csv',sampleHistoryRows());
+      const preview=cmd('govern/reconstruct-preview',{});
+      if(preview.existing){toast('历史重建套已存在：'+preview.existing+'；请在正常工作台查看。');return;}
+      if(!confirm('核验历史证据 '+preview.sourceCount+' 条，覆盖 '+preview.cases.join('、')+'。确认创建 1 个历史重建测试套？本次不导入 Run 或发布基线。'))return;
+      const result=cmd('govern/reconstruct',{confirmed:true,sourceDigest:preview.sourceDigest});
+      LAB_SHARED.reconcile();render();toast('已重建 '+result.suiteIds[0]+'；请在正常工作台的测试套与结果中核对并导入历史证据。');
     }catch(error){toast(error.message);}
   };
   const prepBefore=prepImport;
@@ -365,12 +366,6 @@ if (LAB_SHARED.named) (() => {
     renderBefore();
     if(LC_ADMIN)return;
     const root=$('content');
-    if(['suites','results'].includes(S.view)){
-      for(const link of root.querySelectorAll('button.suite-title[data-key]')){
-        const id=link.dataset.key;
-        link.parentNode.append(el('span',{class:'muted'},'创建人 · '+actor(id,'create')));
-      }
-    }
     if(!editor)for(const n of root.querySelectorAll('[data-v6="legacy-suite"],[data-v6="sample-download"],[data-v6="sample-import"]'))n.remove();
     if(!team.admin){
       for(const n of root.querySelectorAll('[data-v6="publish"],[data-v6="publish-now"],[data-v6="scan-confirm"],[data-lc^="delete"],[data-lc^="classify"],[data-lc="select-all"],[data-lc="clear-selection"],[data-v6c="result"],[data-v6c="result-all"],[data-suite-selected]'))n.remove();

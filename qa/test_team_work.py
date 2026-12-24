@@ -780,6 +780,7 @@ def browser_check():
                 + "?view="
                 + view
             )
+            page.wait_for_function("window.labReady === true")
             assert not errors and not failures, (errors, failures)
             return page
 
@@ -886,7 +887,21 @@ def browser_check():
             failures,
             engineer.locator("#toast").inner_text(),
         )
-        engineer.evaluate("reconstructHistorical()")
+        assert engineer.locator('.topright [data-team-action="history"]').count() == 0
+        assert engineer.locator('.side [data-team-action="history"]').count() == 1
+        assert engineer.locator('[data-v6="legacy-suite"]').count() == 0
+        review = open_page("admin", "review")
+        review.locator('[data-lc="legacy-reconstruct-preview"]').click()
+        rebuilt = next(s for s in store.get()["workspace"]["suites"] if s.get("reconstructed"))
+        assert len(store.get()["workspace"]["results"]) == 1
+        review.close()
+        engineer.goto(origin + "/member/index.html?view=results")
+        engineer.wait_for_function("window.labReady === true")
+        assert engineer.locator('[data-v6="legacy-suite"]').count() == 0
+        assert engineer.locator('[data-t108-field="suite_id"]').count() == 1
+        assert engineer.locator('[data-t108-field="creator"]').count() == 1
+        engineer.locator(f'button.suite-title[data-key="{rebuilt["id"]}"]').click()
+        engineer.locator('[data-v6="sample-import"]').click()
         assert not errors and not failures, (errors, failures)
         assert engineer.locator('[data-v6="commit-import"]').is_enabled(), (
             errors,

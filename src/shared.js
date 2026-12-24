@@ -25,9 +25,12 @@ const LAB_SHARED = (() => {
    xhr.send(payload?JSON.stringify(payload):null);
    response=JSON.parse(xhr.responseText);
   }catch{throw Object.assign(Error(unknown),{code:reading?'VERIFY_UNAVAILABLE':'SAVE_UNKNOWN'});}
-  if(xhr.status!==200){
-   if(named&&xhr.status===401)window.labTeamWork?.expire();
-   const fallback=xhr.status===403?'当前账号无权操作，请核对登录身份。':unknown;
+  return validateResponse(xhr.status,response,payload,path,unknown,reading);
+ }
+ function validateResponse(status,response,payload,path,unknown,reading){
+  if(status!==200){
+   if(named&&status===401)window.labTeamWork?.expire();
+   const fallback=status===403?'当前账号无权操作，请核对登录身份。':unknown;
    const message=response?.code&&response?.requestId?response.error+'（查询号 '+response.requestId+'）':fallback;
    throw Object.assign(Error(message),{code:response?.code,requestId:response?.requestId});
   }
@@ -50,13 +53,36 @@ const LAB_SHARED = (() => {
       (payload?.action==='commit'&&!response.receipt)))throw Object.assign(Error(unknown),{code:reading?'VERIFY_UNAVAILABLE':'SAVE_UNKNOWN'});
   return response;
  }
+ async function readAsync(path='/api/workspace',signal){
+  const unknown='暂时无法读取数据，请检查连接后刷新。';
+  let response, body;
+  try{
+   response=await fetch(api+path,{method:'GET',credentials:'same-origin',cache:'no-store',signal});
+   body=await response.json();
+  }catch{throw Object.assign(Error(unknown),{code:'VERIFY_UNAVAILABLE'});}
+  return validateResponse(response.status,body,null,path.split('?')[0],unknown,true);
+ }
+ const workspacePath=()=>named&&(window.labReady?S.view!=='caseCompare':new URL(location.href).searchParams.get('view')!=='caseCompare')?'/api/workspace?projection=light':'/api/workspace';
+ async function loadAsync(){
+  const controller=new AbortController(), timeout=setTimeout(()=>controller.abort(),30000);
+  try{
+   // S is a legacy lexical global registered later; use initial URL at boot.
+   const path=named&&new URL(location.href).searchParams.get('view')!=='caseCompare'?'/api/workspace?projection=light':'/api/workspace';
+   server=await readAsync(path,controller.signal);
+   return localCopy();
+  }catch(error){
+   const content=document.getElementById('content');
+   if(content)content.textContent='无法读取共享工作区，请检查服务后刷新。'+error.message;
+   return null;
+  }finally{clearTimeout(timeout);}
+ }
  function command(op,data){
   if(!named)throw Error('当前入口未启用个人账号');
   const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
   return request('POST',{revision:server.revision,requestId,...data},'/api/work/'+op);
  }
  function reconcile(){
-  server=request('GET');
+  server=request('GET',null,workspacePath());
   const saved=migrate8(localCopy());
   Object.assign(DB,saved);
   DB.configCatalogBindings=saved.configCatalogBindings||{};
@@ -80,7 +106,7 @@ const LAB_SHARED = (() => {
  }
  function load(){
   try{
-   server=request('GET');
+   server=request('GET',null,named&&new URL(location.href).searchParams.get('view')!=='caseCompare'?'/api/workspace?projection=light':'/api/workspace');
    if(!server.workspace || !keys.every(key=>Array.isArray(server.workspace[key])))throw Error('工作区数据不完整');
    return localCopy();
   }
@@ -90,8 +116,8 @@ const LAB_SHARED = (() => {
    return null;
   }
  }
- function refresh(){
-  const next=request('GET');
+ function refresh(comparison=false){
+  const next=request('GET',null,comparison?'/api/workspace':workspacePath());
   if(next.revision===server.revision){server=next;return null;}
   server=next;
   return localCopy();
@@ -147,13 +173,13 @@ const LAB_SHARED = (() => {
   saveDraft(state.draft);
  }
  function changeCatalog(change){
-  const latest=request('GET');
+  const latest=request('GET',null,workspacePath());
   if(!same(latest.workspace.configCatalog,server.workspace.configCatalog)){
    throw Error('配置目录已在另一管理页面更新。请关闭编辑并从菜单重新打开配置管理后重试。');
   }
   server=latest;
   server=request('POST',{...change,revision:server.revision},'/api/config-catalog');
-  if(named)server=request('GET');
+  if(named)server=request('GET',null,workspacePath());
   return localCopy();
  }
  function backup(){
@@ -182,6 +208,7 @@ const LAB_SHARED = (() => {
  return {mode,publicEntry,guest,named,command,reconcile,
   actors:id=>server?.workActors?.[id]||{},fingerprint:id=>server?.workFingerprints?.[id],get sceneSummaryOnly(){return sceneSummaryOnly;},load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,sceneLimits,sceneAdvice,
   sceneReference:id=>server?.sceneRefs?.[id],
+  loadAsync, sceneLimitsAsync:signal=>readAsync('/api/scene-limits',signal),sceneAdviceAsync:signal=>readAsync('/api/scene-advice',signal),
   restoreEpoch:()=>server?.workCapabilities?.restoreEpoch,
   revision:()=>server?.revision, comparison:()=>server?.dualPath};
 })();

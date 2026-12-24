@@ -8,12 +8,12 @@
 	header X-Performance-LAB shared-single-operator
 	route {
 		# Authenticated reads only. Exclude login, redirects, errors and all commands.
-		@memberRead {
+		@authorizedRead {
 			protocol https
 			method GET
-			path /member/ /member/index.html /member/api/workspace
+			path /member/ /member/index.html /member/api/workspace /super-admin/index.html /super-admin/admin.html /super-admin/api/workspace /super-admin/manage/api/workspace
 		}
-		encode @memberRead zstd gzip {
+		encode @authorizedRead zstd gzip {
 			match {
 				status 200
 			}

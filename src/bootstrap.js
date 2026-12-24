@@ -10,8 +10,10 @@ function labSelectNav(view) {
   }
 }
 
-let labInitialWorkspace = LAB_SHARED.mode ? LAB_SHARED.load() : null;
-if (!LAB_SHARED.mode || labInitialWorkspace) {
+let labInitialWorkspace = null;
+function labFinishBoot(workspace) {
+ labInitialWorkspace=workspace;
+ if (!LAB_SHARED.mode || labInitialWorkspace) {
   // Classic scripts must share the original global scope and run in document order.
   const business = document.getElementById('lab-business');
   for (const source of business.content.querySelectorAll('script')) {
@@ -28,9 +30,23 @@ if (!LAB_SHARED.mode || labInitialWorkspace) {
   const selectedView = S.view === 'caseCompare' ? 'compare' : S.view;
   labSelectNav(LC_ADMIN ? lcAdminTab : selectedView);
   labInitialWorkspace = null;
+  window.labReady=true;
 } else {
   document.getElementById('content').setAttribute('role', 'alert');
   for (const button of document.querySelectorAll('.side button, .topright button')) {
     button.disabled = true;
   }
 }
+
+}
+if(LAB_SHARED.mode&&LAB_SHARED.named){
+ const content=document.getElementById('content');
+ content.innerHTML='<section class="panel empty" role="status" aria-live="polite">正在加载工作区…</section>';
+ const controls=[...document.querySelectorAll('.side button,.topright button')].filter(b=>!b.disabled);
+ controls.forEach(b=>b.disabled=true);
+ LAB_SHARED.loadAsync().then(workspace=>{
+  if(!document.getElementById('lab-business'))return;
+  if(workspace)controls.forEach(b=>b.disabled=false);
+  labFinishBoot(workspace);
+ });
+}else labFinishBoot(LAB_SHARED.mode?LAB_SHARED.load():null);

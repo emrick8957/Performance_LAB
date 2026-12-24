@@ -5,7 +5,7 @@ function url107(admin,view,extra={}){const q=new URLSearchParams({view,...extra}
 function normalEntry107(){return document.body.dataset.normalUrl || 'index.html';}
 function navigate107(admin,view,extra={}){location.assign(url107(admin,view,extra));}
 const go107Before=go;
-const memberViews107=['overview','performanceAnalysis'];
+const memberViews107=['overview','performanceAnalysis','scenarioSelection'];
 let routeSerial107=0;
 async function memberView107(view,back,serial){
  const from=S.view, target=new URL(location.href);
@@ -73,7 +73,7 @@ lcAdminRender=function(){
  if(!isManaged107(lcAdminTab)){S.view='overview';adminRender107Before();return;}
  S.view=lcAdminTab;lcAdminShell();$('crumb').textContent='管理员控制台 / '+MANAGED107[lcAdminTab];
  const f={config:renderConfigAdmin,workloads:renderWorkloadAdmin,matrix:renderMatrix6,rules:renderRules,review:renderReview6};$('content').innerHTML=f[lcAdminTab]();
- if(lcAdminTab==='review'){const d=$('content').querySelector('.desc');if(d)d.textContent='查看数据来源和指标定义，备份或恢复当前工作区。';$('content').insertAdjacentHTML('beforeend',section('历史 CONF 前缀证据','<div class="field"><label for="archived-prefix-conf">选择与历史测试套同版本的完整配置包（ZIP）</label><input id="archived-prefix-conf" type="file" accept=".zip"></div>'));}
+ if(lcAdminTab==='review'){$('content').insertAdjacentHTML('beforeend',section('历史结果迁移',`<div class="panelbody"><p class="muted">仅用于迁移安装包内已核验的 C03/C11 历史证据；不会直接新增 Run 或发布基线。</p>${lcButton('核对历史证据与重建测试套','legacy-reconstruct-preview')}</div>`));const d=$('content').querySelector('.desc');if(d)d.textContent='查看数据来源和指标定义，备份或恢复当前工作区。';$('content').insertAdjacentHTML('beforeend',section('历史 CONF 前缀证据','<div class="field"><label for="archived-prefix-conf">选择与历史测试套同版本的完整配置包（ZIP）</label><input id="archived-prefix-conf" type="file" accept=".zip"></div>'));}
 };
 const render107Before=render;
 render=function(){render107Before();if(!LC_ADMIN){for(const b of document.querySelectorAll('#content [data-action="case-to-matrix"],#content [data-view="matrix"],#drawerbody [data-action="case-to-matrix"],#drawerfoot [data-action="case-to-matrix"]'))b.textContent='管理员控制台 · 查看补测';}};
@@ -92,6 +92,7 @@ designFromMatrix=function(rows){
 };
 // Restore and backup now belong to the administrator review page; no implicit draft changes on export.
 document.addEventListener('click',e=>{
+ const legacy=e.target.closest('button[data-lc="legacy-reconstruct-preview"]');if(legacy&&LC_ADMIN&&lcAdminTab==='review'){e.preventDefault();e.stopImmediatePropagation();reconstructHistorical();return;}
  const el=e.target.closest('button[data-v6="backup"]');if(el&&LC_ADMIN){e.preventDefault();e.stopImmediatePropagation();exportWorkspaceBackup();return;}
  if(e.target.closest('[data-release-all]')){Object.keys(B7.h).forEach(k=>B7.h[k]='');B7.applied={...B7.h};B7.sort='';B7.page=1;go('history');}
 },true);
@@ -99,7 +100,7 @@ document.addEventListener('click',e=>{
 function exportWorkspaceBackup(){
  try{
   const workspace=LAB_SHARED.mode==='admin' ? LAB_SHARED.backup() : DB;
-  download('Performance_LAB_V1.2.3_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
+  download('Performance_LAB_V1.2.4_工作区备份.json',JSON.stringify(workspace,null,2),'application/json');
  }catch(error){toast(error.code==='STEP_UP_REQUIRED'||error.code==='SESSION_REQUIRED'?error.message:'未能生成备份。请检查连接后重新下载。');}
 }
 

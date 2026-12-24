@@ -654,7 +654,7 @@ function dualExport(view) {
 function dualRefresh() {
   if (!LAB_SHARED.mode) return false;
   try {
-    const prior=LAB_SHARED.comparison(), refreshed=LAB_SHARED.refresh(), oldError=dual.error;
+    const prior=LAB_SHARED.comparison(), refreshed=LAB_SHARED.refresh(true), oldError=dual.error;
     dual.error=LAB_SHARED.comparison()?'':'暂时无法读取对比数据，请检查连接后刷新。';
     if (refreshed) {lcSync(JSON.stringify(refreshed));LAB_SHARED.observe(DB);}
     return Boolean(refreshed)||(!prior&&Boolean(LAB_SHARED.comparison()))||oldError!==dual.error;

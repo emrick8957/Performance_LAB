@@ -223,7 +223,6 @@ window.LAB_TEAM = (() => {
         const a=side.querySelector('[data-view="suites"]');
         a?.insertAdjacentHTML('beforebegin','<button class="nav" data-view="design" title="当前角色只读" disabled><span class="navico">＋</span>新建测试套 · 只读</button>');
       }
-      if(!who.control&&who.role!=='visitor')tools.innerHTML=button('history','历史会话');
       if(who.member)tools.innerHTML+=button('profile',e(who.name)+' · '+roles[who.role]+' ▾');
       else tools.innerHTML+='<small>管理员</small>';
       if('BroadcastChannel'in window){
@@ -253,6 +252,6 @@ window.LAB_TEAM = (() => {
       alertMessage(err.message);
     });
   },true);
-  addEventListener('DOMContentLoaded',init,{once:true});
+  init(); // Shell exists before the workspace request; identity UI must not wait for its response.
   return Object.freeze({...who,post});
 })();

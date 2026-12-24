@@ -205,6 +205,7 @@ def member(browser, origin, errors, login, ticket=None, recovery=None, password=
         p.locator("#go").click()
     p.wait_for_url(origin + "/member/index.html")
     expect(p.locator('[data-team-action="profile"]')).to_be_visible()
+    p.wait_for_function("window.labReady === true")
     return p, new
 
 
@@ -295,7 +296,23 @@ def run():
         a.locator('button[data-view="overview"]').first.click()
         a.wait_for_function("S.view==='overview'")
         assert a.evaluate("performance.timeOrigin") == stamp
-        print("PASS member compression and checked history navigation")
+        a.evaluate("window.qaPersonalNav=document.querySelector('.side [data-team-action=history]')")
+        a.locator('button[data-view="scenarioSelection"]').click()
+        a.wait_for_function("S.view==='scenarioSelection'")
+        assert a.evaluate("performance.timeOrigin") == stamp
+        assert a.evaluate("qaPersonalNav===document.querySelector('.side [data-team-action=history]')")
+        assert a.locator('.topright [data-team-action="history"]').count() == 0
+        a.locator('button[data-view="overview"]').click()
+        a.wait_for_function("S.view==='overview'")
+        assert a.evaluate("performance.timeOrigin") == stamp
+        for path in ("/super-admin/index.html","/super-admin/admin.html","/super-admin/api/workspace","/super-admin/manage/api/workspace"):
+            zipped=admin.request.get(origin+path,headers={"Accept-Encoding":"gzip"})
+            plain=admin.request.get(origin+path,headers={"Accept-Encoding":"identity"})
+            assert zipped.status==plain.status==200,(path,zipped.status,plain.status)
+            assert zipped.headers.get("content-encoding")=="gzip"
+            assert "no-store" in zipped.headers["cache-control"]
+            if "workspace" in path: assert zipped.body()==plain.body()
+        print("PASS member/admin compression, checked history and same-document scenario navigation")
         assert b.evaluate("LAB_TEAM.role") == "engineer"
         for p in (a, b, visitor):
             expect(

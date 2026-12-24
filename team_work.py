@@ -869,8 +869,8 @@ def package_samples(package):
     return samples, {case["Case ID"]: case for case in dataset["cases"]}
 
 
-def historical_suite(state, package):
-    samples, cases = package_samples(package)
+def historical_suite(state, package, *, validated=None):
+    samples, cases = validated if validated is not None else package_samples(package)
     profile = dict(
         **HISTORY_PROFILE,
         suite="Unified",
@@ -1472,7 +1472,8 @@ def export_scope(state, p, data):
 
 
 ACTIONS = {
-    "suites/reconstruct": "重建历史归集套",
+    "govern/reconstruct-preview": "核查历史归集证据",
+    "govern/reconstruct": "重建历史归集套",
     "suites/create": "新建测试套",
     "suites/copy": "复制测试套",
     "suites/revise": "修订测试套",
@@ -2219,14 +2220,23 @@ class Work:
                         "result.template",
                     ):
                         result["suite"] = suite_view(suite)
-        elif op == "suites/reconstruct":
-            fields(data, "")
-            require(
-                not any(s.get("reconstructed") for s in before["suites"]),
-                "历史测试套已经存在",
-                409,
-            )
-            suite = historical_suite(state, self.package)
+        elif op in ("govern/reconstruct-preview", "govern/reconstruct"):
+            existing = next((s for s in before["suites"] if s.get("reconstructed")), None)
+            samples, cases = package_samples(self.package)
+            source_digest = digest([samples, {k: cases[k] for k in ("C03", "C11") if k in cases}])
+            if op == "govern/reconstruct-preview":
+                fields(data, "")
+                require(bool(samples) or existing, "当前安装包未提供可归集的历史来源")
+                audit_event(c, p, action, [], before=f"工作区 {rev}", after=f"工作区 {rev}")
+                return {"revision": rev, "existing": existing["id"] if existing else None,
+                        "sourceCount": len(samples), "cases": sorted({v[0]["case_id"] for v in samples.values()}),
+                        "sourceDigest": source_digest}
+            fields(data, "confirmed sourceDigest")
+            require(data["confirmed"] is True and data["sourceDigest"] == source_digest,
+                    "请先核对当前历史来源并确认重建", 409)
+            require(not existing, "历史测试套已经存在", 409)
+            require(bool(samples), "当前安装包未提供可归集的历史来源")
+            suite = historical_suite(state, self.package, validated=(samples,cases))
             require(
                 all(other["name"] != suite["name"] for other in before["suites"]),
                 "重建套名称已使用",
@@ -2427,7 +2437,7 @@ class Work:
 
         if changed:
             # Only the server-built historical design can preserve unknown controls.
-            full = admin or op == "suites/reconstruct"
+            full = admin
             submitted = store.snapshot(rev, state, full)["workspace"]
             for field in ("configCatalog", "configCatalogBindings", governance.FIELD):
                 submitted.pop(field, None)

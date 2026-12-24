@@ -678,6 +678,7 @@ def bundled(h):
         page.set_default_timeout(12000)
         page.route("**/*", respond)
         page.goto(gateway.origin + prefix + ("/admin.html" if control else "/index.html") + "?view=" + view)
+        page.wait_for_function("window.labReady === true")
         return page
 
     panel = bench(actor("admin:qa", "admin", control=True), "published")
@@ -697,7 +698,8 @@ def bundled(h):
     ask(reader, "集成页验证", 1)
     h.screen(reader, "bundle-member")
     ai(reader, "hide")
-    reader.locator('.topright [data-team-action="history"]').click()
+    expect(reader.locator('.topright [data-team-action="history"]')).to_have_count(0)
+    reader.locator('.side [data-team-action="history"]').click()
     expect(reader.locator(".tai-history")).to_have_count(1)
     click(reader, "read:0")
     expect(reader.locator("#ai-body svg")).to_have_count(1)
