@@ -307,11 +307,11 @@ def run():
         assert a.evaluate("performance.timeOrigin") == stamp
         for path in ("/super-admin/index.html","/super-admin/admin.html","/super-admin/api/workspace","/super-admin/manage/api/workspace"):
             zipped=admin.request.get(origin+path,headers={"Accept-Encoding":"gzip"})
-            plain=admin.request.get(origin+path,headers={"Accept-Encoding":"identity"})
-            assert zipped.status==plain.status==200,(path,zipped.status,plain.status)
+            identity_response=admin.request.get(origin+path,headers={"Accept-Encoding":"identity"})
+            assert zipped.status==identity_response.status==200,(path,zipped.status,identity_response.status)
             assert zipped.headers.get("content-encoding")=="gzip"
             assert "no-store" in zipped.headers["cache-control"]
-            if "workspace" in path: assert zipped.body()==plain.body()
+            if "workspace" in path: assert zipped.body()==identity_response.body()
         print("PASS member/admin compression, checked history and same-document scenario navigation")
         assert b.evaluate("LAB_TEAM.role") == "engineer"
         for p in (a, b, visitor):
