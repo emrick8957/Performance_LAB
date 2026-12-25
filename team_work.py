@@ -522,13 +522,19 @@ def frozen_rows(item, suite_id, version):
         in (("V0.4", "V0.5") if item["standard"] == "Unified" else ("V1.6.1",)),
         "配置目录来源或标准版本无效",
     )
-    if profile.get("deploy") == "PD分离":
+    # Only validate submissions here. Restored snapshots retain their original shape.
+    roles = ("pcards", "dcards", "p", "d")
+    require(profile.get("deploy") in ("PD分离", "PD混部"), "请选择部署形态")
+    if profile["deploy"] == "PD分离":
         require(
-            all(store.safe_integer(profile.get(k)) for k in ("pcards", "dcards"))
-            and all(store.safe_integer(profile.get(k)) for k in ("p", "d"))
-            and profile["pcards"] + profile["dcards"] == profile["cards"],
-            "请核对 P / D 卡数",
+            all(store.safe_integer(profile.get(k)) for k in roles)
+            and profile["pcards"] + profile["dcards"] == profile["cards"]
+            and profile["pcards"] % profile["p"] == 0
+            and profile["dcards"] % profile["d"] == 0,
+            "请核对 P / D 卡数、每实例规格与总卡数",
         )
+    else:
+        require(all(profile.get(k) is None for k in roles), "PD混部请清除独立 P / D 资源后保存")
     require(
         isinstance(rows, list) and 0 < len(rows) <= 10000,
         "测试套至少需要一个有效运行用例",
@@ -1120,6 +1126,8 @@ def make_run(state, suite, raw, kind, index, seen, batch, samples):
         "纯P": (profile.get("pcards"), "P卡"),
         "纯D": (profile.get("dcards"), "D卡"),
     }.get(row["phase"], (profile.get("cards"), "总卡"))
+    if profile.get("deploy") == "PD混部" and row["phase"] in ("纯P", "纯D"):
+        n = None
     present = {store.REPORT_HEADERS.get(k) for k in cells}
     for key, source, excluded in [
         ("input_tps_per_card", "input_tps", ("纯D",)),

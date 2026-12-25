@@ -143,6 +143,9 @@ def make_record(key, item, run, batch):
         row[field] = env.get(field)
     for field in ("p", "d", "pcards", "dcards", "context", "cards"):
         row[field] = number(env.get(field))
+    if row["deploy"] == "PD混部":
+        for field in ("p", "d", "pcards", "dcards"):
+            row[field] = None
     row["parallel"] = item["optional"].get("parallel")
     row["product"] = item["optional"].get("product_combination")
     row["ttftGoal"] = number(targets.get("ttft"))

@@ -124,11 +124,13 @@ function applyConfigDefaults(draft) {
     draft[field] = item ? configActual(field,item) : '';
     if (item) draft.catalogSelection[field] = configBinding(item);
   }
-  return draft;
+  if(PdTopology.mixed(draft))draft.parallel='';
+  return PdTopology.restore(draft,draft);
 }
 
 function draftFromFrozen(suite) {
   const draft = Object.assign(legacyDraftTemplate(),clone(suite.profile));
+  draft.parallel=suite.profile.parallel??'';
   const previous = DB.configCatalogBindings?.[suite.id]?.[suite.version]?.fields;
   draft.catalogSelection = {};
   for (const field of Object.keys(CONFIG_FIELDS)) {
@@ -139,7 +141,7 @@ function draftFromFrozen(suite) {
   }
   draft.catalogAncestor = {version:String(suite.version ?? '1.0'), values:Object.fromEntries(
     Object.keys(CONFIG_FIELDS).map(field => [field,suite.profile[field] ?? null]))};
-  return draft;
+  return PdTopology.restore(draft,suite.profile);
 }
 
 function catalogDraftIssue(field, draft=W) {
@@ -249,7 +251,7 @@ function configDeploySummary() {
   const behavior=W.deploy || '待绑定';
   const selection=W.catalogSelection?.deploy;
   const description=selection?.label && selection.label !== behavior ? selection.label+' / '+behavior : behavior;
-  return behavior === 'PD分离' ? description+' / '+W.p+'P'+W.d+'D' : description;
+  return behavior === 'PD分离' ? description+' / '+(W.p??'—')+'P'+(W.d??'—')+'D / '+(W.pcards??'—')+' + '+(W.dcards??'—')+' 卡' : description;
 }
 
 function configDraftNotice() {

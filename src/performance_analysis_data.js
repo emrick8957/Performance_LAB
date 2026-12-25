@@ -98,6 +98,7 @@ function paCollect(source) {
     const status=run?baselinePublicationState103(run):'HISTORICAL';
     const release=run && baselineEntry103(run);
     const targets=paFrozenTargets(snapshot,row);
+    const role=value=>(p.deploy??fact?.deploy)==='PD混部'?null:num(value);
     const point={source,id:JSON.stringify([source,run?.id??fact?.key,snapshot?.version??null,release?.releaseId??null]),
       runId:run?.id??fact?.key, suiteId:suite?.id, caseId:row.case_id??fact?.caseid, executionId:row.ecid,
       versionId:snapshot?.version, fingerprint:run?.configFingerprint, releaseId:release?.releaseId, status,
@@ -106,7 +107,7 @@ function paCollect(source) {
       model:p.model??fact?.model, weights:p.weights, quant:p.quant??fact?.quant, path:snapshot?.route??fact?.path,
       version:p.version??fact?.version, device:p.device??fact?.device, deploy:p.deploy??fact?.deploy,
       parallel:p.parallel??fact?.parallel,context:num(p.context??fact?.context),
-      cards:num(p.cards??fact?.cards),pi:num(p.p??fact?.pi),di:num(p.d??fact?.di),pc:num(p.pcards??fact?.pc),dc:num(p.dcards??fact?.dc),
+      cards:num(p.cards??fact?.cards),pi:role(p.p??fact?.pi),di:role(p.d??fact?.di),pc:role(p.pcards??fact?.pc),dc:role(p.dcards??fact?.dc),
       env:[p.build,p.tokenizer,p.cann,p.driver,p.firmware,p.product_combination,p.features,p.cacheMethod,p.dMechanism],
       n:num(fact?.n??v.total_req),c:num(fact?.c??v.max_concurrency),
       rate:load.rate.status==='known'?num(load.rate.value):null,g:pureD?'不适用':load.prefixCount.status==='known'?num(load.prefixCount.value):null,

@@ -326,3 +326,7 @@ body[data-shared-lab="public"] :is(button[data-v6="publish"], button[data-v6="pu
 #overlay:has(.run-chart-summary) .drawerhead>div,#overlay:has(.b7-point-details) .drawerhead>div{min-width:0;overflow-wrap:anywhere}
 #overlay:has(.b7-point-details) .drawerhead>button{flex-shrink:0}
 .baseline7 .b7chartviewport[id^="chart-cmp-"] svg{margin-inline:auto}
+
+.pd-allocation,.pd-legacy{grid-column:1/-1;padding:10px 12px;border-radius:8px;line-height:1.65;background:#edf7f7;color:#155865}
+.pd-issue,.pd-legacy{color:#914309}
+.pd-legacy{background:#fff5e7}

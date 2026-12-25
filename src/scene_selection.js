@@ -160,7 +160,7 @@ const scenarioSelection = (() => {
     };
     if (!fixed.length) {
       $('content').innerHTML =
-        '<div class="pagehead"><h1>场景选型推荐</h1></div><section class="panel"><div class="empty"><h3>暂无可用于选型的基线</h3><p>请先在基线查询中确认是否有已发布的固定负载、完整 PD 原始结果。</p><button type="button">查看基线查询</button></div></section>';
+        baselineHeader('场景选型推荐') + '<section class="panel"><div class="empty"><h3>暂无可用于选型的基线</h3><p>请先在基线查询中确认是否有已发布的固定负载、完整 PD 原始结果。</p><button type="button">查看基线查询</button></div></section>';
       const jump = $('content').querySelector('button');
       if (summaryOnly) jump.remove();
       else jump.onclick = () => go('history');
@@ -184,7 +184,7 @@ const scenarioSelection = (() => {
       if(!isLive())return;
       workspace.hidden=false;workspace.previousElementSibling?.matches('[role="status"]')&&workspace.previousElementSibling.remove();
       $('content').innerHTML =
-        '<div class="pagehead"><h1>场景选型推荐</h1></div><section class="panel empty"><h3>无法读取公网门限或建议并发</h3>' +
+        baselineHeader('场景选型推荐') + '<section class="panel empty"><h3>无法读取公网门限或建议并发</h3>' +
         '<p>已暂停推荐和导出。请检查连接或登录状态后重试。</p><button type="button">重新读取</button></section>';
       $('content').querySelector('button').onclick = () => render();
       return;
