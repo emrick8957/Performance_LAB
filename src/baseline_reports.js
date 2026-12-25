@@ -140,9 +140,9 @@ const baselineReports = (() => {
     const metric = locked ? fixed : B7.reportMetric;
     const total = key => v7opts(list,key).length;
     const theory = B7.showTheory || v7rows().some(r => r.theory);
-    return `<div class="rc-page-title"><h1>版本与硬件分析</h1>
+    return `${baselineHeader('版本与硬件分析',`
         <button class="b7plain" data-rc-clear>重置筛选</button>
-        ${LAB_SHARED.guest ? '' : `<button class="b7plain" data-rc-export ${list.length?'':'disabled'} title="导出顶部筛选命中的全部基线记录">↓ 导出 CSV</button>`}</div>
+        ${LAB_SHARED.guest ? '' : `<button class="b7plain" data-rc-export ${list.length?'':'disabled'} title="导出顶部筛选命中的全部基线记录">↓ 导出 CSV</button>`}`,'rc-page-title')}
       <section class="b7card">
         <div class="rc-filters">${facets.map(field).join('')}
           <label class="rc-field rc-metric"><span>性能指标${locked?' · 当前场景固定':''}</span>

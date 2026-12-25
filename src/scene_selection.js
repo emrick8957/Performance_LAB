@@ -118,6 +118,7 @@ const scenarioSelection = (() => {
     host.id = 'scene-selection';
     const root = host.attachShadow({ mode: 'open' });
     root.append(document.getElementById('scene-template').content.cloneNode(true));
+    root.append(document.getElementById('lab-module-styles').cloneNode(true));
     content.replaceChildren(host);
     const $ = (id) => root.getElementById(id);
     const workspace = $('workspace');

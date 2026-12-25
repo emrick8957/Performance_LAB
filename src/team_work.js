@@ -392,7 +392,7 @@ if (LAB_SHARED.named) (() => {
     }
     if(summary&&['history','resultDetail'].includes(S.view)){
       const baseline=S.view==='history';
-      const bar=root.querySelector(baseline?'.b7query-actions':'.pagehead > .row');
+      const bar=root.querySelector(baseline?'.b7query-head .lab-page-actions':'.pagehead > .row');
       if(bar&&!bar.querySelector('[data-tw-summary]')){
         const b=el('button',{type:'button','data-team-ui':'','data-tw-summary':''},baseline?'导出已选摘要':'导出结果摘要');
         b.onclick=()=>summaryFile(baseline);

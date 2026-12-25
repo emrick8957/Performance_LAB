@@ -135,7 +135,7 @@ function renderPerformanceAnalysis() {
   paRegroup();
   queueMicrotask(()=>{if(S.view==='performanceAnalysis'){document.querySelector('.pa-workbench')?.style.setProperty('--pa-rule-top',document.querySelector('.topbar').getBoundingClientRect().height+'px');paGrid.draw();paRenderResults();}});
   const s=paState, caps=paCapabilities(), axes=Object.entries(PA.axes);
-  return `<div class="pa-workbench"><header class="pa-head"><div><h2>性能分析</h2><p>按可比工况观察吞吐扩展、时延劣化与 SLO 参考边界。</p></div><div>${paButton('reset','重置')} ${caps.export?paButton('downloadSummary','导出分析 CSV'):''} ${caps.plans?paButton('goPlans','查看补测建议 ↓'):''}</div></header>
+  return `<div class="pa-workbench">${baselineHeader('性能分析',`${paButton('reset','重置')} ${caps.export?paButton('downloadSummary','导出分析 CSV'):''} ${caps.plans?paButton('goPlans','查看补测建议 ↓'):''}`,'pa-head')}
     <section class="b7card"><div class="pa-head"><h2>01　分析工况</h2><small id="pa-count" aria-live="polite"></small></div>
     ${caps.trajectory?'<div class="pa-source">'+paSelect('source','数据来源',[['baseline','活动基线'],['trajectory','摸高轨迹']],s.source)+'</div>':''}
     <div class="pa-filter-grid">${paFiltersHtml()}${paSelect('axis','分析维度（X 轴）',axes,s.axis)}</div>

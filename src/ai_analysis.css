@@ -64,7 +64,7 @@ body.ai-split{--ai-width:clamp(440px,35vw,660px);padding-right:var(--ai-width)}
 .ai-brief .ai-ref,.ai-brief .ai-link{border:0;background:#e7f6f7;color:#067983;padding:4px 8px;font-size:12px}
 #content:not(.ai-focus) .ai-summary{display:none}
 #content.ai-focus[data-ai-entry="history"] .b7card:not(.ai-brief),
-#content.ai-focus[data-ai-entry="compare"] .b7card:has(.b7title,.b7tablehead),
+#content.ai-focus[data-ai-entry="compare"] .b7card:is(.b7compare-filter,:has(.b7tablehead)),
 #content.ai-focus .pa-workbench>section:has(#pa-count),
 #content.ai-focus .pa-workbench>.pa-rules{display:none}
 @media(max-width:1150px){body.ai-split{padding-right:0}#lab-ai{box-shadow:0 0 0 160vw #15334944;width:min(100vw,510px)}}

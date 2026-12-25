@@ -22,7 +22,7 @@ SOURCE_FILES = {
     'src/baseline_key.js', 'src/baseline_governance.js', 'src/dual_path_compare.js',
     'src/team_ui.js', 'src/team_ui.css', 'src/team_ai.js', 'src/team_ai.css', 'src/team_work.js', 'src/team_work.css',
     'src/guest.js', 'src/bootstrap.js', 'src/ai_analysis.js', 'src/ai_analysis.css',
-    'src/styles.css', 'src/core.js', 'src/workflow.js', 'src/draft_updates.js', 'src/model_baseline.js',
+    'src/styles.css', 'src/module_header.css', 'src/core.js', 'src/workflow.js', 'src/draft_updates.js', 'src/model_baseline.js',
     'src/config_catalog.js', 'src/config_catalog_seed.json', 'src/scan.js', 'src/lifecycle.js', 'src/ui104.js', 'src/revision105.js',
     'src/max106_helpers.js', 'src/max106.js', 'src/release107.js', 'src/token_filters.js', 'src/table108.js', 'src/shared.js', 'src/workload_catalog.js', 'src/workload_management.js', 'src/fixed_pressure.js', 'src/prefix_ratio.js',
 }

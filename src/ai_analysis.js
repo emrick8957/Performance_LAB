@@ -157,8 +157,9 @@ window.labAI = (() => {
       button('expand',entry==='performanceAnalysis'?'展开工况和规则':'展开筛选和原表','ai-link'))+
       '<div class="ai-summary">'+body+'</div>';
     page.querySelector('.ai-brief')?.remove();
-    const anchor=page.querySelector('.pa-workbench,.b7card');
-    anchor?.before(box);
+    const heading=page.querySelector('.lab-page-head');
+    if(heading)heading.after(box);
+    else page.querySelector('.b7card')?.before(box);
     if(window.innerWidth>1150)box.scrollIntoView({block:'nearest'});
   }
   function hide() {
