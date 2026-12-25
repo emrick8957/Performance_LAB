@@ -503,10 +503,19 @@ def run():
         assert restore({**backup, "restore": True}) == 409
         assert gateway.state.restore_epoch == before
         suite["name"] = original
-        backup["workspace"]["seq"] += 1
-        assert restore({**backup, "restore": True}) == 200
-        assert gateway.state.restore_epoch == before + 1
-        send(b, "account/check", status=401)
+        # Capture the authenticated request context before the old page can redirect.
+        check_url = origin + "/member/api/account/check"
+        headers = {"Origin": origin, "X-LAB-CSRF": b.evaluate("LAB_TEAM.csrf")}
+        with browser.new_context(
+            ignore_https_errors=True, storage_state=b.context.storage_state()
+        ) as stale_session:
+            live = stale_session.request.post(check_url, data={}, headers=headers)
+            assert live.status == 200 and live.json()["ok"]
+            backup["workspace"]["seq"] += 1
+            assert restore({**backup, "restore": True}) == 200
+            assert gateway.state.restore_epoch == before + 1
+            expired = stale_session.request.post(check_url, data={}, headers=headers)
+            assert expired.status == 401 and expired.json()["code"] == "SESSION_REQUIRED"
         print(
             "PASS committed restore advances the evidence epoch and revokes previous sessions"
         )
