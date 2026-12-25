@@ -57,7 +57,7 @@ function routeLabel(r){if(r.__route)return routeText(r.__route)+' · 已发布';
 function suiteOf(id){return DB.suites.find(s=>s.id===id)}
 function updateHistory(){let added=DB.results.filter(r=>isBaselinePublished103(r)&&(!r.sourceKey||DB.baselineGovernance)).map(r=>{let s=baselineFrozenSuite103(suiteOf(r.suiteId),r),c=resultCase102(s,r);if(!s||!c)return null;let v=r.values;return {'表格ID':'LOCAL','交付页签':'发布测试结果','交付行号':r.id,'原始行号':r.rowIndex,'来源图片':null,'行级版本':s.profile.version,'设备':s.profile.device,'模型原名':s.profile.model,'量化格式':s.profile.quant,'测试方式':c.phase,'部署形态':s.profile.deploy,'卡数':s.profile.cards,'P卡':PdTopology.roleValue(s.profile,'pcards'),'D卡':PdTopology.roleValue(s.profile,'dcards'),'P实例':PdTopology.roleValue(s.profile,'p'),'D实例':PdTopology.roleValue(s.profile,'d'),'并行策略':s.profile.parallel,'上下文长度':s.profile.context,'名义输入Token':c.input_len,'名义输出Token':c.output_len,'匹配输出Token':c.output_len,'实测平均输入原值':v.actual_input,'实测平均输出原值':v.actual_output,'匹配比例%':c.target_cache,[PREFIX_LABEL]:resultPrefixRatio(s,r),'卡TTFT(s)':executionTarget(c,'ttft'),'卡TPOT(ms)':executionTarget(c,'tpot'),'场景':scene9(s.profile,c),'产品组合':s.profile.product_combination||null,'总请求数':v.total_req,'最大并发':v.max_concurrency,'请求频率':v.request_rate,'TTFT均值(ms)':v.ttft_avg,'TPOT均值(ms)':v.tpot_avg,'TTFT P90(ms)':v.ttft_p90,'TPOT P90(ms)':v.tpot_p90,'输入吞吐':v.input_tps,'输出吞吐':v.output_tps,'E2E吞吐':v.total_tps,'QPS':v.qps,'记录性质':'导入实测（用户提供）','同显式SLO Case(排理论)':null,'负载映射Case':c.case_id,'备注':r.note,'__route':s.route,'__result':r.id,'__suite':s.id};}).filter(Boolean);D.history=[...BASE_HISTORY,...added]}
 updateHistory();
-function saveDraft(){DB.draft=clone(W);if(LAB_SHARED.mode)LAB_SHARED.saveDraft(DB.draft);else persist()}
+function saveDraft(){DB.draft=clone(W);if(PdTopology.mixed(DB.draft))PdTopology.freeze(DB.draft);if(LAB_SHARED.mode)LAB_SHARED.saveDraft(DB.draft);else persist()}
 function field(label,key,type='text',hint='',opts=null,value=W[key]){let v=value??'';return `<div class="field"><label for="w-${key}">${esc(label)}</label>${opts?`<select id="w-${key}" data-w="${key}">${opts.map(o=>{let a=Array.isArray(o)?o:[o,o];return `<option value="${esc(a[0])}" ${String(a[0])===String(v)?'selected':''}>${esc(a[1])}</option>`}).join('')}</select>`:`<input id="w-${key}" class="finput" data-w="${key}" type="${type}" ${type==='number'?'step="any"':''} value="${esc(v)}" placeholder="${type==='number'?'待绑定':'可留空待绑定'}">`}${hint?`<small>${esc(hint)}</small>`:''}</div>`}
 function section(t,body,sub=''){return `<div class="sectiontitle"><div><h3>${t}</h3>${sub?`<div class="desc">${sub}</div>`:''}</div></div>${body}`}
 const b6=(t,a,cls='',extra='')=>`<button class="${cls}" data-v6="${a}" ${extra}>${t}</button>`;
@@ -259,7 +259,8 @@ function autoName(route){
   const version = ({'0.32.0.RC1':'032RC1','0.30.0rc1':'030RC1','0.30.0':'030','0.23.0':'023'})[W.version]
     || component(W.version,'VERSION');
   const mode = W.mode==='fixed' ? '固定负载' : W.level==='low' ? '低时延' : W.level==='high' ? '高吞吐' : '双SLO档';
-  const deploy = W.deploy==='PD分离' ? W.p+'P'+W.d+'D' : W.deploy==='PD混部' ? 'PDMIX' : '待绑定部署';
+  const deploy = PdTopology.split(W)&&PdTopology.positive(W.p)&&PdTopology.positive(W.d)
+    ? W.p+'P'+W.d+'D' : PdTopology.mixed(W) ? 'PDMIX' : '待绑定部署';
   const base = [model,device,version,deploy,mode,routeText(route)].join('_');
   let k=1;
   while(DB.suites.some(s=>s.name===base+'_'+String(k).padStart(3,'0'))) k++;

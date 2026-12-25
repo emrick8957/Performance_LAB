@@ -174,6 +174,51 @@ class TeamWork(unittest.TestCase):
         self.assertEqual(self.rev, 0)
         self.assertEqual(Work(self.team).read(self.a)["revision"], 0)
 
+    def test_pd_revise_copy_and_import(self):
+        def sample(name, mixed=False):
+            data = design(name)
+            data["profile"].update(cards=32, p=3, d=1, pcards=24, dcards=8)
+            if mixed:
+                row = next(r for r in SEED["items"] if r.get("behavior") == "PD混部")
+                data["binding"]["fields"]["deploy"] = {
+                    **{k: row[k] for k in ("id", "value", "label", "behavior")},
+                    "kind": "catalog",
+                }
+                data["profile"].update(deploy="PD混部", p=None, d=None, pcards=None, dcards=None)
+            return data
+
+        sid = self.post(self.a, "suites/create", suites=[sample("分离")])["suiteIds"][0]
+        prior = self.work.read(self.a)
+        frozen = deepcopy(prior["workspace"]["suites"][0]["profile"])
+        old_fp = prior["workFingerprints"][sid]
+        data = sample("混部", True)
+        self.post(self.a, "suites/revise", suites=[dict(data, suiteId=sid, version="1.0")], reason="混部")
+        updated = self.work.read(self.a)
+        suite = updated["workspace"]["suites"][0]
+        self.assertNotEqual(updated["workFingerprints"][sid], old_fp)
+        self.assertEqual(suite["revisions"][0]["snapshot"]["profile"], frozen)
+        self.assertEqual(suite["version"], "1.1")
+        self.assertTrue(all(suite["profile"][key] is None for key in ("pcards", "dcards", "p", "d")))
+        self.ingest(sid)
+        result = self.store.get()["workspace"]["results"][0]
+        self.assertEqual(result["values"]["input_tps_per_card"], 16)
+        copy = sample("异卡副本")
+        copy["profile"].update(p=2, d=1, pcards=16, dcards=16)
+        self.post(self.a, "suites/copy", sourceId=sid, sourceVersion="1.1", suites=[copy])
+        state = self.store.get()["workspace"]
+        self.assertEqual(state["suites"][1]["profile"]["pcards"], 16)
+        self.assertEqual(state["suites"][0]["revisions"][0]["snapshot"]["profile"], frozen)
+
+    def test_pd_invalid_submissions_are_atomic(self):
+        for changes in ({"p": 0}, {"d": 1.5}, {"p": True}, {"p": 3}, {"d": 3},
+                        {"cards": 17}, {"pcards": -1, "dcards": 17},
+                        {"deploy": "PD混部"}, {"pdMode": "equal"}):
+            item = design()
+            item["profile"].update(changes)
+            with self.subTest(changes=changes), self.assertRaises((Problem, InvalidWorkspace)):
+                self.post(self.a, "suites/create", suites=[item])
+            self.assertEqual(self.rev, 0)
+
     def test_create_copy_and_replay(self):
         data = {"suites": [design()], "revision": 0, "requestId": uuid4().hex}
         first = self.post(self.a, "suites/create", **data)
@@ -606,6 +651,67 @@ class TeamWork(unittest.TestCase):
         self.assertEqual(len(self.store.get()["workspace"]["suites"]), 1)
 
 
+def write_synthetic_data(d):
+    """A standalone build fixture shared by UI tests. Never write to data/."""
+    (d / "legacy_cases.json").write_text("[]", encoding="utf8")
+    dataset = {
+        "rules": {},
+        "raw": {},
+        "sources": [],
+        "target": {},
+        "matrix": [],
+        "history": [],
+        "facts": [],
+        "workloads": [
+            {
+                "基础负载ID": f"W{num:02d}",
+                "名称": "QA",
+                "输入Token": 4096,
+                "输出Token": 1024,
+                "目标复用率(%)": 30,
+            }
+            for num in range(1, 8)
+        ],
+        "cases": [
+            {
+                "Case ID": "C03",
+                "基础负载ID": "W02",
+                "测试方式": "完整PD",
+                "输入Token": 4096,
+                "实际输出目标": 1024,
+                "TTFT上限(s)": 5,
+                "TPOT上限(ms)": 20,
+                "prefix_ratio": 0.3,
+            }
+        ],
+    }
+    dataset["cases"].append(
+        {**dataset["cases"][0], "Case ID": "C11", "基础负载ID": "W04"}
+    )
+    dataset["facts"] = [
+        {
+            "Case ID": cid,
+            "Run ID": "SYNTH-" + cid,
+            "源页签": "QA",
+            "源行": i + 2,
+            "A｜模型": "DeepSeek-V4.1-Flash",
+            "L｜设备": "Atlas 800I A3",
+            "B｜数据格式": "W4A8C16",
+            "T｜平均输入": 4096,
+            "U｜平均输出": 1024,
+            "V｜总请求数": 128,
+            "W｜最大并发数": 32,
+            "AH｜QPS": 1,
+        }
+        for i, cid in enumerate(("C03", "C11"))
+    ]
+    dataset["history"] = [{"交付页签": "QA", "交付行号": i} for i in (2, 3)]
+    dataset["raw"] = {"QA": [["产品组合"], ["双机灵衢"], ["双机灵衢"]]}
+    (d / "dataset.json").write_text(
+        json.dumps(dataset, ensure_ascii=False), encoding="utf8"
+    )
+
+
 def browser_check():
     """Drive the actual built application over an in-process WSGI route. No external network."""
     import csv
@@ -625,63 +731,7 @@ def browser_check():
         d = Path(temp)
         for folder in ("dist", "super-admin", "build-support"):
             (d / folder).mkdir()
-        (d / "legacy_cases.json").write_text("[]", encoding="utf8")
-        dataset = {
-            "rules": {},
-            "raw": {},
-            "sources": [],
-            "target": {},
-            "matrix": [],
-            "history": [],
-            "facts": [],
-            "workloads": [
-                {
-                    "基础负载ID": f"W{num:02d}",
-                    "名称": "QA",
-                    "输入Token": 4096,
-                    "输出Token": 1024,
-                    "目标复用率(%)": 30,
-                }
-                for num in range(1, 8)
-            ],
-            "cases": [
-                {
-                    "Case ID": "C03",
-                    "基础负载ID": "W02",
-                    "测试方式": "完整PD",
-                    "输入Token": 4096,
-                    "实际输出目标": 1024,
-                    "TTFT上限(s)": 5,
-                    "TPOT上限(ms)": 20,
-                    "prefix_ratio": 0.3,
-                }
-            ],
-        }
-        dataset["cases"].append(
-            {**dataset["cases"][0], "Case ID": "C11", "基础负载ID": "W04"}
-        )
-        dataset["facts"] = [
-            {
-                "Case ID": cid,
-                "Run ID": "SYNTH-" + cid,
-                "源页签": "QA",
-                "源行": i + 2,
-                "A｜模型": "DeepSeek-V4.1-Flash",
-                "L｜设备": "Atlas 800I A3",
-                "B｜数据格式": "W4A8C16",
-                "T｜平均输入": 4096,
-                "U｜平均输出": 1024,
-                "V｜总请求数": 128,
-                "W｜最大并发数": 32,
-                "AH｜QPS": 1,
-            }
-            for i, cid in enumerate(("C03", "C11"))
-        ]
-        dataset["history"] = [{"交付页签": "QA", "交付行号": i} for i in (2, 3)]
-        dataset["raw"] = {"QA": [["产品组合"], ["双机灵衢"], ["双机灵衢"]]}
-        (d / "dataset.json").write_text(
-            json.dumps(dataset, ensure_ascii=False), encoding="utf8"
-        )
+        write_synthetic_data(d)
         outputs, shells = render(d)
         (d / "build-support/nav-shell.json").write_bytes(shells)
         for name, html in outputs.items():
@@ -785,6 +835,25 @@ def browser_check():
             return page
 
         engineer = open_page("engineer", "design")
+        engineer.evaluate("W.selected=['C03'];stepMove(2)")
+        assert not engineer.locator("#w-pcards,#w-dcards").count()
+        engineer.locator("#w-cards").fill("32")
+        engineer.locator('[data-v6="next"]').click()
+        engineer.locator("#w-p").fill("3")
+        assert engineer.evaluate("W.pcards===24 && W.dcards===8")
+        engineer.locator("#w-p").fill("2")
+        engineer.locator('[data-v6="next"]').click()
+        assert engineer.evaluate("W.step===3 && W.pcards===null && W.dcards===null")
+        engineer.locator("#w-pdMode").select_option("custom")
+        engineer.locator("#w-pdPerP").fill("8")
+        engineer.locator("#w-pdPerD").fill("16")
+        assert engineer.evaluate("W.pcards===16 && W.dcards===16")
+        engineer.locator("#w-deploy").select_option("PD混部")
+        assert not engineer.locator("#w-p,#w-d,#w-pdMode,#w-pdPerP,#w-pdPerD").count()
+        assert engineer.evaluate("[W.p,W.d,W.pcards,W.dcards].every(v=>v===null)")
+        engineer.locator("#w-deploy").select_option("PD分离")
+        assert engineer.evaluate("W.p===null && W.d===null")
+        engineer.evaluate("W=defaultDraft()")
         engineer.evaluate("""() => {
             W.selected=['C03'];W.paths=['MA_SERVICE'];makeRows();
             W.step=W.maxStep=7; W.confirmed=true;saveDraft();render();
@@ -801,6 +870,7 @@ def browser_check():
             engineer.locator("#toast").inner_text(),
         )
         engineer.locator('.side [data-view="suites"]').click()
+        assert "V1.0" not in engineer.locator("td:has(.suite-title)").first.inner_text()
         engineer.locator('[data-rev105="edit"]').first.click()
         engineer.evaluate("""() => {
             const row=W.rows[0]; notePressureEdit(row,{concurrency:64});

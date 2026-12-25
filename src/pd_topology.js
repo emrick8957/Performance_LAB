@@ -55,7 +55,8 @@ const PdTopology = (() => {
     return draft;
   }
   function change(x,key,value) {
-    const options=infer(x);
+    // Recover old drafts before applying the edit, so the first new quota wins.
+    if(split(x)&&!x.pdMode)Object.assign(x,infer(x));
     x[key]=value;
     if(key==='deploy'){
       Object.assign(x,noRoles);
@@ -64,7 +65,6 @@ const PdTopology = (() => {
     }
     if(mixed(x)){Object.assign(x,noRoles);return;}
     if(!split(x))return;
-    if(key!=='deploy'&&key!=='pdMode'&&!x.pdMode)Object.assign(x,options);
     if(key==='pdMode'){
       delete x.pdPerP;delete x.pdPerD;
     }

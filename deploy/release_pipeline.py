@@ -251,6 +251,8 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
         has_pa = (tree / "src/performance_analysis_core.js").is_file() or (
             catalog.is_file() and "performanceAnalysis" in catalog.read_text(encoding="utf-8")
         )
+        if (tree / "src/pd_topology.js").is_file():
+            run_command([config.node, tree / "qa/test_v125_pd.js"], log, cwd=tree)
         if has_pa:
             for script in ("test_pa_algorithm.js", "test_pa_contracts.js"):
                 run_command([config.node, tree / "qa" / script], log, cwd=tree)

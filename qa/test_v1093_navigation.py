@@ -70,7 +70,7 @@ def add_pagination(workspace):
 
 
 def baseline_geometry(page):
-    return page.locator('.baseline7 .lab-page-head,.baseline7 > .b7back').first.evaluate("""node=>({
+    return page.locator('.baseline7 > .b7back').evaluate("""node=>({
       gap:Math.round(node.nextElementSibling.getBoundingClientRect().top-node.getBoundingClientRect().bottom),
       next:node.nextElementSibling.className,horizontal:document.querySelectorAll('nav.b7tabs,.b7group').length
     })""")
@@ -296,7 +296,7 @@ def run_navigation(args,result,browser,stack,errors):
         page.set_viewport_size({"width":width,"height":940})
         go(page,"compare")
         page.locator('[data-b7="case-compare"]').click()
-        assert not page.locator("nav.b7tabs,.b7group,.baseline7 > .b7back").count()
+        assert baseline_geometry(page)["horizontal"]==0 and page.locator(".baseline7 > .b7back").count()==1
         assert page.locator('[data-b7="goto-compare"]').inner_text()=="‹ 返回基线对比"
         assert page.locator(".side .nav.active").get_attribute("data-view")=="compare"
     page.set_viewport_size({"width":1440,"height":940})
