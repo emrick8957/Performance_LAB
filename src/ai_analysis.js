@@ -645,7 +645,7 @@ window.labAI = (() => {
       button('zoom',panel.classList.contains('ai-large')?'还原':'放大','ai-link')+button('hide','×','ai-x'))+
       row('<span class="tai-model">'+text(label())+'</span>',next)+
       '<div class="ai-range">'+row(text(names[entry]+' · '+scope.info),button('range','查看范围 ›','ai-link'))+'</div>';
-    const empty='<div class="tai-empty"><b>已选择 '+text(scope.info)+'</b><p>输入问题即可分析选定记录。</p>'+
+    const empty='<div class="tai-empty">'+
       button('suggest:0','分析主要发现','ai-config',busy)+button('suggest:1',entry==='heatmap'?'排除单点':'如何留余量？','ai-config',busy)+'</div>';
     let compose=note(reason)+(team.ai?button('new','使用当前选择新建','ai-main'):'');
     if(allowed){

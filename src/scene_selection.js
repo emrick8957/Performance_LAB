@@ -4654,11 +4654,10 @@ const scenarioSelection = (() => {
       if (published) {
         const stamp = $('limitStamp');
         const trial = trialLimits(book.policy);
-        stamp.hidden = false;
+        stamp.hidden = !trial;
         stamp.classList.toggle('trial', trial);
-        stamp.textContent = (trial ? '本地试算 · ' : '') + limitStamp(published);
-        if (advice?.revision) stamp.textContent += ' · 建议 v' + advice.revision;
-        stamp.title = '更新时间为北京时间。当前公网门限　' + limitsText(published.limits);
+        stamp.textContent = trial ? '本地试算 · 未发布' : '';
+        stamp.title = trial ? '当前公网门限　' + limitsText(published.limits) : '';
       }
       const hint = $('notice');
       hint.hidden = !storeError;

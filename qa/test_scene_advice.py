@@ -336,7 +336,8 @@ def check_publication(browser, folder, errors):
         exported = []
         guest.on("download", lambda d: exported.append(d.suggested_filename))
         guest.locator('#boardtools [data-act="exportBook"]').click()
-        guest.locator("#limitStamp").filter(has_text="建议 v1").wait_for()
+        guest.get_by_text("公网门限或建议并发已更新", exact=False).wait_for()
+        assert guest.locator("#limitStamp").is_hidden() and not guest.locator("#limitStamp").text_content()
         assert not exported
         guest.locator('[data-act="bookMode"][data-id="supply"]').click()
         select_config(guest, "模型甲")

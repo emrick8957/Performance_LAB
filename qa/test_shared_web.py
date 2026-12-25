@@ -188,7 +188,7 @@ def test_browser(site, local, credentials, guest_credentials, reviewer_credentia
             admin.locator("#z" + field).fill("10")
         admin.locator('#drawerfoot [data-act="reviewLimits"]').click()
         admin.locator('#drawerfoot [data-act="commitLimits"]').click()
-        assert "v1" in admin.locator("#limitStamp").inner_text()
+        assert admin.locator("#limitStamp").is_hidden() and not admin.locator("#limitStamp").text_content()
         for page in (viewer, guest):
             page.reload()
             page.locator('#bFilter [data-id="both"]').click()

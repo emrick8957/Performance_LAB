@@ -539,8 +539,7 @@ function renderSuiteList(kind){
 }
 function suiteListRow(s,results){
  const status=suiteState(s),key=`data-key="${esc(s.id)}"`;
- return `<tr data-suite-covered="${status.covered}" data-suite-runs="${status.runs}" data-suite-pub="${status.pub}"><td class="wrap"><button class="action suite-title" data-v6="open-suite" ${key}>${esc(s.name)}</button>
-   <span class="muted">V${esc(s.version)}</span></td>
+ return `<tr data-suite-covered="${status.covered}" data-suite-runs="${status.runs}" data-suite-pub="${status.pub}"><td class="wrap"><button class="action suite-title" data-v6="open-suite" ${key}>${esc(s.name)}</button></td>
     <td>${esc(s.id)}</td><td>${esc(LAB_SHARED.named&&window.labTeamWork?window.labTeamWork.actor(s.id,'create'):'历史共享 / 未知')}</td>
    <td>${pill(routeText(s.route),'blue')}</td>
    <td>${esc(s.profile.model)}<span class="muted">${esc(s.profile.device)} · ${fmt(s.profile.cards,0)}卡</span></td>

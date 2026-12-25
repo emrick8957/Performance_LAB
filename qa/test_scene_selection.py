@@ -747,7 +747,7 @@ def published_limit_checks(browser, folder, errors):
         assert loc("#zfastF").input_value() == "10" and store.scene_limits()["revision"] == 0
         loc('#drawerfoot [data-act="reviewLimits"]').click()
         loc('#drawerfoot [data-act="commitLimits"]').click()
-        assert "v1" in loc("#limitStamp").inner_text()
+        assert loc("#limitStamp").is_hidden() and not loc("#limitStamp").text_content() and store.scene_limits()["revision"] == 1
         assert store.scene_limits()["limits"] == {"fastF": 10, "fastP": 20, "bulkF": 10, "bulkP": 50}
         with browser.new_page() as reviewer:
             reviewer.goto(public + path)
@@ -764,7 +764,8 @@ def published_limit_checks(browser, folder, errors):
         downloads = []
         lab.on("download", lambda file: downloads.append(file.suggested_filename))
         lab.locator('#boardtools [data-act="exportBook"]').click()
-        assert "v1" in lab.locator("#limitStamp").inner_text() and not downloads
+        lab.get_by_text("公网门限或建议并发已更新", exact=False).wait_for()
+        assert lab.locator("#limitStamp").is_hidden() and not lab.locator("#limitStamp").text_content() and not downloads
         lab.reload()
         lab.locator('#bFilter [data-id="fast"]').click()
         assert "10 s" in lab.locator('#bFilter .bothcap').inner_text()
@@ -782,7 +783,7 @@ def published_limit_checks(browser, folder, errors):
         loc(".limitPanel summary").click()
         loc('[data-act="reviewRollback"][data-id="0"]').click()
         loc('[data-act="commitLimits"]').click()
-        assert "v2" in loc("#limitStamp").inner_text()
+        assert loc("#limitStamp").is_hidden() and not loc("#limitStamp").text_content() and store.scene_limits()["revision"] == 2
         lab.reload()
         assert "首字超限" in csv_result(lab)["初筛结果"]
         lab.route("**/api/scene-limits", lambda route: route.fulfill(status=503, json={}))
@@ -791,7 +792,7 @@ def published_limit_checks(browser, folder, errors):
         assert not lab.locator('#boardtools [data-act="exportBook"]').count()
         lab.unroute("**/api/scene-limits")
         lab.get_by_role("button", name="重新读取").click()
-        assert "v2" in lab.locator("#limitStamp").inner_text()
+        assert lab.locator("#limitStamp").is_hidden() and not lab.locator("#limitStamp").text_content()
         other.reload()
         settings(other)
         assert other.locator("#zfastF").input_value() == "5"
@@ -849,7 +850,8 @@ def restored_limit_checks(browser, folder, errors):
             downloads = []
             lab.on("download", lambda d: downloads.append(d.suggested_filename))
             lab.locator('#boardtools [data-act="exportBook"]').click()
-            assert "10 s" in lab.locator("#limitStamp").get_attribute("title")
+            lab.get_by_text("公网门限或建议并发已更新", exact=False).wait_for()
+            assert lab.locator("#limitStamp").is_hidden() and not lab.locator("#limitStamp").text_content()
             assert not downloads
             assert current["versionId"] in exported_name(lab)
             trial.reload()
