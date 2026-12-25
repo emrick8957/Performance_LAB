@@ -459,17 +459,25 @@ def test_offline(browser, stack, previous):
     original_viewport = page.viewport_size
     for width in (1085, 390):
         page.set_viewport_size({"width": width, "height": 850})
+        header = page.locator(".b7query-head")
+        heading = header.get_by_role("heading", name="基线查询", level=1)
+        expect(heading).to_be_visible()
+        export = header.locator('button[data-b7="export"]').bounding_box()
+        title = heading.bounding_box()
+        bounds = header.bounding_box()
         toolbar = page.locator(".b7tablehead")
-        export = toolbar.locator('button[data-b7="export"]').bounding_box()
         pager = toolbar.locator(".b7pager").bounding_box()
-        assert export["x"] + export["width"] <= pager["x"]
-        assert abs(export["y"] - pager["y"]) <= 1
+        assert export and title and bounds and pager
+        assert export["x"] >= bounds["x"]
+        assert export["x"] + export["width"] <= bounds["x"] + bounds["width"] + 1
+        assert title["x"] + title["width"] <= export["x"] or title["y"] + title["height"] <= export["y"] + 1
+        assert export["y"] + export["height"] <= pager["y"]
         if width == 1085:
             assert toolbar.bounding_box()["height"] < 50
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         assert page.locator(".baseline7 > .b7note").count() == 0
     page.set_viewport_size(original_viewport)
-    print("PASS query export beside pagination and no trailing note", flush=True)
+    print("PASS query export in the unified page header and no trailing note", flush=True)
     query = page.locator(TABLE)
     fields = query.locator("thead th").evaluate_all("(cells)=>cells.map(n=>n.dataset.t108Field)")
     assert fields == FIELDS, fields

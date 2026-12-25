@@ -139,7 +139,7 @@ def verify_menus(page):
     menu=lambda key:page.locator(f'details[data-b7menu="{key}"]')
     summary=lambda key:menu(key).locator('summary')
     opened=lambda:page.locator('details.b7multi[open]').evaluate_all("els=>els.map(e=>e.dataset.b7menu)")
-    blank=page.locator('#content strong:text-is("基线对比")')
+    blank=page.locator('#content .lab-page-head h1:text-is("基线对比")')
     names=page.locator('details.b7multi').evaluate_all("els=>els.map(e=>e.dataset.b7menu)")
     assert len(names)==10 and 'prefixRatio' in names and 'prefix' not in names
     for key in names:

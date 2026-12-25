@@ -340,7 +340,7 @@ def conversation(h):
     expect(p.locator("#ai-dialog")).to_contain_text("筛选外")
     ai(p, "accept")
     before = h.protocol.calls
-    expect(p.locator("#lab-ai")).to_contain_text("已选择 2 条")
+    expect(p.locator("#lab-ai .ai-range")).to_contain_text("基线查询 · 2 条")
     assert h.protocol.calls == before
     expect(p.locator('[data-ai="target"],[data-ai="temporary"],[data-ai-check="once"]')).to_have_count(0)
     ask(p, "本人独有问题", 1)
@@ -749,7 +749,7 @@ def bundled(h):
         person = bench(who, "history")
         person.locator("[data-ai-id]").first.check()
         ai(person, "open")
-        expect(person.locator("#lab-ai")).to_contain_text("已选择 1 条")
+        expect(person.locator("#lab-ai .ai-range")).to_contain_text("基线查询 · 1 条")
         if who["role"] == "shared":
             expect(person.locator('[data-team-action="history"]')).to_have_count(0)
         else:

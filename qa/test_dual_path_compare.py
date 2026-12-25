@@ -460,7 +460,7 @@ def shared(browser,stack,folder,store,packet,p):
     assert visitor.locator('[data-b7check="metric"]').count()==14
     for key in ("model","prefixRatio","version"):
         visitor.locator(f'details[data-b7menu="{key}"] summary').click()
-        visitor.locator('#content strong:text-is("基线对比")').click()
+        visitor.locator('#content .lab-page-head h1:text-is("基线对比")').click()
         assert visitor.locator('details.b7multi[open]').count()==0
     visitor.locator('[data-b7="case-compare"]').click()
     assert visitor.locator("[data-dual-work]").count()>0
