@@ -3614,6 +3614,19 @@ const scenarioSelection = (() => {
 
     const smallDesktop = matchMedia('(min-width:731px) and (max-width:1215px)');
     const mediumSupply = matchMedia('(min-width:1216px) and (max-width:1439px)');
+    // The browser distributes spare width between columns in the compact table.
+    // Only the first three widths affect the left edges, even with a description.
+    const sceneWidths = new ResizeObserver(([entry]) => {
+      const table = entry.target.closest('table');
+      if (!table?.isConnected) return;
+      const [a, b, c] = Array.from(table.querySelectorAll('.h2 th:nth-child(-n+3)'),
+        cell => cell.getBoundingClientRect().width);
+      table.style.setProperty('--scene-left-2', a + 'px');
+      table.style.setProperty('--scene-left-3', (a + b) + 'px');
+      table.style.setProperty('--scene-left-4', (a + b + c) + 'px');
+    });
+    signal.addEventListener('abort', () => sceneWidths.disconnect(), { once: true });
+
     function fitMatrix(root) {
       const t = root.querySelector('.big');
       const removeCfg = !boardAsk();
@@ -3664,7 +3677,9 @@ const scenarioSelection = (() => {
       m.innerHTML = rendered.length
         ? `<table class="big ${boardAsk() ? '' : book.policy.estimate ? 'supply estOn' : 'supply'} ${bookGoal() === 'both' ? 'twins' : ''}" aria-label="三级业务场景、负载、测试数据与建议配置">${headOfBook()}${renderBody(rendered)}</table>`
         : `<div class="empty"><div class="emptyIcon">${ico('search', 24)}</div><h3>当前筛选没有匹配的场景</h3><p>可用场景名、模型名或输入输出长度检索。</p>${btn('clearSearch', '清除筛选', 'plain')}</div>`;
+      sceneWidths.disconnect();
       fitMatrix(m);
+      m.querySelectorAll('.h2 th:nth-child(-n+3)').forEach(cell => sceneWidths.observe(cell));
       if (keep) {
         m.scrollLeft = x;
         m.scrollTop = y;

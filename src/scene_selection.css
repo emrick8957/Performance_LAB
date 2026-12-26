@@ -2033,7 +2033,7 @@ select.compact {
     background: #cff0eb;
   }
   100% {
-    background: transparent;
+    background: var(--mark-end, transparent);
   }
 }
 .bookend,
@@ -2331,38 +2331,6 @@ select.compact {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (min-width: 731px) and (max-width: 1240px) {
-  .matrix .big .tier1,
-  .matrix .big .tier2,
-  .matrix .big .tier3 {
-    position: sticky;
-    z-index: 2;
-  }
-  .matrix .big .tier1 {
-    left: 0;
-  }
-  .matrix .big .tier2 {
-    left: 105px;
-  }
-  .matrix .big .tier3 {
-    left: 191px;
-    background: #fff;
-  }
-  .matrix .big .h2 th:first-child {
-    left: 0;
-  }
-  .matrix .big .h2 th:nth-child(2) {
-    left: 105px;
-  }
-  .matrix .big .h2 th:nth-child(3) {
-    left: 191px;
-  }
-  .big .h1 th:first-child {
-    left: 0;
-    z-index: 5;
-  }
-}
-
 @media (min-width: 731px) {
   .matrix {
     max-height: max(608px, calc(100vh - 289px));
@@ -2960,7 +2928,8 @@ select.compact {
     width: 91px;
   }
   .matrix .big .descCol {
-    width: auto;
+    /* Fixed table layout can leave an auto column with no remaining space. */
+    width: 144px;
   }
   .matrix .big .loadcol {
     width: 84px;
@@ -2991,15 +2960,12 @@ select.compact {
   }
   .matrix .big .tier1 {
     padding: 5px 3px 5px 7px;
-    left: 0;
   }
   .matrix .big .tier2 {
     padding: 5px 3px 5px 6px;
-    left: 95px;
   }
   .matrix .big .tier3 {
     padding: 5px 2px 5px 8px;
-    left: 177px;
     border-right: 0;
   }
   .matrix .big .tier1 .fold {
@@ -3014,12 +2980,10 @@ select.compact {
     padding-left: 9px;
   }
   .matrix .big .h2 th:nth-child(2) {
-    left: 95px;
     padding-left: 8px;
   }
   .matrix .big .h2 th:nth-child(3) {
     padding-left: 8px;
-    left: 177px;
     border-right: 0;
   }
   .matrix .big .h2 th:nth-child(4) {
@@ -3061,21 +3025,37 @@ select.compact {
   .matrix .big .loadlink {
     font-size: 12px;
   }
-  .matrix .big .tier1,
-  .matrix .big .tier2,
-  .matrix .big .tier3 {
+  /* Keep both header rows and the body on the same side of the group boundary.
+     The compact layout folds the description into the third column. */
+  .matrix .big :is(.tier1, .tier2, .tier3, .noteCell) {
     position: sticky;
     z-index: 2;
   }
-  .matrix .big .tier3 {
+  .matrix .big :is(.tier3, .noteCell) {
+    --mark-end: white;
     background: white;
   }
-  .matrix .big .h1 th:first-child {
-    left: 0;
+  .matrix .big .h1 th:first-child,
+  .matrix .big .h2 th:nth-child(-n+3),
+  .matrix .big:not(.compact-notes) .h2 th:nth-child(4) {
     z-index: 5;
   }
-  .matrix .big .h2 th:first-child {
+  .matrix .big .h1 th:first-child,
+  .matrix .big .h2 th:first-child,
+  .matrix .big .tier1 {
     left: 0;
+  }
+  .matrix .big .h2 th:nth-child(2),
+  .matrix .big .tier2 {
+    left: var(--scene-left-2);
+  }
+  .matrix .big .h2 th:nth-child(3),
+  .matrix .big .tier3 {
+    left: var(--scene-left-3);
+  }
+  .matrix .big:not(.compact-notes) .h2 th:nth-child(4),
+  .matrix .big .noteCell {
+    left: var(--scene-left-4);
   }
 }
 @media (min-width: 1580px) {
@@ -3087,14 +3067,6 @@ select.compact {
   }
   .matrix .big .a3 {
     width: 110px;
-  }
-  .matrix .big .tier2,
-  .matrix .big .h2 th:nth-child(2) {
-    left: 112px;
-  }
-  .matrix .big .tier3,
-  .matrix .big .h2 th:nth-child(3) {
-    left: 208px;
   }
   .matrix .big .loadcol {
     width: 93px;
@@ -3144,14 +3116,6 @@ select.compact {
   }
   .matrix .big .a3 {
     width: 85px;
-  }
-  .matrix .big .tier2,
-  .matrix .big .h2 th:nth-child(2) {
-    left: 90px;
-  }
-  .matrix .big .tier3,
-  .matrix .big .h2 th:nth-child(3) {
-    left: 167px;
   }
   .matrix .big .loadcol {
     width: 79px;
@@ -4334,9 +4298,6 @@ select.compact {
 }
 
 @media (min-width: 731px) {
-  .matrix .big.twins .descCol {
-    width: auto;
-  }
   .matrix .big.twins .bmodel {
     font-size: 12px;
   }
@@ -4384,14 +4345,6 @@ select.compact {
   }
   .matrix table.big.condensed5 .lastcol {
     width: 82px;
-  }
-  .matrix table.big.condensed5 .tier2,
-  .matrix table.big.condensed5 .h2 th:nth-child(2) {
-    left: 82px;
-  }
-  .matrix table.big.condensed5 .tier3,
-  .matrix table.big.condensed5 .h2 th:nth-child(3) {
-    left: 153px;
   }
   .matrix table.big.condensed5.compact-notes .tier3 {
     padding: 5px 18px 5px 5px;

@@ -134,6 +134,54 @@ def verify_rules(page):
     )
 
 
+def verify_scene_scroll(page, width):
+    """Header geometry alone misses a later sticky cell painting over the title."""
+    original = page.viewport_size
+    page.set_viewport_size({"width": width, "height": 950})
+    try:
+        errors = page.locator("#matrix").evaluate("""async m => {
+            const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+            await frame();
+            await frame();
+            const root = m.getRootNode(), group = m.querySelector('.h1 th');
+            const headings = m.querySelector('.h2').cells;
+            const cells = m.querySelector('.sceneLine').cells;
+            const count = matchMedia('(max-width:1215px)').matches ? 3 : 4;
+            const max = m.scrollWidth - m.clientWidth;
+            if (max <= 0 || group.colSpan !== count || !cells[count].matches('.bload'))
+                return [{max, columns:group.colSpan, count}];
+            const issues = [], rect = cell => cell.getBoundingClientRect();
+            const hit = (cell, y) => {
+                const r = rect(cell);
+                return root.elementFromPoint(r.left + r.width / 2, y)?.closest('th,td') === cell;
+            };
+            for (const x of [0, Math.min(112, max / 2), max, 0]) {
+                m.scrollLeft = x;
+                m.scrollTop = x === max ? 8 : 0;
+                await frame();
+                const y = rect(cells[2]).top + rect(cells[2]).height / 2;
+                let left = rect(group).left;
+                for (let i = 0; i < count; i++) {
+                    const h = rect(headings[i]), b = rect(cells[i]);
+                    if (h.width < 1 || (i === 3 && h.width < 100) ||
+                        Math.abs(left - h.left) > 1 || Math.abs(left - b.left) > 1 ||
+                        Math.abs(h.right - b.right) > 1 || !hit(headings[i], h.top + h.height/2) ||
+                        !hit(cells[i], y)) issues.push({x, i, left, title:headings[i].innerText});
+                    left = h.right;
+                }
+                if (Math.abs(left - rect(group).right) > 1 ||
+                    Math.abs(rect(cells[count]).left + m.scrollLeft - left) > 1 ||
+                    Math.abs(rect(headings[count]).left - rect(cells[count]).left) > 1)
+                    issues.push({x, left, column:'输入 / 输出'});
+            }
+            return issues;
+        }""")
+        assert not errors, (width, errors)
+    finally:
+        page.set_viewport_size(original)
+    print(f"PASS scene header and body stay aligned and unobstructed at {width}px")
+
+
 def verify_book(page):
     loc = page.locator
 
@@ -165,6 +213,7 @@ def verify_book(page):
         page.keyboard.press("Escape")
 
     main_table(26)
+    verify_scene_scroll(page, 1336)
     tap("bGoal", "bulk", "#bFilter")
     main_table()
     save("01-按需求选配置")
@@ -181,6 +230,8 @@ def verify_book(page):
     esc()
     tap("bookMode", "supply")
     main_table(26)
+    verify_scene_scroll(page, 1085)
+    verify_scene_scroll(page, 1580)
     loc("#bConf").select_option(
         label=next(v for v in loc("#bConf option").all_inner_texts() if "模型甲" in v)
     )
