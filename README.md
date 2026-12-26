@@ -1,5 +1,9 @@
 # Performance LAB
 
+V1.2.9 优化首次打开和完整工作区对比。页面下载业务模板的同时读取工作区。服务端复用已校验的静态页面片段，并在一次对比内建立冻结行与报告列索引。详见[首屏与双路径对比](docs/系统设计与数据契约.md#v129)。
+
+在仓库根目录运行 `python -B -m unittest qa.test_v129_projection qa.test_v129_pages qa.test_v128_workspace` 和 `node qa/test_v129_boot.js`。构建后用 `python -B qa/benchmark_v128.py ../Performance_LAB_V1.2.8 --tagged-reference --pages` 对照同一份页面和同一临时工作区。追加 `--wide` 可模拟每条报告带 48 个额外列。
+
 V1.2.8 优化团队成员工作区重复读取。每次读取仍需鉴权，成员轻量快照未变时只返回确认。首次打开、跨版本访问、数据变更与完整对比仍提供完整的相应投影。详见[工作区读取契约](docs/系统设计与数据契约.md#v128)。
 
 在仓库根目录执行 `python -B -m unittest qa.test_v128_workspace` 和 `node qa/test_v128_refresh.js`。将上版可信源码放在相邻目录，运行 `python -B qa/benchmark_v128.py ../Performance_LAB_V1.2.7`，使用隔离的合成数据核对两版网关响应和耗时。脚本读取临时数据库，无需连接运行中的服务。

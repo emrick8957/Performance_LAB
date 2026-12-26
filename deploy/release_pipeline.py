@@ -253,7 +253,7 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
         )
         if (tree / "src/pd_topology.js").is_file():
             run_command([config.node, tree / "qa/test_v125_pd.js"], log, cwd=tree)
-        for script in ("test_v126_projection.js", "test_v128_refresh.js"):
+        for script in ("test_v126_projection.js", "test_v128_refresh.js", "test_v129_boot.js"):
             test = tree / "qa" / script
             if test.is_file():
                 run_command([config.node, test], log, cwd=tree)
@@ -261,7 +261,7 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
             for script in ("test_pa_algorithm.js", "test_pa_contracts.js"):
                 run_command([config.node, tree / "qa" / script], log, cwd=tree)
         for script in ("test_shared_store.py", "test_baseline_governance.py", "test_release_recovery.py",
-                       "test_v128_workspace.py"):
+                       "test_v128_workspace.py", "test_v129_projection.py", "test_v129_pages.py"):
             unit = tree / "qa" / script
             if unit.is_file() or script == "test_shared_store.py":
                 run_command([config.qa_python, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, unit],

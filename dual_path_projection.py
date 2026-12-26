@@ -39,13 +39,19 @@ def display_scalar(value):
 def number(value, field):
     if isinstance(value, str) and re.fullmatch(r"\+?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?:e[+-]?\d+)?", value.strip(), re.I):
         value = value.replace(",", "")
+    minimum = 1 if field in ("input_len", "output_len", "data_num", "concurrency") else 0
+    maximum = 1 if field == "prefix_ratio" else None
+    # Already parsed, exactly representable JSON integers need no decimal parsing.
+    if type(value) is int and minimum <= value <= 2**53 - 1:
+        return str(value) if maximum is None or value <= maximum else None
     return normalize_number(
         value, integer=field in ("input_len", "output_len", "data_num", "concurrency", "prefix_num"),
-        minimum=1 if field in ("input_len", "output_len", "data_num", "concurrency") else 0,
-        maximum=1 if field == "prefix_ratio" else None)
+        minimum=minimum, maximum=maximum)
 
 
 def cell(value, field, source):
+    if value is None:
+        return {"value": None, "status": "unknown", "source": source}
     if field == "phase":
         if value in ("完整PD", "纯P", "纯D"):
             return {"value": value, "status": "known", "source": source}
@@ -53,7 +59,7 @@ def cell(value, field, source):
         return {"value": "NA", "status": "na", "source": source}
     elif (numeric := number(value, field)) is not None:
         return {"value": numeric, "status": "known", "source": source}
-    status = "unknown" if value is None or str(value).strip() in ("", "—", "-", "未知", "未采集", "待绑定") else "invalid"
+    status = "unknown" if str(value).strip() in ("", "—", "-", "未知", "未采集", "待绑定") else "invalid"
     return {"value": None, "status": status, "source": source}
 
 
@@ -61,27 +67,41 @@ def compact(label):
     return "".join(label.lower().split()).replace("（", "(").replace("）", ")")
 
 
+def _columns(raw):
+    # Keep every candidate, including aliases that compact to the same key.
+    columns = {}
+    for label, value in raw.items():
+        columns.setdefault(compact(label), []).append(value)
+    return columns
+
+
 def reported(raw, field, headers=REPORT, source="执行报告"):
-    items = [cell(value, field, source) for k, value in raw.items() if compact(k) in headers.get(field, ())]
-    values = [item for item in items if item["status"] != "unknown"]
-    if not values:
-        return cell(None, field, source)
-    first = values[0]
-    if any(v["status"] != first["status"] or v["value"] != first["value"] for v in values):
-        return conflict(source + "列冲突")
-    return first
+    return _reported(_columns(raw), field, headers, source)
+
+
+def _reported(columns, field, headers=REPORT, source="执行报告"):
+    first = None
+    if columns:
+        for label in headers.get(field, ()):
+            for value in columns.get(label, ()):
+                item = cell(value, field, source)
+                if item["status"] == "unknown":
+                    continue
+                if first is not None and item != first:
+                    return conflict(source + "列冲突")
+                first = item
+    return first or cell(None, field, source)
 
 
 def conflict(source):
     return {"value": None, "status": "conflict", "source": source}
 
 
-def resolve_frozen(suite, run, binding, fingerprint, hashes):
-    raw = run.get("raw") or {}
+def resolve_frozen(suite, run, binding, fingerprint, hashes, columns, row_indexes):
     if not suite or not run.get("name"):
         return None, None, None, "缺少原测试套或运行名称"
     def collect(field, labels, transform):
-        values = [run.get(field), *(v for k, v in raw.items() if compact(k) in labels)]
+        values = [run.get(field), *(v for label in labels for v in columns.get(label, ()))]
         return {transform(str(v).strip()) for v in values if v is not None and str(v).strip()}
     version = lambda v: re.sub(r"^v", "", str(v), flags=re.I)
     versions = collect("configVersion", ("配置版本", "config_version", "configversion"), version)
@@ -109,8 +129,18 @@ def resolve_frozen(suite, run, binding, fingerprint, hashes):
     if len(candidates) != 1:
         return None, None, None, "冻结版本或指纹无法唯一匹配"
     frozen = candidates[0]
-    rows = [r for r in frozen["rows"] if isinstance(r, dict) and r.get("name") == run["name"]
-            and (not run.get("caseId") or r.get("case_id") == run["caseId"])]
+    # Index each frozen version separately. A duplicate name may still be
+    # disambiguated by the case ID, so never collapse to a single row.
+    key = id(frozen)
+    if key not in row_indexes:
+        by_name = {}
+        for row in frozen["rows"]:
+            if isinstance(row, dict) and isinstance(row.get("name"), str):
+                by_name.setdefault(row["name"], []).append(row)
+        row_indexes[key] = by_name
+    rows = row_indexes[key].get(run["name"], ())
+    if run.get("caseId"):
+        rows = [r for r in rows if r.get("case_id") == run["caseId"]]
     original = rows[0] if len(rows) == 1 else None
     problem = "原冻结执行行存在多条匹配" if len(rows) > 1 else "原冻结执行行缺失或 Case 不匹配"
     if binding:
@@ -121,7 +151,7 @@ def resolve_frozen(suite, run, binding, fingerprint, hashes):
     return frozen, binding or original, original, None if original else problem
 
 
-def report_links_to_run(suite, run):
+def report_links_to_run(suite, run, columns):
     route = suite["route"]
     identity = (
         (("name", "runtime_name", "运行名称"), (run["name"],)),
@@ -129,16 +159,15 @@ def report_links_to_run(suite, run):
         (("suite_id", "test_suite_id", "测试套id"), (suite["id"],)),
         (("route", "profile_route", "测试路径"), (route, {"MA_SERVICE": "MA", "ASCEND_NATIVE": "昇腾"}.get(route))),
     )
-    for key, value in (run.get("raw") or {}).items():
-        if value is None or not str(value).strip():
-            continue
-        for headers, expected in identity:
-            if compact(key) in headers and str(value).strip() not in expected:
-                return False
+    for headers, expected in identity:
+        for label in headers:
+            for value in columns.get(label, ()):
+                if value is not None and str(value).strip() and str(value).strip() not in expected:
+                    return False
     return True
 
 
-def linked_load(field, original, problem, raw, values, report):
+def linked_load(field, original, problem, columns, values, report):
     """Numbers copied from report statistics only corroborate the original execution row."""
     if report["status"] not in ("known", "unknown"):
         return report
@@ -146,7 +175,7 @@ def linked_load(field, original, problem, raw, values, report):
         return report if report["status"] == "known" else cell(None, field, problem)
     frozen = cell(original.get(field), field, "原冻结执行行")
     if frozen["status"] == "known":
-        planned = reported(raw, field, PLANNED, "回填计划")
+        planned = _reported(columns, field, PLANNED, "回填计划")
         if planned["status"] != "unknown" and planned["value"] != frozen["value"]:
             return conflict("回填计划与原冻结执行行冲突")
         if report["status"] == "known" and report["value"] != frozen["value"]:
@@ -159,21 +188,21 @@ def linked_load(field, original, problem, raw, values, report):
     return cell(None, field, "原冻结执行行缺少有效配置或关联回填证据")
 
 
-def load_cells(workspace, suite, row, run, binding, published, original, problem):
+def load_cells(workspace, suite, row, run, binding, published, original, problem, columns):
     phase = row.get("phase")
     prefix = "NA" if phase == "纯D" else evidence_prefix(workspace, suite, row, run)
     fields = {}
     source = "已有基线执行绑定" if binding else "冻结执行配置"
-    raw, values = run.get("raw") or {}, run.get("values") or {}
+    values = run.get("values") or {}
     statistical = binding and ("不属于计划执行档位" in (row.get("origin") or "") or row.get("linkedExecutionName"))
-    linked_report = not statistical or report_links_to_run(suite, run)
+    linked_report = not statistical or report_links_to_run(suite, run, columns)
     for key in LOAD:
         choice = cell(prefix if key == "prefix_ratio" else row.get(key), key, source)
-        report = reported(raw, key)
+        report = _reported(columns, key)
         if key == "request_rate" and report["status"] == "unknown":
             report = cell(values.get(key), key, "执行报告")
         if statistical and key in OBSERVED_LOAD:
-            choice = (linked_load(key, original, problem, raw, values, report) if linked_report
+            choice = (linked_load(key, original, problem, columns, values, report) if linked_report
                       else conflict("执行报告与 Run 或冻结配置关联冲突"))
         if report["status"] in ("conflict", "invalid"):
             choice = conflict("执行报告无效或冲突")
@@ -206,7 +235,7 @@ def projection(workspace, fingerprint):
         return {"state": "ungoverned", "records": []}
     runs = {item["id"]: item for item in workspace["results"]}
     suites = {item["id"]: item for item in workspace["suites"]}
-    records, slots, hashes = [], {}, {}
+    records, slots, hashes, row_indexes = [], {}, {}, {}
     for entry in authority.get("active", []):
         run = runs.get(entry["runId"], {})
         suite = suites.get(run.get("suiteId"))
@@ -233,13 +262,15 @@ def projection(workspace, fingerprint):
             continue
         binding = run_binding or saved_binding
         try:
-            frozen, row, original, problem = resolve_frozen(suite, run, binding, fingerprint, hashes)
+            columns = _columns(run.get("raw") or {})
+            frozen, row, original, problem = resolve_frozen(
+                suite, run, binding, fingerprint, hashes, columns, row_indexes)
         except (ValueError, TypeError, KeyError):
             frozen, row, original, problem = None, None, None, "冻结配置证据无效"
         if not row:
             records.append({**base, "issues": [problem]})
             continue
-        cells = load_cells(workspace, frozen, row, run, binding, work, original, problem)
+        cells = load_cells(workspace, frozen, row, run, binding, work, original, problem, columns)
         observed = {k: display_scalar((run.get("values") or {}).get(k)) for k in OBSERVED}
         base.update(load=cells, issues=[], version=display_scalar(frozen.get("version")), observed=observed,
                     optional={k: display_scalar(frozen["profile"].get(k)) for k in OPTIONAL},

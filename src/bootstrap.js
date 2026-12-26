@@ -39,14 +39,26 @@ function labFinishBoot(workspace) {
 }
 
 }
-if(LAB_SHARED.mode&&LAB_SHARED.named){
- const content=document.getElementById('content');
- content.innerHTML='<section class="panel empty" role="status" aria-live="polite">正在加载工作区…</section>';
- const controls=[...document.querySelectorAll('.side button,.topright button')].filter(b=>!b.disabled);
- controls.forEach(b=>b.disabled=true);
- LAB_SHARED.loadAsync().then(workspace=>{
-  if(!document.getElementById('lab-business'))return;
-  if(workspace)controls.forEach(b=>b.disabled=false);
-  labFinishBoot(workspace);
- });
-}else labFinishBoot(LAB_SHARED.mode?LAB_SHARED.load():null);
+// Start the one authenticated read as soon as the shell is present. The
+// remaining HTML can arrive before or after it. Never run a partial template.
+let labPendingBoot = null;
+if (LAB_SHARED.mode && LAB_SHARED.named) {
+  const content = document.getElementById('content');
+  content.innerHTML = '<section class="panel empty" role="status" aria-live="polite">正在加载工作区…</section>';
+  const controls = [...document.querySelectorAll('.side button,.topright button')].filter(b => !b.disabled);
+  controls.forEach(b => b.disabled = true);
+  labPendingBoot = {content, controls, read: LAB_SHARED.loadAsync()};
+}
+
+// Called after the complete business template and its styles have been parsed.
+function labStartWorkbench() {
+  if (!LAB_SHARED.mode || !LAB_SHARED.named) return labFinishBoot(LAB_SHARED.mode ? LAB_SHARED.load() : null);
+  if (!labPendingBoot) return;
+  const {content, controls, read} = labPendingBoot;
+  labPendingBoot = null;
+  return read.then(workspace => {
+    if (!content.isConnected || !document.getElementById('lab-business')) return;
+    if (workspace) controls.forEach(b => b.disabled = false);
+    labFinishBoot(workspace);
+  });
+}

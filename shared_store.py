@@ -782,6 +782,14 @@ def javascript_json(value):
 
 
 def _javascript_json(value, keys):
+    # Equivalent to json_text for scalar JSON values, without constructing an
+    # encoder per field. Leave all number formatting and validation below.
+    if type(value) is str:
+        return json.encoder.encode_basestring(value)
+    if value is None:
+        return "null"
+    if type(value) is bool:
+        return "true" if value else "false"
     if isinstance(value, dict):
         # Rows in the same suite repeat the same fields. Keep JavaScript's
         # integer-index ordering and UTF-16 ordering for all other keys.
@@ -793,7 +801,7 @@ def _javascript_json(value, keys):
                     order = (0, int(key))
                 else:
                     order = (1, key.encode("utf-16-be", "surrogatepass"))
-                entry = order, json_text(key) + ":"
+                entry = order, json.encoder.encode_basestring(key) + ":"
                 if len(keys) < 256:
                     keys[key] = entry
             fields.append((entry, item))
@@ -822,8 +830,7 @@ def config_fingerprint(suite):
     fields = ("id", "version", "route", "standard", "standardVersion", "profile", "rows")
     canonical = javascript_json([suite.get(field) for field in fields])
     hashed = 2166136261
-    for char in canonical:
-        code = ord(char)
+    for code in map(ord, canonical):
         if code >= 0x10000:
             code = 0xD800 + ((code - 0x10000) >> 10)
         hashed = ((hashed ^ code) * 16777619) & 0xFFFFFFFF

@@ -32,6 +32,10 @@ def workspace_problem(code, effect, action, field=""):
 def reply(start, status, payload, method="GET", content_type="application/json; charset=utf-8",
           *, referrer_policy="no-referrer", workspace_tag=None):
     body = payload if isinstance(payload, bytes) else json_text(payload).encode("utf-8")
+    return _reply_parts(start, status, (body,), method, content_type, referrer_policy, workspace_tag)
+
+
+def _reply_parts(start, status, parts, method, content_type, referrer_policy, workspace_tag=None):
     headers = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
                ("X-Frame-Options", "DENY"), ("Referrer-Policy", referrer_policy)]
     if workspace_tag is not None:
@@ -39,8 +43,8 @@ def reply(start, status, payload, method="GET", content_type="application/json; 
     if status == "204 No Content":
         start(status, headers)
         return []
-    start(status, [("Content-Type", content_type), ("Content-Length", str(len(body))), *headers])
-    return [body] if method != "HEAD" else []
+    start(status, [("Content-Type", content_type), ("Content-Length", str(sum(map(len, parts)))), *headers])
+    return list(parts) if method != "HEAD" else []
 
 
 def local_host(host):
@@ -66,9 +70,8 @@ def body_json(env):
         raise InvalidWorkspace("请求 JSON 无效") from error
 
 
-def navigation_page(dist, mode, normal_url):
-    """Prepare trusted role variants once. Only the view can vary per request."""
-    name = "admin.html" if mode == "admin" else "index.html"
+def _navigation_template(dist, name):
+    """Verify a build before sharing its immutable bytes across role variants."""
     document = (dist / name).read_bytes()
     manifest = json.loads((dist.parent / "build-support/nav-shell.json").read_bytes())
     if manifest["pages"][name] != hashlib.sha256(document).hexdigest():
@@ -77,6 +80,17 @@ def navigation_page(dist, mode, normal_url):
     _, marker, after = remainder.partition(b"<!--/lab-shell-->")
     if not marker or b"<!--lab-shell-->" in remainder or b"<!--/lab-shell-->" in after:
         raise ValueError("Expected a single navigation shell")
+    return before, manifest["shells"], b"<!--/lab-shell-->" + after
+
+
+def navigation_page(dist, mode, normal_url, *, templates=None):
+    name = "admin.html" if mode == "admin" else "index.html"
+    key = dist, name
+    if templates is None:
+        templates = {}
+    if key not in templates:
+        templates[key] = _navigation_template(dist, name)
+    before, variants, suffix = templates[key]
     shared = "public" if mode == "guest" else mode
     attrs = ""
     if mode == "admin":
@@ -88,17 +102,26 @@ def navigation_page(dist, mode, normal_url):
         attrs += ' data-guest="true"'
     body = b'<body data-admin-entry="true">' if mode == "admin" else b'<body>'
     before = before.replace(body, f"<body{attrs}>".encode(), 1)
-    shells = manifest["shells"][mode]
+    shells = variants[mode]
     if mode == "admin" and normal_url:
         shells = {key: value.replace('href="index.html"', f'href="{escape(normal_url)}"')
                   for key, value in shells.items()}
-    return before + b"<!--lab-shell-->", shells, b"<!--/lab-shell-->" + after
+    return before + b"<!--lab-shell-->", shells, suffix
 
 
-def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admin_url=None, remote=False, gateway=None):
+def _page_parts(before, shells, suffix):
+    # Only the opening body tag and navigation vary by principal and route.
+    head, marker, tail = before.partition(b"<body ")
+    return (head, marker + tail, shells, suffix) if marker else (b"", before, shells, suffix)
+
+
+def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admin_url=None, remote=False,
+             gateway=None, templates=None):
     dist = Path(dist)
     mode = "admin" if admin else "local" if publisher else "public"
-    before, shells, after = navigation_page(dist, mode, normal_url)
+    if templates is None:
+        templates = {}
+    before, shells, after = navigation_page(dist, mode, normal_url, templates=templates)
     if mode == "local" and not remote and os.environ.get("LAB_PA_APPROVED_CAPS"):
         # This optional operator-owned file is outside the workspace and only available on loopback.
         with Path(os.environ["LAB_PA_APPROVED_CAPS"]).open(encoding="utf-8-sig") as handle:
@@ -110,7 +133,9 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         element = b'<script type="application/json" id="pa-approved-caps">' + content.encode() + b'</script>'
         before = before.replace(b"</head>", element + b"</head>", 1)
     pages = {"/", "/admin.html" if admin else "/index.html"}
-    guest_parts = navigation_page(dist, "guest", None) if mode == "public" else None
+    main_parts = _page_parts(before, shells, after)
+    guest_parts = (_page_parts(*navigation_page(dist, "guest", None, templates=templates))
+                   if mode == "public" else None)
 
     ai = None
     if not gateway and publisher and not admin and isinstance(store, WorkspaceStore):
@@ -118,7 +143,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         ai = Service(store)
 
     def lab_page(access, query, grant, principal):
-        prefix, variants, suffix = guest_parts if access == "guest" else (before, shells, after)
+        head, prefix, variants, suffix = guest_parts if access == "guest" else main_parts
         if access in {"lab", "guest"}:
             prefix = prefix.replace(b"<body ", b'<body data-scene-summary="true" ', 1)
         default = "published" if admin else "overview"
@@ -142,7 +167,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
                      .replace('<div class="topright">', '<div class="topright">' + controls, 1))
         if gateway:
             prefix, shell = gateway.page(principal, prefix, shell)
-        return prefix + shell.encode() + suffix
+        return head, prefix + shell.encode(), suffix
 
     def redirect(start, target, query):
         suffix = "?" + query if query and all(32 < ord(char) < 127 for char in query) else ""
@@ -170,8 +195,9 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
                 "/", "/index.html", "/api/workspace", "/api/scene-limits", "/api/scene-advice"}):
             return reply(start, "403 Forbidden", {"error": "游客账号仅可浏览"}, method)
         if method in {"GET", "HEAD"} and path in pages:
-            return reply(start, "200 OK", lab_page(access, env.get("QUERY_STRING", ""), grant, p), method,
-                         "text/html; charset=utf-8", referrer_policy="same-origin" if grant else "no-referrer")
+            parts = lab_page(access, env.get("QUERY_STRING", ""), grant, p)
+            return _reply_parts(start, "200 OK", parts, method, "text/html; charset=utf-8",
+                                "same-origin" if grant else "no-referrer")
         if method in {"GET", "HEAD"}:
             if admin and path == "/index.html" and normal_url:
                 return redirect(start, normal_url, env.get("QUERY_STRING", ""))
@@ -322,9 +348,11 @@ def named_site(store, dist, origin, *, create=False, transport=None):
     auth = AdminState(store.path.parent / "super-admin")
     gateway = Gateway(store,auth,origin,create=create,transport=transport)
     gateway.work.bind_package(dist)
-    public = gateway.mount(make_app(store,dist,gateway=gateway),body_json)
-    workbench = make_app(store,dist,publisher=True,admin_url=MANAGEMENT,remote=True,gateway=gateway)
-    management = make_app(store,dist,admin=True,normal_url=WORKBENCH,remote=True,gateway=gateway)
+    # Lifetime is one site construction. Do not reuse templates after redeploy.
+    options = dict(gateway=gateway, templates={})
+    public = gateway.mount(make_app(store, dist, **options), body_json)
+    workbench = make_app(store, dist, publisher=True, admin_url=MANAGEMENT, remote=True, **options)
+    management = make_app(store, dist, admin=True, normal_url=WORKBENCH, remote=True, **options)
     return mount(public,workbench,management,auth,origin),gateway
 
 

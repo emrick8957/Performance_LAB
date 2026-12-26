@@ -392,6 +392,9 @@ EXTRA_RAW = {
 }
 
 
+PUBLIC_REPORT_HEADERS = store.REPORT_HEADERS.keys() | EXTRA_RAW
+
+
 def public_run(run):
     item = {
         k: v
@@ -435,7 +438,7 @@ def public_run(run):
     item["raw"] = {
         k: v
         for k, v in (run.get("raw") or {}).items()
-        if raw_key(k) in store.REPORT_HEADERS or raw_key(k) in EXTRA_RAW
+        if raw_key(k) in PUBLIC_REPORT_HEADERS
     }
     return item
 

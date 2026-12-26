@@ -1,7 +1,9 @@
 """Compare two trusted checkouts against one disposable member workspace.
 
 Run from the new checkout with python -B qa/benchmark_v128.py ../Performance_LAB_V1.2.7
-No live database, HTTP listener, account, service or build is required.
+For V1.2.8 or later use --tagged-reference. Add --wide for 48 synthetic
+report columns or --pages to serve both versions from this checkout's build.
+No live database, HTTP listener or real account is used.
 """
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -9,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import uuid4
+import argparse
 import json
 import math
 import secrets
@@ -22,7 +25,7 @@ ORIGIN = "https://localhost"
 SAMPLES = 8
 
 
-def prepare(root):
+def prepare(root, wide=False):
     sys.path.insert(0, str(ROOT))
     from qa.test_baseline_governance import fixture_suite, fixture_run
     from qa.test_team_work import principal
@@ -44,6 +47,8 @@ def prepare(root):
             run = fixture_run(f"RUN-{c:06}", suite, name=name, configVersion=suite["version"],
                               values=dict(qps=c / 10, actual_input=16384, actual_output=1024,
                                           total_req=c * 10, max_concurrency=c, ttft_p90=3000, tpot_p90=18))
+            if wide:
+                run["raw"] = {f"synthetic_{k}": k for k in range(48)}
             state["results"].append(run)
             if c <= 312 or 380 < c <= 438:
                 ids.append(run["id"])
@@ -67,31 +72,44 @@ def prepare(root):
     return sid
 
 
-def worker(root, sid, candidate):
+def worker(root, sid, tagged, pages):
     # Each worker imports the actual product from the requested checkout.
     sys.path.insert(0, str(Path.cwd()))
     from serve_shared import named_site
     from shared_store import WorkspaceStore
     from team_gateway import MEMBER_COOKIE, TLS_HEADER
 
-    app, gateway = named_site(WorkspaceStore(root / "bench.sqlite"), root / "dist", ORIGIN)
+    dist = (ROOT if pages else root) / "dist"
+    app, gateway = named_site(WorkspaceStore(root / "bench.sqlite"), dist, ORIGIN)
     base = dict(PATH_INFO="/member/api/workspace", REQUEST_METHOD="GET", HTTP_HOST="localhost",
                 HTTP_COOKIE=MEMBER_COOKIE + "=" + sid, QUERY_STRING="projection=light")
     base[TLS_HEADER] = "verified"
 
     def one(mode):
         env = dict(base)
-        if mode == "cold":
+        if mode == "page":
+            env.update(PATH_INFO="/member/index.html", QUERY_STRING="view=history")
+        if mode in ("cold", "full_cold"):
             getattr(gateway.work, "_fingerprints", {}).clear()
-        if mode == "full":
+        if mode in ("full", "full_cold"):
             env["QUERY_STRING"] = ""
-        reuse = candidate and mode == "refresh"
+        reuse = tagged and mode == "refresh"
         if reuse:
             env["HTTP_X_LAB_WORKSPACE_TAG"] = tag
         response = []
         started = perf_counter()
-        body = b"".join(app(env, lambda status, headers, *args: response.append((status, dict(headers)))))
+        parts = list(app(env, lambda status, headers, *args: response.append((status, dict(headers)))))
         elapsed = (perf_counter() - started) * 1000
+        # Waitress accepts WSGI chunks. Verify bytes outside the timer without
+        # copying a multi-megabyte page into another contiguous allocation.
+        if mode == "page":
+            digest = sha256()
+            for chunk in parts:
+                digest.update(chunk)
+            assert sum(map(len, parts)) == int(response[0][1]["Content-Length"])
+            body = digest.digest()
+        else:
+            body = b"".join(parts)
         status, headers = response[0]
         assert status.startswith("204" if reuse else "200"), status
         assert headers["Cache-Control"] == "no-store"
@@ -104,26 +122,30 @@ def worker(root, sid, candidate):
     _, full, _ = one("full")
     data = json.loads(light)["workspace"]
     assert (len(data["suites"]), len(data["results"]), len(data["baselineGovernance"]["active"])) == (35, 458, 370)
-    assert bool(tag) == candidate
+    assert bool(tag) == tagged
     result = {"body": {name: [len(body), sha256(body).hexdigest()]
                        for name, body in (("light", light), ("full", full))}}
 
+    expected = dict(cold=light, light=light, refresh=b"" if tagged else light, full=full, full_cold=full)
+    if pages:
+        expected["page"] = one("page")[1]
+        result["body"]["page_sha256"] = expected["page"].hex()
+
     def check(mode):
         ms, body, _ = one(mode)
-        expected = full if mode == "full" else b"" if mode == "refresh" and candidate else light
-        assert body == expected
+        assert body == expected[mode]
         return ms
 
-    for mode in ("cold", "light", "refresh", "full"):
+    for mode in expected:
         check(mode)
         result[mode] = [check(mode) for _ in range(SAMPLES)]
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for mode in ("light", "refresh"):
+        for mode in ("light", "refresh", "full"):
             list(pool.map(check, [mode] * 4))
             start = perf_counter()
             result[mode + "_4"] = list(pool.map(check, [mode] * (SAMPLES * 2)))
             result[mode + "_seconds"] = perf_counter() - start
-    for mode in ("cold", "light", "refresh"):
+    for mode in expected:
         tracemalloc.start()
         check(mode)
         result[mode + "_peak"] = tracemalloc.get_traced_memory()[1]
@@ -133,39 +155,43 @@ def worker(root, sid, candidate):
 
 def summarize(batches):
     out = {}
-    for name in ("cold", "light", "refresh", "full", "light_4", "refresh_4"):
+    for name in (key for key, value in batches[0].items() if isinstance(value, list)):
         values = sorted(t for b in batches for t in b[name])
         out[name] = dict(n=len(values), median=round(statistics.median(values), 3),
                          p95=values[math.ceil(.95 * len(values)) - 1])
         if name.endswith("_4"):
             out[name]["rps"] = round(len(values) / sum(b[name[:-2] + "_seconds"] for b in batches), 2)
-        elif name != "full":
+        else:
             out[name]["peak_bytes"] = statistics.median(b[name + "_peak"] for b in batches)
     return out
 
 
-def main(reference):
+def main(reference, tagged_reference=False, wide=False, pages=False):
     versions = {"old": reference, "new": ROOT}
     batches = {k: [] for k in versions}
     with TemporaryDirectory(prefix="lab-read-") as tmp:
-        sid = prepare(Path(tmp))
+        sid = prepare(Path(tmp), wide)
         for i in range(4):
             for name in (("new", "old") if i % 2 else ("old", "new")):
                 response = subprocess.check_output(
                     [sys.executable, "-B", "-X", "utf8", str(Path(__file__).resolve()), "--worker"],
-                    input=json.dumps([tmp, sid, name == "new"]).encode(), cwd=versions[name])
+                    input=json.dumps([tmp, sid, tagged_reference or name == "new", pages]).encode(), cwd=versions[name])
                 batches[name].append(json.loads(response))
     bodies = batches["old"][0]["body"]
     assert all(batch["body"] == bodies for runs in batches.values() for batch in runs)
     summary = {k: summarize(v) for k, v in batches.items()}
-    print(json.dumps(dict(synthetic=True, unit="ms", python=sys.version, summary=summary, batches=batches)))
+    print(json.dumps(dict(synthetic=True, wide=wide, pages=pages, unit="ms", python=sys.version, summary=summary, batches=batches)))
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--worker"]:
-        directory, token, candidate = json.load(sys.stdin)
-        print(json.dumps(worker(Path(directory), token, candidate)))
-    elif len(sys.argv) == 2:
-        main(Path(sys.argv[1]).resolve(strict=True))
+        directory, token, tagged, pages = json.load(sys.stdin)
+        print(json.dumps(worker(Path(directory), token, tagged, pages)))
     else:
-        sys.exit(__doc__)
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("reference", type=Path)
+        parser.add_argument("--tagged-reference", action="store_true")
+        parser.add_argument("--wide", action="store_true")
+        parser.add_argument("--pages", action="store_true")
+        args = parser.parse_args()
+        main(args.reference.resolve(strict=True), args.tagged_reference, args.wide, args.pages)

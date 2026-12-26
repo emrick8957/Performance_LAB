@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Performance LAB · 性能基线工作台 V1.2.8</title><style>@@INCLUDE:src/styles.css@@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Performance LAB · 性能基线工作台 V1.2.9</title><style>@@INCLUDE:src/styles.css@@
 @@INCLUDE:src/performance_analysis.css@@
 @@INCLUDE:src/report_charts.css@@
 </style></head><body><div class="layout">
@@ -12,6 +12,7 @@
 @@INCLUDE:src/scene_selection.html@@
 </template>
 <template id="bg-style-template"><style>@@INCLUDE:src/publish_comparison.css@@</style></template>
+<script>@@INCLUDE:src/bootstrap.js@@</script>
 <template id="lab-business">
 <script type="application/json" id="dataset">@@INCLUDE:data/dataset.json@@</script>
 <script>@@INCLUDE:src/max106_helpers.js@@</script>
@@ -59,4 +60,4 @@
 @@INCLUDE:src/team_ui.css@@
 @@INCLUDE:src/team_work.css@@
 @@INCLUDE:src/team_ai.css@@</style>
-<script>@@INCLUDE:src/bootstrap.js@@</script></body></html>
+<script>labStartWorkbench();</script></body></html>
