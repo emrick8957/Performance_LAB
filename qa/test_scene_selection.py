@@ -134,6 +134,23 @@ def verify_rules(page):
     )
 
 
+def open_offline_scenes(page, db):
+    # Seed the workspace once. Reload the browser's own normalized copy on subsequent visits.
+    page.add_init_script(
+        f"if (localStorage.getItem({json.dumps(STORAGE)}) === null) "
+        f"localStorage.setItem({json.dumps(STORAGE)}, {json.dumps(json.dumps(db))})"
+    )
+    page.goto((ROOT / "dist/index.html").as_uri() + "?view=scenarioSelection")
+    wait_scene_table(page, 26)
+
+
+def saved_scene_settings(page):
+    saved = page.evaluate("""() => JSON.parse(localStorage.getItem(
+        Object.keys(localStorage).find(k => k.startsWith('performanceLAB.scene.'))))""")
+    assert saved and "RUN-" not in str(saved) and "QA-private" not in str(saved)
+    return saved
+
+
 def wait_scene_table(page, expected, *, custom=False):
     """Navigation may return before the selected view has restored its rows."""
     try:
@@ -393,9 +410,12 @@ def verify_book(page):
     loc("#addNote").fill("<b>自定义描述</b>")
     tap("commitTask", scope="#workspace #drawerfoot")
     esc()
-    assert loc("#matrix .sceneLine").count() == 14
+    wait_scene_table(page, 14, custom=True)
+    saved = saved_scene_settings(page)
+    assert any(item["name"] == "=自定义任务" for item in saved["custom"])
     page.reload()
     wait_scene_table(page, 14, custom=True)
+    assert saved_scene_settings(page) == saved
     data = download("exportBook", "#boardtools")
     assert "'=自定义任务" in str(data) and data[0][-1] == "初筛结果"
     for width in [1085, 390, 1450]:
@@ -421,10 +441,7 @@ def verify_current_limits_and_manual(browser, db, errors):
     with browser.new_page(viewport={"width": 1395, "height": 974}) as page:
         page.on("pageerror", lambda exc: errors.append(exc))
         page.set_default_timeout(5000)
-        page.add_init_script(
-            f"localStorage.setItem({json.dumps(STORAGE)}, {json.dumps(json.dumps(db))})"
-        )
-        page.goto((ROOT / "dist/index.html").as_uri() + "?view=scenarioSelection")
+        open_offline_scenes(page, db)
         loc = page.locator
 
         def control(action, scope="", item=None):
@@ -457,18 +474,12 @@ def verify_current_limits_and_manual(browser, db, errors):
             loc(f'#evidence [aria-label="将 {c} 设为建议并发"]').click()
 
         def check_supply_reload(manual):
-            def saved_settings():
-                saved = page.evaluate("""() => JSON.parse(localStorage.getItem(
-                    Object.keys(localStorage).find(k => k.startsWith('performanceLAB.scene.'))))""")
-                assert saved["method"] == "supply" and saved["supplyGoal"] == "bulk"
-                assert list(saved["manual"].values()) == manual
-                assert "RUN-" not in str(saved) and "QA-private" not in str(saved)
-                return saved
-
-            before = saved_settings()
+            before = saved_scene_settings(page)
+            assert before["method"] == "supply" and before["supplyGoal"] == "bulk"
+            assert list(before["manual"].values()) == manual
             page.reload()
             wait_scene_table(page, 13)
-            assert saved_settings() == before
+            assert saved_scene_settings(page) == before
 
         def check_trial(expected, share=None):
             control("refSettings", "#checkCapacity").click()
@@ -1044,10 +1055,7 @@ def run():
                 page.set_default_timeout(6000)
                 page.on("pageerror", lambda e: errors.append(e))
                 page.on("dialog", lambda d: d.accept())
-                page.add_init_script(
-                    f"localStorage.setItem({json.dumps(STORAGE)}, {json.dumps(json.dumps(db))})"
-                )
-                page.goto((ROOT / "dist/index.html").as_uri() + "?view=scenarioSelection")
+                open_offline_scenes(page, db)
                 # LAB normalizes legacy storage once on load. Check that no scene interaction mutates it.
                 snapshot = page.evaluate(f"localStorage.getItem({json.dumps(STORAGE)})")
                 verify_rules(page)

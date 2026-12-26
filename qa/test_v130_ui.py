@@ -114,10 +114,31 @@ def exercise_page(browser, path, empty=False):
             expect(page.locator("#ai-dialog")).to_contain_text("24 卡")
             assert "行内补全" not in download("summary")
             click(page, "close")
-            click(page, "new")
+            # Hold the next scope open. A fast send must never continue the 24-card session.
+            held = []
+            count = len(wire.prompts)
+            page.locator("#ai-question").fill("保留草稿")
+            page.route("**/api/ai/scope", lambda route: held.append(route))
+            for failure in (True, False):
+                with page.expect_request("**/api/ai/scope"):
+                    click(page, "new")
+                expect(page.locator("#ai-body[role=status]")).to_contain_text("正在准备新对话")
+                expect(page.locator('#lab-ai [data-ai="send"], #ai-question')).to_have_count(0)
+                assert len(held) == 1 and len(wire.prompts) == count
+                if failure:
+                    held.pop().fulfill(status=503, json={"error": "范围读取失败"})
+                    expect(page.locator("#ai-body .ai-content")).to_have_count(2)
+                else:
+                    held.pop().continue_()
+                    expect(page.locator(".sai-welcome")).to_be_visible()
+                expect(page.locator("#ai-question")).to_have_value("保留草稿")
+            page.unroute("**/api/ai/scope")
             send("保留 DeepSeek-R1 名称，按一张卡试算。",
                  dict(REPO, cards=1, model="DeepSeek-R1", config="R01", window="R2 夜间"),
                  1, "核查手选条件。")
+            assert len(wire.prompts) == count + 1
+            assert not json.loads(wire.prompts[-1]["input"][1]["content"]).get("previous")
+            print("PASS scene restart blocks stale sends, preserves draft and clears prior conditions")
             click(page, "scene-detail:0")
             exported = download("summary")
             assert "DeepSeek-R1" in exported and "R2 夜间" in exported

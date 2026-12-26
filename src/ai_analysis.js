@@ -30,7 +30,7 @@ window.labAI = (() => {
   let prefs, edits, activeTab, scope, key='', stamp=0, session=null, target=null, once=false;
   let turns=[], draft='', running=null, error='', pending=false, view='', pendingAction=null;
   let prefsRequest, settingsBusy=false;
-  let frozen=null, version=0, opening=0, previewing=false;
+  let frozen=null, version=0, opening=0, sceneRestart=0, previewing=false;
   let onceJob=null, activeView='', disposed=false, tempExpiry=0;
   let waitingSince=0, waitingTimer, partial='';
   const catalogCache={};
@@ -163,6 +163,7 @@ window.labAI = (() => {
   }
   function reset(reason='') {
     ++opening;
+    sceneRestart=0;
     scene.reset();
     discardOnce();
     if(team&&temporary&&session)api('clear',{session}).catch(()=>{});
@@ -200,6 +201,7 @@ window.labAI = (() => {
     if(window.innerWidth>1150)box.scrollIntoView({block:'nearest'});
   }
   function hide() {
+    if(sceneRestart){++opening;sceneRestart=0}
     $('#content .ai-brief')?.remove();
     $('#content')?.classList.remove('ai-focus');
     panel.hidden=true;
@@ -287,6 +289,8 @@ window.labAI = (() => {
     const selection=s.intent.entry==='scenarioSelection';
     const valid=()=>!disposed&&seq===opening&&snapshot()?.serial===s.serial&&(!selection||stamp===initial);
     if(!valid())return toast('选区或方向已变化，请重新核对。');
+    // Keep the draft, but never send a new question with the previous session while scope loads.
+    if(selection&&restart&&scope){sceneRestart=seq;paint()}
     try {
       await config();
       if(!valid())return;
@@ -324,13 +328,16 @@ window.labAI = (() => {
       reveal();paint();
       if(resume)toast('选型依据或会话已更新，已新建对话。请核对问题后再发送。');
     } catch(e){if(seq===opening)toast(e.message)}
+    finally {
+      if(sceneRestart===seq){sceneRestart=0;paint()}
+    }
   }
   function choose(restart=false,pageDraft='') {
     if(!connected) return offline();
     const s=snapshot();
     if(!s)return toast('请在基线查询、基线对比或性能分析中选择数据。');
     if(s.intent.entry==='scenarioSelection'){
-      if(pending||previewing){reveal();paint();return}
+      if(pending||previewing||sceneRestart){reveal();paint();return}
       return openConfirmed({...s,pageDraft},null,restart);
     }
     if((s.blocked&&!queryConfirmed(s)) || !s.intent.ids.length)return toast(s.blocked||'请先选择数据。');
@@ -721,6 +728,11 @@ window.labAI = (() => {
   }
   function paint(scroll=false) {
     if(!scope||panel.hidden)return;
+    if(sceneRestart){
+      panel.innerHTML='<div class="ai-title">'+row('<strong>✦　AI 辅助选型</strong>',button('hide','×','ai-x'))+
+        '</div><div id="ai-body" role="status">正在准备新对话…</div>';
+      return;
+    }
     const oldScroll=$('#ai-body')?.scrollTop||0,entry=scope.intent.entry;
     const showScene=isScene();
     panel.setAttribute('aria-label',showScene?'AI 辅助选型':'AI 辅助分析');
@@ -781,7 +793,7 @@ window.labAI = (() => {
   }
 
   async function send(question,trial=target,prepared=null) {
-    if(pending||previewing||!scope)return;
+    if(pending||previewing||sceneRestart||!scope)return;
     const q=String(question||draft||(team||isScene()?'':prompts[scope.intent.entry])).trim();
     if(!q)return $('#ai-question')?.focus();
     if(!liveScope()){reset();hide();return toast('选择已变化，请重新发起分析。')}
