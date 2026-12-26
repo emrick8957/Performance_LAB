@@ -23,7 +23,14 @@ body.ai-split{--ai-width:clamp(440px,35vw,660px);padding-right:var(--ai-width)}
 #ai-body{position:relative;min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;padding:14px 17px;scrollbar-width:thin}
 #ai-body article+article{margin-top:16px;padding-top:14px;border-top:1px solid var(--stroke)}
 .ai-question{width:fit-content;max-width:94%;margin:0 0 10px auto;background:#eaf5f7;border-radius:12px 12px 2px 12px;padding:10px 14px;white-space:pre-wrap}
-.ai-content p,#ai-live{margin:7px 0;line-height:1.8;white-space:pre-wrap}.ai-content h3{margin:12px 0 5px;font-size:16px}
+:is(.ai-content,#ai-live) p{margin:7px 0;line-height:1.8;white-space:pre-wrap}:is(.ai-content,#ai-live) h3{margin:12px 0 5px;font-size:16px}
+:is(.ai-content,#ai-live) code{font: .93em/1.55 Consolas,"Cascadia Mono","Liberation Mono",monospace;font-variant-ligatures:none;white-space:pre-wrap;background:#eff4f7;border-radius:4px;padding:1px 4px}
+:is(.ai-content,#ai-live) pre{margin:10px 0;max-width:100%;box-sizing:border-box;overflow:auto;tab-size:4;scrollbar-width:thin;padding:11px 12px;background:#f4f8fa;color:#173b50;border:1px solid #dbe7ec;border-radius:7px}
+:is(.ai-content,#ai-live) pre>code{display:block;width:max-content;white-space:pre;overflow-wrap:normal;padding:0;background:none}
+:is(.ai-content,#ai-live) .ai-math{display:inline-block;vertical-align:middle;max-width:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;white-space:nowrap;padding:2px 0;line-height:normal;font-size:1.08em}
+:is(.ai-content,#ai-live) .ai-equation{display:block;margin:8px 0;padding:7px 0;font-size:1.14em}
+:is(.ai-content,#ai-live) .ai-equation math{width:max-content;margin-inline:auto}
+@media(max-width:435px){#ai-body pre{padding:10px 8px}#ai-body pre>code{font-size:clamp(11px,3vw,13px)}}
 #lab-ai details,#ai-dialog details{padding:8px 10px;background:#f6f9fb;border-radius:7px;margin:12px 0;font-size:12px}
 #lab-ai summary,#ai-dialog summary{color:#356078;cursor:pointer}
 #lab-ai .ai-send-details{margin:6px 0 0;padding:5px 8px}

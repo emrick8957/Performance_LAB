@@ -553,39 +553,28 @@ window.labAI = (() => {
      <svg viewBox="0 0 440 ${panelHeight*panels.length}" aria-label="${text(c.title)}">${panels.map(panel).join('')}</svg>
      <details><summary>查看同值数据表</summary>${table(['记录','路径',c.x,c.y],pts.map(p=>[ref(p.id),text(pathById.get(p.id)||'—'),text(p.x),text(p.y)]))}</details></figure>`;
   }
-  function table(headers,rows) {
-    return '<div class="ai-table"><table><thead><tr>'+headers.map(k=>'<th>'+text(k)+'</th>').join('')+
+  function table(headers,rows,formatted=false) {
+    return '<div class="ai-table"><table><thead><tr>'+headers.map(k=>'<th>'+(formatted?k:text(k))+'</th>').join('')+
       '</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
-  }
-  function inline(line) {
-    return text(line).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>')
-      .replace(/\b([RPG]\d{2,})\b/g,(all,id)=>known(id)?ref(id):all);
   }
   function known(id) {
     if(!scope)return false;
     const m=scope.material;
     return [m.records,m.view.pairs||[],m.view.groups||[]].some(list=>list.some(v=>v.id===id));
   }
-  function answer(a){
-    const used=new Set(), parts=a.answer.split(/(\[\[chart:\d+\]\])/);
-    const blocks=parts.map(part=>{
-      const index=part.match(/^\[\[chart:(\d+)\]\]$/)?.[1];
-      if(index&&a.charts[index-1]){used.add(+index-1);return chart(a.charts[index-1])}
-      const lines=part.split('\n'), result=[];
-      for(let i=0;i<lines.length;i++){
-        const line=lines[i].trim();
-        if(!line)continue;
-        if(line.includes('|')&&/^\|?\s*:?-{2,}.*\|/.test(lines[i+1]?.trim()||'')){
-          const cells=s=>s.trim().replace(/^\||\|$/g,'').split('|').map(x=>x.trim());
-          const body=[];i++;
-          while(lines[i+1]?.includes('|'))body.push(cells(lines[++i]).map(inline));
-          result.push(table(cells(line),body));continue;
-        }
-        result.push(/^#{1,6}\s/.test(line)?'<h3>'+inline(line.replace(/^#+\s*/,''))+'</h3>':'<p>'+inline(line.replace(/^[-*] /,'• '))+'</p>');
+  function answer(a,live=false){
+    const used=new Set();
+    const content=window.labAnswerMarkup(a.answer,{
+      escape:text,live,
+      reference:id=>known(id)?ref(id):id,
+      table:(headers,rows)=>table(headers,rows,true),
+      plot:index=>{
+        if(!a.charts[index])return null;
+        used.add(index);
+        return chart(a.charts[index]);
       }
-      return result.join('');
     });
-    return blocks.join('')+a.charts.map((c,i)=>used.has(i)?'':chart(c)).join('');
+    return content+a.charts.map((c,i)=>used.has(i)?'':chart(c)).join('');
   }
   function evidence(id){
     if(!known(id))return;
@@ -731,6 +720,7 @@ window.labAI = (() => {
     const seq=++stamp, single=once;
     pending=true;draft=q;error='';paint(true);
     const started=Date.now();
+    let lastPartial=null;
     const messageId=prepared?.messageId||crypto.randomUUID();
     try{
       const {job}=await api('start',prepared||{messageId,question:q,target:trial,once:single,session:single?null:session,
@@ -756,9 +746,10 @@ window.labAI = (() => {
         }
         const live=$('#ai-live');
         if(live&&!data.partial)live.textContent='正在分析… '+Math.floor((Date.now()-started)/1000)+' 秒';
-        if(live&&data.partial) {
+        if(live&&data.partial&&(data.partial!==lastPartial||!live.childElementCount)) {
           const body=$('#ai-body'),auto=body.scrollHeight-body.scrollTop-body.clientHeight<80;
-          live.textContent=data.partial;
+          live.innerHTML=answer({answer:data.partial,charts:[]},true);
+          lastPartial=data.partial;
           if(auto)body.scrollTop=body.scrollHeight;
         }
       }

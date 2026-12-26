@@ -29,6 +29,38 @@ MA, ASC = "MA_SERVICE", "ASCEND_NATIVE"
 GPT = "gpt-6.2-sol"
 SECRET = "synthetic-key-for-test"
 
+# Reproduce the reported formatting using synthetic replies only. These strings
+# never become workspace records or replace the numbers used by the chart tool.
+BARS = "TTFT  " + "█" * 37 + "  729.71%\nTPOT  █████   97.00%\n      └───┘\n       100%"
+MARKUP_SAMPLE = (
+    "## 性能指标示例\n依据 R01\n```text\n" + BARS + "\n```\n"
+    r"""单卡输出吞吐
+\[
+2776.95 \div 24 = 115.71\ \text{Token/s/card}
+\]
+单请求完成时间估算
+\[
+T_{\text{request}}\approx TTFT+(1024-1)\times TPOT
+\]"""
+)
+LITERAL = "  R01  [[chart:1]] **literal** $x$\n\n    <img src=x>"
+MARKUP_PARTIAL = MARKUP_SAMPLE + "\n~~~text\n" + LITERAL
+MARKUP_REPLY = MARKUP_PARTIAL + r"""
+~~~
+行内 `R01  [[chart:1]] $x$` 和 \(\text{R01}\)，以及 $x^2$。
+$$\frac{a}{b}$$
+| 项目 | 单位 |
+| --- | --- |
+| TTFT | ms |
+[[chart:1]]
+<img src=x onerror=alert(1)>
+\[
+T_unfinished
+
+## 后续段落
+\[97.00% + 2.00\% = 99.00%\]
+费用 $5 和 $10，保留原文 \(\unknownLAB{a}\)"""
+
 
 def populate(folder, lengths=(4096,), concurrencies=(1, 2, 4, 8), mixed_rates=False):
     db = empty_workspace()
@@ -92,6 +124,8 @@ class Protocol:
         self.models = [GPT, "gpt-5.4", "gpt-unlisted", "text-embedding-3"]
         self.wait = None
         self.offline = False
+        self.reply = "## 测试回答\n依据 R01\n\n[[chart:1]]\n<img src=x onerror=alert(1)>"
+        self.pause_stream = None
 
     def __call__(self, provider, key, path, body=None, progress=None):
         assert key == SECRET
@@ -124,13 +158,19 @@ class Protocol:
                 assert messages[-1]["type"] == "function_call_output"
             else:
                 assert messages[-1]["role"] == "tool" and messages[-2]["reasoning_content"] == "private"
-        text = "7" if probe else "## 测试回答\n依据 R01\n\n[[chart:1]]\n<img src=x onerror=alert(1)>"
+        text = "7" if probe else self.reply
         name = "lab_probe" if probe else "lab_chart"
         args = dict(value=7) if probe else dict(ids=[], x="c", y="total", title="吞吐量", kind="line")
         doc = dict(model=body["model"], usage={"input_tokens": 112, "output_tokens": 18})
         call = first and uses_tools
         if progress and not call:
-            progress(text)
+            if self.pause_stream:
+                cut, resume = self.pause_stream
+                progress(text[:cut])
+                resume.wait(20)
+                progress(text[cut:])
+            else:
+                progress(text)
         if gpt:
             item = (
                 dict(type="function_call", call_id="call", name=name, arguments=compact(args))
@@ -414,6 +454,60 @@ def finished(page, n=1):
     assert not page.locator("#lab-ai img").count()
 
 
+def check_markup(content):
+    # text_content is intentional. Playwright's string text matcher collapses
+    # whitespace, hiding broken indentation and incorrectly joined rows.
+    code = content.locator("pre > code").first
+    expect(code).to_be_visible()
+    assert code.text_content().removesuffix("\n") == BARS
+    assert code.evaluate("el=>getComputedStyle(el).whiteSpace") == "pre"
+    math = content.locator(".ai-math math")
+    expect(math.first).to_be_visible()
+    assert math.first.evaluate("el=>el.namespaceURI") == "http://www.w3.org/1998/Math/MathML"
+    expect(math.first.locator("mo")).to_contain_text(["÷", "="])
+    expect(math.nth(1).locator("msub")).to_have_count(1)
+    expect(math.nth(1).locator("mo")).to_contain_text(["≈", "×"])
+    expect(content.locator("img, iframe, script, a, code [data-ai], .ai-math [data-ai]")).to_have_count(0)
+
+
+def streamed_markup(page, transport):
+    resume = threading.Event()
+    with patch.object(transport, "reply", MARKUP_REPLY), patch.object(
+        transport, "pause_stream", (len(MARKUP_PARTIAL), resume)
+    ):
+        try:
+            click(page, "open")
+            live = page.locator("#ai-live")
+            expect(live).to_contain_text("<img src=x>")
+            check_markup(live)
+            expect(live.locator("figure")).to_have_count(0)
+        finally:
+            resume.set()
+        finished(page)
+    answer = page.locator("#ai-body .ai-content")
+    check_markup(answer)
+    expect(answer.locator("pre > code")).to_have_count(2)
+    assert answer.locator("pre > code").last.text_content().removesuffix("\n") == LITERAL
+    assert answer.locator("p code").filter(has_text="R01").text_content() == "R01  [[chart:1]] $x$"
+    expect(answer.locator(".ai-math math")).to_have_count(6)
+    expect(answer.locator("math").last.locator("mn")).to_contain_text(["97.00", "2.00", "99.00"])
+    expect(answer.locator("h3").last).to_have_text("后续段落")
+    expect(answer).to_contain_text(r"费用 $5 和 $10，保留原文 \(\unknownLAB{a}\)")
+    expect(answer.locator("math msup, math mfrac")).to_have_count(2)
+    expect(answer.locator("p [data-ai='ref:R01']")).to_have_count(1)
+    expect(answer.locator("td")).to_contain_text(["TTFT", "ms"])
+    expect(answer).to_contain_text("T_unfinished")
+    # Intercept the clipboard at the page boundary. Never touch the user's clipboard.
+    page.evaluate("""() => {
+        Object.defineProperty(navigator, 'clipboard', {configurable:true,
+            value:{writeText:async text=>{window.copiedReply=text}}});
+    }""")
+    click(page, "copy:0")
+    assert page.evaluate("window.copiedReply") == MARKUP_REPLY
+    page.evaluate("delete navigator.clipboard")
+    print("PASS streamed and final code blocks, MathML, chart isolation, escaped HTML and original copy")
+
+
 def browser_tests(browser, store):
     transport = Protocol()
     before = store.get(publisher=True)
@@ -429,8 +523,7 @@ def browser_tests(browser, store):
         expect(page.locator("[data-ai=open]")).to_be_disabled()
         bind(page)
         page.locator("[data-ai-id]").first.check()
-        click(page, "open")
-        finished(page)
+        streamed_markup(page, transport)
         assert page.locator(".ai-brief tbody tr").count() == 1
         click(page, "ref:R01")
         expect(page.locator("#ai-dialog")).to_contain_text("基线查询原表")

@@ -10,10 +10,11 @@ import os
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
-from test_ai_analysis import SECRET, Protocol, fixture_scope, populate
+from test_ai_analysis import MARKUP_SAMPLE, SECRET, Protocol, check_markup, fixture_scope, populate
 
 from team_ai import TeamAI
 from team_state import TeamState
@@ -132,7 +133,7 @@ class Harness:
             content=f"window.LAB_TEAM={json.dumps(p)};window.fixture={json.dumps(self.fixture)};"
         )
         page.add_script_tag(content=SETUP)
-        for name in ("team_ai.js", "ai_analysis.js"):
+        for name in ("team_ai.js", "vendor/katex.min.js", "ai_markup.js", "ai_analysis.js"):
             page.add_script_tag(path=SRC / name)
         page.evaluate("render()")
         assert not self.errors, self.errors
@@ -701,16 +702,26 @@ def bundled(h):
     assert "已选择" not in prompt.inner_text()
     assert prompt.evaluate("el=>getComputedStyle(el).marginTop") == "0px"
     assert reader.locator("#lab-ai .ai-range").is_visible()
-    ask(reader, "集成页验证", 1)
+    with patch.object(h.protocol, "reply", MARKUP_SAMPLE + "\n[[chart:1]]"):
+        ask(reader, "集成页验证", 1)
+    answer = reader.locator("#ai-body .ai-content")
+    check_markup(answer)
+    reader.locator("#ai-body").evaluate("el=>el.scrollTop=0")
     h.screen(reader, "bundle-member")
     ai(reader, "hide")
     expect(reader.locator('.topright [data-team-action="history"]')).to_have_count(0)
     reader.locator('.side [data-team-action="history"]').click()
     expect(reader.locator(".tai-history")).to_have_count(1)
+    calls = h.protocol.calls
     click(reader, "read:0")
     expect(reader.locator("#ai-body svg")).to_have_count(1)
     reader.set_viewport_size({"width": 390, "height": 800})
+    check_markup(answer)
+    assert h.protocol.calls == calls
+    assert reader.locator("#ai-body").evaluate("el=>el.scrollWidth<=el.clientWidth")
+    reader.locator("#ai-body").evaluate("el=>el.scrollTop=0")
     h.screen(reader, "bundle-mobile")
+    print("PASS bundled member response, 390px history replay with MathML and code, no new provider calls")
     ai(reader, "history")
     expect(reader.locator("#team-ai")).to_be_visible()
     assert reader.locator("#team-ai").evaluate("el=>el.scrollWidth<=el.clientWidth")
