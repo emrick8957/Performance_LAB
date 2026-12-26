@@ -68,9 +68,20 @@ def run():
                         }
                     }
                 }
+                // Planned columns never supply observed metrics. A new import must
+                // additionally match the frozen case, even if every actual alias agrees.
+                const plan=s.rows[0];
                 const good={...raw,'测试路径':'昇腾','请求速率(req/s)':0,'总请求数(个)':String(raw.total_req),
                     '请求成功率(%)':95,success_rate:.95, '实际缓存复用率(%)':'42%', '系统并发数(个)':3,
-                    '计划总请求数(个)':900,'计划请求速率(req/s)':10, '公共前缀比例(0-1)':s.rows[0].prefix_ratio};
+                    '计划总请求数(个)':plan.data_num,'计划请求速率(req/s)':plan.request_rate,
+                    '公共前缀比例(0-1)':plan.prefix_ratio};
+                const observed=metricValues({...good,'计划总请求数(个)':900,'计划请求速率(req/s)':10});
+                if(observed.total_req!==raw.total_req||observed.request_rate!==0)fail.push(['plan-as-actual']);
+                for(const [header,value] of [['计划总请求数(个)',plan.data_num],['计划请求速率(req/s)',plan.request_rate]]){
+                    const item=validateImport(s,[{...good,[header]:Number(value)+1}],'qa.csv','test')[0];
+                    if(item.valid||!item.errors.some(e=>e.includes('回填与冻结不符')&&e.includes(header)))
+                        fail.push(['frozen',header,item.errors]);
+                }
                 for (const row of [good,{total_req:'',...Object.fromEntries(Object.entries(good).filter(
                     ([k])=>k!=='total_req'))},{...good,'请求速率(req/s)':null}]){
                     const item=validateImport(s,[row],'qa.csv','test')[0];
