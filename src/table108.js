@@ -170,8 +170,10 @@ function t108Record(row){try{return JSON.parse(row.dataset.t108Record||'{}');}ca
 function t108Get(info,row,key){if(info.paged||([T108_SEQ_INPUT,T108_SEQ_OUTPUT].includes(key)&&info.t.classList.contains('b7table'))){const r=info.byKey.get(row.dataset.t108Row);if(r)return t108BaseValue(r,key);}if(key.startsWith('sub:')){const k=key.slice(4),s=t108ExtraFields(row,k);if(s!==undefined)return s;const p=info.subs.get(key);if(p){const cell=row.cells[p.index],v=t108Raw(cell);if(p.part!=null)return String(v??'').split(/\s*\/\s*/)[p.part]??null;}const m=k.match(/^part:(.+):(\d+)$/),raw=t108Record(row);if(m&&Object.hasOwn(raw,m[1]))return String(raw[m[1]]??'').split(/\s*\/\s*/)[Number(m[2])]??null;return null;}
  const i=info.fields.findIndex(c=>c.key===key);if(i<0)return t108Record(row)[key];const f=info.fields[i];if(f.key==='remark'){const s=t108Suite(row);return s?.remark??'';}if(row.dataset.t108Row){const r=info.byKey.get(row.dataset.t108Row);if(r&&row.cells[i]?.closest('.b7table'))return t108BaseValue(r,key);}return t108Raw(row.cells[i]);}
 function t108Options(info,key){if(info.controlled)return dualTableOptions(info.controlled,key);if(info.paged)return info.all.map(r=>t108BaseValue(r,key));return info.rows.map(r=>t108Get(info,r,key));}
-function t108Subfields(info){for(const f of info.fields){let arr=[];
- if(info.id.includes('|suite-list')||info.rows.some(r=>t108Suite(r))){if(f.label==='模型 / 设备')arr=[['model','模型','multi'],['device','设备','multi'],['cards','卡数','number']];if(f.label==='覆盖 / Run / 已发布')arr=[['covered','覆盖','number'],['runs','Run','number'],['pub','已发布','number']];if(f.key==='suite_name'&&!LC_ADMIN)arr=[['name','测试套名称','text'],['id','测试套ID','text'],['suiteSearch','跨字段（含备注）','text']];}
+function t108Subfields(info){
+ const hasSuite = info.id.includes('|suite-list') || info.rows.some(r=>t108Suite(r));
+ for(const f of info.fields){let arr=[];
+ if(hasSuite){if(f.label==='模型 / 设备')arr=[['model','模型','multi'],['device','设备','multi'],['cards','卡数','number']];if(f.label==='覆盖 / Run / 已发布')arr=[['covered','覆盖','number'],['runs','Run','number'],['pub','已发布','number']];if(f.key==='suite_name'&&!LC_ADMIN)arr=[['name','测试套名称','text'],['id','测试套ID','text'],['suiteSearch','跨字段（含备注）','text']];}
  if(f.key==='defaultNCR')arr=[['part:defaultNCR:0','请求数 N','number',0],['part:defaultNCR:1','最大并发 C','number',1],['part:defaultNCR:2','请求速率 R','number',2]];
  if(f.key==='seq'&&(info.compact||info.t.classList.contains('b7table')))arr=[['part:seq:0','输入长度','number',0],['part:seq:1','输出长度','number',1]];
  if(!arr.length&&!info.paged&&/^(输入\s*\/\s*输出|请求数\s*\/\s*并发|计划请求数\s*\/\s*并发|P\s*\/\s*D卡数|P\s*\/\s*D实例|有效\s*\/\s*异常\s*\/\s*重复|卡TTFT\s*\/\s*卡TPOT)/.test(f.label)){let parts=f.label.split('/');arr=parts.map((s,i)=>['part:'+f.key+':'+i,t108Clean(s),'number',i]);}
@@ -179,11 +181,77 @@ function t108Subfields(info){for(const f of info.fields){let arr=[];
  }}
 function t108Header(th,f,info){if(!info.filterable||f.action||f.select)return;
  const b=document.createElement('button');b.type='button';b.className='t108-filter';b.dataset.t108Filter=f.key;b.title='筛选 '+f.label;b.setAttribute('aria-label','筛选 '+f.label);b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-expanded','false');b.innerHTML='<svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12"><path d="M2 3h12L9.5 8v4l-3 1V8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';th.append(b);}
+function t108CellTitles(info) {
+ const {rows, fields} = info;
+ for(const row of rows)for(const f of fields){const td=row.cells[f.index];if(!f.select&&!f.action&&td&&!td.title&&!td.querySelector('input,select,textarea'))td.title=String(t108Get(info,row,f.key)??'');}
+}
+
+// Only replace cells whose rendered value or controls differ. This keeps identical
+// columns, the scroll container and the enhanced header in the live document.
+function t108PageBody(body, html) {
+ const next = document.createElement('tbody');
+ next.innerHTML = html;
+ if (body.rows.length !== next.rows.length) {
+   body.replaceChildren(...next.rows);
+   return;
+ }
+ const rows = Array.from(next.rows);
+ for (let i = 0; i < rows.length; i++) {
+   const old = body.rows[i], row = rows[i];
+   if (old.cells.length !== row.cells.length || !old.hasAttribute('data-t108-row')) {
+     old.replaceWith(row);
+     continue;
+   }
+   const incoming = Array.from(row.cells);
+   for (let j = 0; j < incoming.length; j++) {
+     const cell = old.cells[j];
+     if (!cell.isEqualNode(incoming[j])) cell.replaceWith(incoming[j]);
+   }
+   old.dataset.t108Row = row.dataset.t108Row;
+   if (old.className !== row.className) old.className = row.className;
+ }
+}
+
+function t108TurnPage(button, compare) {
+ const id = compare ? 'baseline-compare' : 'baseline-query';
+ const info = t108TableSet.get(id);
+ const pager = button.closest('.b7pager');
+ const prefix = compare ? 'cmp-' : '';
+ const prev = pager?.querySelector('[data-b7="' + prefix + 'prev"]');
+ const next = pager?.querySelector('[data-b7="' + prefix + 'next"]');
+ const label = pager?.querySelector('span');
+ // Never skip the ordinary click-time freshness check. Changes of scope, drawer,
+ // column sizing or view need the normal rebuild and natural width measurement.
+ if (!info?.pageScope || !info.t.isConnected || !info.root.contains(button) ||
+     !prev || !next || !label || !info.t.tBodies[0] || !V7_CACHE ||
+     S.view !== (compare ? 'compare' : 'history') || LC_ADMIN || LAB_SHARED.guest ||
+     ui104Reset || ui104Last !== ui104Context() || t108Drag || t108Rendering ||
+     $('overlay').classList.contains('open') || Object.keys(t108Widths(info)).length) return false;
+
+ // The query revalidates v7Scope. A replaced snapshot (even with equal row
+ // counts) needs fresh table options, references, counts and charts as well.
+ const filtered = compare ? v7cmpRows() : v7queryRows();
+ if (V7_SCOPE !== info.pageScope) return false;
+ const {page, pages, rows} = v7Page(filtered, compare);
+ const columns = compare ? V7_COMPARE_FIELDS : V7FIELDS;
+ const html = v7tableBody(rows, columns, compare, !compare);
+ t108CloseMenu();
+ t108PageBody(info.t.tBodies[0], html);
+ info.rows = t108Rows(info.t);
+ t108CellTitles(info);
+ label.textContent = (compare ? '' : '第 ') + page + ' / ' + pages + ' 页';
+ prev.disabled = page <= 1;
+ next.disabled = page >= pages;
+ // The full-render observer watches #content, not individual rows.
+ window.labAI?.syncPage?.();
+ return true;
+}
+
 function t108Attach(t,root,ordinal){t108AddRemarks(t);const h=t.tHead.rows[0];let id=t108Ident(t,root,ordinal);const scopeMap=root.id==='drawerbody'?t108DrawerSet:t108TableSet;if(scopeMap.has(id))id+='|'+[...h.cells].map(t108Title).sort().join('|');t.dataset.t108Id=id;let rows=t108Rows(t),paged=id==='baseline-query'||id==='baseline-compare',all=paged?(id==='baseline-query'?t108Q0():t108C0()):[],byKey=new Map((paged?all:t.classList.contains('b7table')?v7rows():[]).map(r=>[r.key,r]));
  const seen=new Map(),fields=[...h.cells].map((th,index)=>{const label=t108Title(th),suiteKeys={'测试套名称 / ID':'suite_name','测试套':'suite_name','测试路径':'route','路径':'route','模型 / 设备':'model_device','软件版本':'engine_version','创建时间 ↓北京时间':'created','创建时间':'created','策略':'strategy','设计用例':'design_count','覆盖 / Run / 已发布':'coverage_counts','状态':'state','备注':'remark','用例':'design_count','Run':'run_count','已发布':'published_count'},base=th.dataset.t108Field||(id.includes('suite-list')?suiteKeys[label]:null)||label,occ=seen.get(base)||0;seen.set(base,occ+1);const key=base+(occ?'#'+occ:''),select=/^(选择|选|治理选择|发布选择)$/.test(label)||!!th.querySelector('input[type=checkbox]'),action=th.hasAttribute('data-t108-action')||/^(操作|详情|对比|特性开关)$/.test(label)||base==='features';th.dataset.t108Field=key;return {key,label,index,select,action,subs:[],kind:'multi'};});
  const info={t,h,id,fields,rows,paged,all,byKey,subs:new Map(),root,controlled:t.dataset.dualTable,compact:t.hasAttribute('data-t108-compact'),filterable:t108BusinessTable(t,root)};t108Contexts.set(t,info);(root.id==='drawerbody'?t108DrawerSet:t108TableSet).set(id,info);t108Subfields(info);
  for(const f of fields){f.kind=info.controlled?(h.cells[f.index].dataset.dualKind==='n'?'number':'multi'):t108ColumnKind(f.key,f.label,t108Options(info,f.key));if(!t.dataset.t108Enhanced){let th=h.cells[f.index];t108Header(th,f,info);if(!f.select){const grip=document.createElement('span');grip.className='t108-resize';grip.dataset.t108Resize=f.key;grip.tabIndex=0;grip.setAttribute('role','separator');grip.setAttribute('aria-orientation','vertical');grip.setAttribute('aria-label','调整 '+f.label+' 列宽');grip.title='拖动调整列宽；双击自动适配；方向键微调';th.append(grip);}}}
- for(const row of rows)for(const f of fields){const td=row.cells[f.index];if(!f.select&&!f.action&&td&&!td.title&&!td.querySelector('input,select,textarea'))td.title=String(t108Get(info,row,f.key)??'');}
+ t108CellTitles(info);
  t.classList.add('t108-table');t.dataset.t108Enhanced='1';const wrap=t.closest('.tablewrap,.editwrap,.b7scroll,.scroll-x')||t.parentElement;info.wrap=wrap;wrap.classList.add('t108-wrap');
  const toolbar=wrap.previousElementSibling;
  if(toolbar?.hasAttribute('data-t108-toolbar')){
@@ -191,7 +259,9 @@ function t108Attach(t,root,ordinal){t108AddRemarks(t);const h=t.tHead.rows[0];le
    info.bar=toolbar;
  }else if(!toolbar?.classList.contains('t108-bar')||toolbar?.dataset.t108Bar!==id){let bar=document.createElement('div');bar.className='t108-bar';bar.dataset.t108Bar=id;bar.innerHTML='<span class="t108-count"></span><span class="t108-chips"></span><button type="button" data-t108-clear>清除列筛选</button><button type="button" data-t108-widthreset>恢复列宽</button>';if(!info.filterable)bar.querySelector('[data-t108-clear]').hidden=true;wrap.before(bar);info.bar=bar;}else info.bar=wrap.previousElementSibling;
  // Widths must survive changes in visible fields; measure original natural layout before applying colgroup.
- if(t.getBoundingClientRect().width>0)t108ApplyWidths(info);t108FilterRows(info);
+ if (Object.keys(t108Widths(info)).length && t.getBoundingClientRect().width > 0) t108ApplyWidths(info);
+ if (paged) info.pageScope = V7_SCOPE;
+ t108FilterRows(info);
 }
 function t108SetPointRules(rules){
  t108Prefs.filters[T108_POINTS_ID]=rules;

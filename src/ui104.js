@@ -99,9 +99,14 @@ function ui104Restore(same,snap){
 let ui104Last=ui104Context(),ui104Reset=false;
 const ui104RenderBefore=render;
 render=function(){
- const snap=ui104Capture(),context=ui104Context(),same=ui104Last===context&&!ui104Reset;ui104Reset=false;
+ // The outer table renderer already preserves scroll and focus after enhancing these views.
+ const defer = t108Rendering && !LC_ADMIN && (S.view === 'history' || S.view === 'compare');
+ const snap = defer ? null : ui104Capture();
+ const same = ui104Last === ui104Context() && !ui104Reset;
+ ui104Reset = false;
  ui104RenderBefore();normalizeActions104($('content'));normalizeActions104($('drawerbody'));
- ui104Last=ui104Context();ui104Restore(same,snap);
+ ui104Last = ui104Context();
+ if (!defer) ui104Restore(same,snap);
 };
 function ui104Refresh(openMenu=null,keepScroll=true){if(!keepScroll)ui104Reset=true;render();if(openMenu){const e=[...document.querySelectorAll('[data-b7menu]')].find(el=>el.dataset.b7menu===openMenu);if(e)e.open=true;}}
 const ui104OpenDrawerBefore=openDrawer;

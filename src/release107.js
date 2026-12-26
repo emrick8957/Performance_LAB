@@ -7,15 +7,19 @@ function navigate107(admin,view,extra={}){location.assign(url107(admin,view,extr
 const go107Before=go;
 const memberViews107=['overview','performanceAnalysis','scenarioSelection'];
 let routeSerial107=0;
+function memberContext107(state) {
+ return state != null && state.id === LAB_TEAM.id && state.role === LAB_TEAM.role &&
+   state.epoch === LAB_TEAM.epoch && Number.isSafeInteger(state.revision) &&
+   state.restoreEpoch != null && state.restoreEpoch === LAB_SHARED.restoreEpoch();
+}
+
 async function memberView107(view,back,serial){
  const from=S.view, target=new URL(location.href);
  target.searchParams.set('view',view);
  try{
   const state=await LAB_TEAM.post('/api/account/view');
   if(serial!==routeSerial107||S.view!==from)return;
-  if(state.id!==LAB_TEAM.id||state.role!==LAB_TEAM.role||state.epoch!==LAB_TEAM.epoch||
-     !Number.isSafeInteger(state.revision)||state.revision!==LAB_SHARED.revision()||
-     state.restoreEpoch==null||state.restoreEpoch!==LAB_SHARED.restoreEpoch()){
+  if(!memberContext107(state) || state.revision !== LAB_SHARED.revision()){
    document.body.replaceChildren();
    location.replace(target);return;
   }

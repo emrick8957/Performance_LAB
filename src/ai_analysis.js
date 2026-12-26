@@ -925,5 +925,5 @@ window.labAI = (() => {
     reset();hide();if(dialog.open)close();
   }
   window.addEventListener('pagehide',clear);
-  return {enabled,queryHead,queryCell,selected:()=>[...query],restore,beforeHistory,deleted,edited,clear};
+  return {enabled,queryHead,queryCell,syncPage:sync,selected:()=>[...query],restore,beforeHistory,deleted,edited,clear};
 })();

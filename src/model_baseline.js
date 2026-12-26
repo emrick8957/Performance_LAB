@@ -329,15 +329,81 @@ function v7cell(r,k){
   if(r.deploy==='PD混部'&&['pi','di','pc','dc'].includes(k))return '不适用';
   if(k==='reportDetail')return `<button class="b7link" data-b7="detail" data-key="${esc(r.key)}">查看 ›</button>`;
   if(r.loadEvidence?.[k])return esc(baselineLoadDisplay(r.loadEvidence[k]));if(k==='prefixRatio')return showPrefixRatio(r.prefixRatio,r.phase);let mk=METRICS8.find(m=>m.baseKey===k)?.key,meta=r.metricMeta?.[mk];if(meta?.type==='派生计算')return `${esc(v7disp(r[k]))}<span class="b7mut" title="${esc(meta.formula+'；'+meta.note)}"> · 派生/${meta.denominator}${meta.denominatorType}</span>`;if(k==='path')return v7pathChip(r);if(k==='dataType')return esc(r.dataType)+(r.searchGroup&&r.r.__suite?' '+b6('轨迹','scan-open','action',`data-key="${esc(r.r.__suite)}" data-group="${esc(r.searchGroup)}"`):'');if(k==='config')return `<button class="b7link" data-b7="config" data-key="${esc(r.key)}">${r.config?'查看配置':'配置待补'}</button>`;if(k==='features')return `<button class="b7link" data-b7="feature" data-key="${esc(r.key)}" title="查看测试配置与特性开关">查看明细</button>`;if(k==='model')return `<button class="b7link" style="color:#303a46;font-weight:500" data-b7="detail" data-key="${esc(r.key)}">${esc(v7disp(r.model))}</button>`;if(k==='source')return `<button class="b7link" data-b7="detail" data-key="${esc(r.key)}">${esc(v7disp(r.source))}</button>`;if(k==='seq')return esc(v7short(r.input)+'/'+v7short(r.output));if(k==='input'||k==='output'||k==='context')return esc(v7short(r[k]));return esc(v7disp(r[k]))}
-function v7table(rs,cols=V7FIELDS,{check=false,sort=false,max='650px',tableId='',scrollKey=''}={}){return `<div class="b7scroll" ${scrollKey?'data-scroll-key="'+esc(scrollKey)+'"':''} style="max-height:${max}"><table class="b7table" ${tableId?'data-t108-id="'+esc(tableId)+'"':sort?'data-t108-id="baseline-query"':check?'data-t108-id="baseline-compare"':''}><thead><tr>${check?'<th>选择</th>':''}${cols.map(([k,n,tip])=>`<th data-t108-field="${esc(k)}"${tip?' title="'+esc(tip)+'"':''}>${sort&&k==='model'&&window.labAI?.enabled?labAI.queryHead(rs):''}${sort&&k!=='features'&&k!=='config'?`<button data-b7="sort" data-k="${k}">${esc(n)} ${B7.sort===k?(B7.dir===1?'↑':'↓'):'↕'}</button>`:esc(n)}</th>`).join('')}</tr></thead><tbody>${rs.map(r=>`<tr data-t108-row="${esc(r.key)}" class="${B7.picked.has(r.key)&&check?'b7selected':''}">${check?`<td><input type="checkbox" data-b7check="pick" data-key="${esc(r.key)}" aria-label="选择 ${esc(r.key)}" ${B7.picked.has(r.key)?'checked':''}></td>`:''}${cols.map(([k])=>{
+function v7table(rs,cols=V7FIELDS,{check=false,sort=false,max='650px',tableId='',scrollKey=''}={}){return `<div class="b7scroll" ${scrollKey?'data-scroll-key="'+esc(scrollKey)+'"':''} style="max-height:${max}"><table class="b7table" ${tableId?'data-t108-id="'+esc(tableId)+'"':sort?'data-t108-id="baseline-query"':check?'data-t108-id="baseline-compare"':''}><thead><tr>${check?'<th>选择</th>':''}${cols.map(([k,n,tip])=>`<th data-t108-field="${esc(k)}"${tip?' title="'+esc(tip)+'"':''}>${sort&&k==='model'&&window.labAI?.enabled?labAI.queryHead(rs):''}${sort&&k!=='features'&&k!=='config'?`<button data-b7="sort" data-k="${k}">${esc(n)} ${B7.sort===k?(B7.dir===1?'↑':'↓'):'↕'}</button>`:esc(n)}</th>`).join('')}</tr></thead><tbody>${v7tableBody(rs,cols,check,sort)}</tbody></table></div>`}
+// Full render and pagination share the same escaped cells, actions and selection state.
+function v7tableBody(rs,cols,check,sort) {
+  return rs.map(r=>`<tr data-t108-row="${esc(r.key)}" class="${B7.picked.has(r.key)&&check?'b7selected':''}">${check?`<td><input type="checkbox" data-b7check="pick" data-key="${esc(r.key)}" aria-label="选择 ${esc(r.key)}" ${B7.picked.has(r.key)?'checked':''}></td>`:''}${cols.map(([k])=>{
   const item=r.loadEvidence?.[k];
   const title=item?baselineLoadDescription(item):k==='seq'?v7disp(r.input)+'/'+v7disp(r.output):k==='path'?v7route(r):v7disp(r[k]);
   return `<td class="${k==='model'?'model':''}" title="${esc(title)}">${sort&&k==='model'&&window.labAI?.enabled?labAI.queryCell(r):''}${v7cell(r,k)}</td>`;
-}).join('')}</tr>`).join('')||`<tr><td colspan="${cols.length+(check?1:0)}" class="b7empty">暂无匹配记录</td></tr>`}</tbody></table></div>`}
+}).join('')}</tr>`).join('')||`<tr><td colspan="${cols.length+(check?1:0)}" class="b7empty">暂无匹配记录</td></tr>`;
+}
+
+function v7Page(rows, compare) {
+  const key = compare ? 'cmpPage' : 'page';
+  const size = compare ? 50 : B7.size;
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const page = B7[key] = Math.max(1, Math.min(B7[key], pages));
+  return {page, pages, rows: rows.slice((page - 1) * size, page * size)};
+}
+
+const v7PageSteps = new Map([['prev', -1], ['next', 1], ['cmp-prev', -1], ['cmp-next', 1]]);
+function v7MemberPageButton(button) {
+  return window.LAB_TEAM?.member && !LC_ADMIN && !LAB_SHARED.guest &&
+    v7PageSteps.has(button.dataset.b7) && button.closest('#content .b7pager') &&
+    !button.hasAttribute('data-v6') && !button.hasAttribute('data-lc');
+}
+
+// Member navigation already has an authenticated, revision-only read. Keep
+// writes, exports, filters, other identities and offline work on lcFresh().
+let v7PendingPage = null;
+async function v7TurnPage(button) {
+  const action = button.dataset.b7;
+  const compare = action.startsWith('cmp-');
+  const key = compare ? 'cmpPage' : 'page';
+  let delta = v7PageSteps.get(action);
+  if (v7MemberPageButton(button)) {
+    const pager = button.closest('.b7pager');
+    if (v7PendingPage?.pager === pager) {
+      v7PendingPage.delta += delta;
+      v7PendingPage.changed = true;
+      return;
+    }
+    const pending = v7PendingPage = {pager, delta};
+    const serial = routeSerial107;
+    const current = () => pending === v7PendingPage && pager.isConnected &&
+      routeSerial107 === serial && S.view === (compare ? 'compare' : 'history');
+    try {
+      do {
+        pending.changed = false;
+        const state = await LAB_TEAM.post('/api/account/view');
+        if (!current()) return;
+        if (!memberContext107(state)) {
+          document.body.replaceChildren();
+          location.reload();
+          return;
+        }
+        if (state.revision !== LAB_SHARED.revision()) {
+          lcFresh(); // Apply the new workspace without replaying an out-of-date click.
+          return;
+        }
+      } while (pending.changed);
+      delta = pending.delta;
+    } catch {
+      if (current()) toast('暂时无法核对工作区，未翻页，请重试。');
+      return;
+    } finally {
+      if (v7PendingPage === pending) v7PendingPage = null;
+    }
+  }
+  if (!delta) return;
+  B7[key] += delta;
+  if (!t108TurnPage(button, compare)) v7refresh();
+}
+
 function v7history(){
-  const rs=v7rows(),f=B7.h,found=v7queryRows(),pages=Math.max(1,Math.ceil(found.length/B7.size));
-  B7.page=Math.max(1,Math.min(B7.page,pages));
-  const pg=found.slice((B7.page-1)*B7.size,B7.page*B7.size);
+  const rs=v7rows(),f=B7.h,found=v7queryRows();
+  const {pages, rows: pg} = v7Page(found, false);
   return `${baselineHeader('基线查询',v7btn('↓ 导出 CSV','export','title="导出全部筛选结果，按当前排序"'),'b7query-head')}
   <section class="b7card"><div class="b7filter">
     ${v7select('模型','model',v7all(rs,'model','全部模型'),f.model,'h',true)}
@@ -696,7 +762,7 @@ async function v7exportPNG(id) {
     toast('图表导出失败，请调低缩放比例或减少勾选记录后重试');
   }
 }
-function v7compare(){let rs=v7cmpRows(),chosen=v7rows().filter(r=>B7.picked.has(r.key));let pages=Math.max(1,Math.ceil(rs.length/50));B7.cmpPage=Math.min(Math.max(B7.cmpPage,1),pages);let pg=rs.slice((B7.cmpPage-1)*50,B7.cmpPage*50);return `${baselineHeader('基线对比',v7btn('双路径对比 ›','case-compare')+baselineHeatmap.openButton)}<section class="b7card b7compare-filter"><div class="b7filter">${V7MULTI.map(([l,k])=>v7multi(l,k,v7cmpOptions(k))).join('')}${v7btn('↻ 一键清空','compare-reset')}</div></section><section class="b7card flush"><div class="b7tablehead"><b>共 ${rs.length} 条 · 已选 ${chosen.length} 条</b><div class="b7pager">${v7btn('‹','cmp-prev',B7.cmpPage===1?'disabled':'')}<span>${B7.cmpPage} / ${pages} 页</span>${v7btn('›','cmp-next',B7.cmpPage===pages?'disabled':'')}${v7btn('选当前页','cmp-select-page')}${v7btn('清除勾选','cmp-clear')}</div></div>${v7table(pg,V7_COMPARE_FIELDS,{check:true,max:'390px'})}</section><section class="b7card"><div class="b7title"><strong>性能图指标（可多选）</strong><span class="b7mut">红色为当前指标较优值；仅描述原始数据差异</span></div><div class="b7filter">${V7_COMPARE_METRICS.map(([k,l,u])=>`<label class="b7checkbox"><input type="checkbox" data-b7check="metric" data-value="${k}" ${B7.metrics.includes(k)?'checked':''}>${esc(l)}</label>`).join('')}</div><div class="b7selectedchips" style="margin-top:12px">${chosen.map((r,i)=>`<button data-b7="unpick" data-key="${esc(r.key)}" title="${esc(v7labelRow(r))}">#${i+1} ${esc(r.model)} ${esc(v7short(r.input))} ${esc(v7route(r))} ×</button>`).join('')}</div>${chosen.length<2?'<div class="b7empty"><strong>请勾选至少两条记录</strong>可跨软件版本、设备及测试路径勾选。未选择MA记录时不生成MA对比值。</div>':v7compareCharts(chosen)}</section><div class="b7note">测试条件不同时，结果仅供参考。按相同执行负载对比请打开双路径对比。</div>`}
+function v7compare(){let rs=v7cmpRows(),chosen=v7rows().filter(r=>B7.picked.has(r.key));const {pages, rows: pg} = v7Page(rs, true);return `${baselineHeader('基线对比',v7btn('双路径对比 ›','case-compare')+baselineHeatmap.openButton)}<section class="b7card b7compare-filter"><div class="b7filter">${V7MULTI.map(([l,k])=>v7multi(l,k,v7cmpOptions(k))).join('')}${v7btn('↻ 一键清空','compare-reset')}</div></section><section class="b7card flush"><div class="b7tablehead"><b>共 ${rs.length} 条 · 已选 ${chosen.length} 条</b><div class="b7pager">${v7btn('‹','cmp-prev',B7.cmpPage===1?'disabled':'')}<span>${B7.cmpPage} / ${pages} 页</span>${v7btn('›','cmp-next',B7.cmpPage===pages?'disabled':'')}${v7btn('选当前页','cmp-select-page')}${v7btn('清除勾选','cmp-clear')}</div></div>${v7table(pg,V7_COMPARE_FIELDS,{check:true,max:'390px'})}</section><section class="b7card"><div class="b7title"><strong>性能图指标（可多选）</strong><span class="b7mut">红色为当前指标较优值；仅描述原始数据差异</span></div><div class="b7filter">${V7_COMPARE_METRICS.map(([k,l,u])=>`<label class="b7checkbox"><input type="checkbox" data-b7check="metric" data-value="${k}" ${B7.metrics.includes(k)?'checked':''}>${esc(l)}</label>`).join('')}</div><div class="b7selectedchips" style="margin-top:12px">${chosen.map((r,i)=>`<button data-b7="unpick" data-key="${esc(r.key)}" title="${esc(v7labelRow(r))}">#${i+1} ${esc(r.model)} ${esc(v7short(r.input))} ${esc(v7route(r))} ×</button>`).join('')}</div>${chosen.length<2?'<div class="b7empty"><strong>请勾选至少两条记录</strong>可跨软件版本、设备及测试路径勾选。未选择MA记录时不生成MA对比值。</div>':v7compareCharts(chosen)}</section><div class="b7note">测试条件不同时，结果仅供参考。按相同执行负载对比请打开双路径对比。</div>`}
 function v7compareNotice(chosen, methods) {
   const reasons = [];
   const different = values => new Set(values).size > 1;
@@ -847,7 +913,7 @@ document.addEventListener('change',e=>{let el=e.target;if(el.dataset.b7sel){let 
 document.addEventListener('input',e=>{let el=e.target;if(el.dataset.b7input==='q')B7.h.q=el.value;if(el.dataset.b7zoom){let id=el.dataset.chart,k=el.dataset.b7zoom;B7.zoom[id]??={x:100,y:100};B7.zoom[id][k]=+el.value;let lab=$('z'+k+'-'+id);if(lab)lab.textContent=el.value+'%';if(reportCharts.zoomChart(id))return;let v=$('chart-'+id);if(v)v.innerHTML=v7svg(id)}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.b7input==='q'){B7.applied={...B7.h};B7.page=1;v7refresh();e.preventDefault()}});
 document.addEventListener('toggle',e=>{let el=e.target;if(el.dataset.b7accordion){el.open?B7.openReports.add(el.dataset.b7accordion):B7.openReports.delete(el.dataset.b7accordion)}},true);
-document.addEventListener('click',e=>{let el=e.target.closest('button[data-b7]');if(!el||el.disabled)return;let a=el.dataset.b7,k=el.dataset.k,v=el.dataset.value,id=el.dataset.key;switch(a){case'jump':{let ex={};if(el.dataset.version)ex.version=el.dataset.version;if(el.dataset.device)ex.device=el.dataset.device;v7jump(k,v,ex);break}case'query':B7.applied={...B7.h};B7.page=1;v7refresh();break;case'reset':Object.keys(B7.h).forEach(k=>B7.h[k]='');B7.applied={...B7.h};B7.page=1;B7.sort='';v7refresh();break;case'export':exportRows(v7queryRows().map(r=>Object.fromEntries(V7FIELDS.filter(([k])=>k!=='features').map(([k,l])=>[l,baselineCsvValue(r,k)]))),'模型性能基线_查询结果.csv');break;case'prev':B7.page--;v7refresh();break;case'next':B7.page++;v7refresh();break;case'sort':if(B7.sort===k)B7.dir*=-1;else{B7.sort=k;B7.dir=1}B7.page=1;v7refresh();break;case'detail':showHist6(id);break;case'config':v7feature(id,true);break;case'feature':v7feature(id);break;case'multi-all':B7.compare[k]=v7cmpOptions(k).map(o=>String(Array.isArray(o)?o[0]:o));B7.cmpPage=1;v7refresh(k);break;case'multi-clear':B7.compare[k]=[];B7.cmpPage=1;v7refresh(k);break;case'compare-reset':B7.compare={};B7.picked.clear();B7.cmpPage=1;v7refresh();break;case'cmp-select-page':v7cmpRows().slice((B7.cmpPage-1)*50,B7.cmpPage*50).forEach(r=>B7.picked.add(r.key));v7refresh();break;case'cmp-clear':B7.picked.clear();v7refresh();break;case'cmp-prev':B7.cmpPage--;v7refresh();break;case'cmp-next':B7.cmpPage++;v7refresh();break;case'unpick':B7.picked.delete(id);v7refresh();break;case'png':v7exportPNG(id);break;case'zoom-reset':delete B7.zoom[id];v7refresh();break;case'case-compare':go('caseCompare');break;case'goto-compare':go('compare');break;case'goto-history':go('history');break}});
+document.addEventListener('click',e=>{let el=e.target.closest('button[data-b7]');if(!el||el.disabled)return;let a=el.dataset.b7,k=el.dataset.k,v=el.dataset.value,id=el.dataset.key;if(v7PageSteps.has(a))return v7TurnPage(el);switch(a){case'jump':{let ex={};if(el.dataset.version)ex.version=el.dataset.version;if(el.dataset.device)ex.device=el.dataset.device;v7jump(k,v,ex);break}case'query':B7.applied={...B7.h};B7.page=1;v7refresh();break;case'reset':Object.keys(B7.h).forEach(k=>B7.h[k]='');B7.applied={...B7.h};B7.page=1;B7.sort='';v7refresh();break;case'export':exportRows(v7queryRows().map(r=>Object.fromEntries(V7FIELDS.filter(([k])=>k!=='features').map(([k,l])=>[l,baselineCsvValue(r,k)]))),'模型性能基线_查询结果.csv');break;case'sort':if(B7.sort===k)B7.dir*=-1;else{B7.sort=k;B7.dir=1}B7.page=1;v7refresh();break;case'detail':showHist6(id);break;case'config':v7feature(id,true);break;case'feature':v7feature(id);break;case'multi-all':B7.compare[k]=v7cmpOptions(k).map(o=>String(Array.isArray(o)?o[0]:o));B7.cmpPage=1;v7refresh(k);break;case'multi-clear':B7.compare[k]=[];B7.cmpPage=1;v7refresh(k);break;case'compare-reset':B7.compare={};B7.picked.clear();B7.cmpPage=1;v7refresh();break;case'cmp-select-page':v7cmpRows().slice((B7.cmpPage-1)*50,B7.cmpPage*50).forEach(r=>B7.picked.add(r.key));v7refresh();break;case'cmp-clear':B7.picked.clear();v7refresh();break;case'unpick':B7.picked.delete(id);v7refresh();break;case'png':v7exportPNG(id);break;case'zoom-reset':delete B7.zoom[id];v7refresh();break;case'case-compare':go('caseCompare');break;case'goto-compare':go('compare');break;case'goto-history':go('history');break}});
 // Preserve existing case-driven navigation; general compare is the original platform-style page.
 document.addEventListener('click',e=>{let el=e.target.closest('button[data-action="compare-row"]');if(!el||el.disabled)return;let [m,id]=String(el.dataset.key).split('|');S.compareModel=m;S.compareCase=id;if(typeof dual!=='undefined')dual.legacy={model:m,caseId:id};closeDrawer();go('caseCompare');e.stopImmediatePropagation()},true);
 // V0.6 data and local storage format are intentionally retained to avoid breaking workspaces.
