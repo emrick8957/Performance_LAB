@@ -30,11 +30,16 @@ def workspace_problem(code, effect, action, field=""):
 
 
 def reply(start, status, payload, method="GET", content_type="application/json; charset=utf-8",
-          *, referrer_policy="no-referrer"):
+          *, referrer_policy="no-referrer", workspace_tag=None):
     body = payload if isinstance(payload, bytes) else json_text(payload).encode("utf-8")
-    start(status, [("Content-Type", content_type), ("Content-Length", str(len(body))),
-                   ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
-                   ("X-Frame-Options", "DENY"), ("Referrer-Policy", referrer_policy)])
+    headers = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+               ("X-Frame-Options", "DENY"), ("Referrer-Policy", referrer_policy)]
+    if workspace_tag is not None:
+        headers.append(("X-LAB-Workspace-Tag", workspace_tag))
+    if status == "204 No Content":
+        start(status, headers)
+        return []
+    start(status, [("Content-Type", content_type), ("Content-Length", str(len(body))), *headers])
     return [body] if method != "HEAD" else []
 
 
@@ -193,14 +198,23 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
             if path == "/api/scene-limits" and method in {"GET", "HEAD"}:
                 return reply(start, "200 OK", store.scene_limits(history=publisher), method)
             if path == "/api/workspace" and method in {"GET", "HEAD"}:
+                tag = None
                 if gateway:
                     with gateway.state.lock:
                         if not authorized():
                             raise Problem("会话已过期。",401)
-                        state = gateway.work.read(p,admin=admin,publisher=publisher,comparison=method=="GET" and parse_qs(env.get("QUERY_STRING","")).get("projection") != ["light"])
+                        light = parse_qs(env.get("QUERY_STRING", "")).get("projection") == ["light"]
+                        if (method == "GET" and light and not admin and not publisher
+                                and p["id"].startswith("member:") and p["role"] in ("engineer", "analyst")):
+                            state, tag = gateway.work.member_light(p, env.get("HTTP_X_LAB_WORKSPACE_TAG", ""))
+                        else:
+                            state = gateway.work.read(p, admin=admin, publisher=publisher,
+                                                      comparison=method == "GET" and not light)
                 else:
                     state = store.get(admin, publisher=publisher, comparison=method=="GET")
-                return reply(start,"200 OK",state,method)
+                if tag is not None and state is None:
+                    return reply(start, "204 No Content", b"", method, workspace_tag=tag)
+                return reply(start, "200 OK", state, method, workspace_tag=tag)
             if method != ("PUT" if path == "/api/workspace" else "POST"):
                 return reply(start, "405 Method Not Allowed", {"error": "该接口不支持此请求方法"}, method)
             origin = env.get("HTTP_ORIGIN")

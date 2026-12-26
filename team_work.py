@@ -293,9 +293,13 @@ def clean_design(value, depth=0):
         require(len(value) <= 4000)
 
 
-def suite_view(suite):
+PUBLIC_PROFILE = PROFILE - PRIVATE_PROFILE
+
+
+def suite_view(suite, *, detached=False):
+    # Only a freshly decoded, request-owned workspace can transfer nested rows.
     out = {
-        k: deepcopy(v)
+        k: v if detached else deepcopy(v)
         for k, v in suite.items()
         if k
         in {
@@ -319,7 +323,7 @@ def suite_view(suite):
         }
     }
     out["profile"] = {
-        k: v for k, v in suite["profile"].items() if k in PROFILE - PRIVATE_PROFILE
+        k: v for k, v in suite["profile"].items() if k in PUBLIC_PROFILE
     }
     if "revisions" in suite:
         out["revisions"] = [
@@ -334,7 +338,7 @@ def suite_view(suite):
                         "restoredFrom",
                     )
                 },
-                "snapshot": suite_view(r["snapshot"]),
+                "snapshot": suite_view(r["snapshot"], detached=detached),
             }
             for r in suite["revisions"]
         ]
@@ -436,7 +440,28 @@ def public_run(run):
     return item
 
 
-def projection(connection, revision, state, admin, comparison):
+# At most one small, bounded generation of derived configuration IDs per Work.
+# Keep only a content digest and the resulting string, never the private suite or
+# any response. The caller holds the team lock throughout the read.
+FINGERPRINT_LIMIT = 256
+
+
+def read_fingerprints(suites, previous, current):
+    result = {}
+    for suite in suites:
+        key = None
+        if current is not None and len(current) < FINGERPRINT_LIMIT:
+            key = sha256(store.json_text(suite).encode("utf8")).digest()
+        value = previous.get(key) if key is not None else None
+        if value is None:
+            value = store.config_fingerprint(store.compatible_frozen(suite))
+        if key is not None:
+            current[key] = value
+        result[suite["id"]] = value
+    return result
+
+
+def projection(connection, revision, state, admin, comparison, *, previous=None, current=None):
     result = store.snapshot(revision, state, admin)
     if comparison:
         from dual_path_projection import projection as dual_path
@@ -444,7 +469,8 @@ def projection(connection, revision, state, admin, comparison):
         result["dualPath"] = dual_path(state, store.config_fingerprint)
     ws = result["workspace"]
     result["workActors"] = {}
-    result["sceneRefs"] = store.scene_references(state)
+    if "sceneRefs" not in result:
+        result["sceneRefs"] = store.scene_references(state)
     visible = {
         r["id"] for k in ("suites", "results", "imports") for r in state.get(k, [])
     }
@@ -457,19 +483,15 @@ def projection(connection, revision, state, admin, comparison):
             "name": name,
             "login": login,
         }
-    result["workFingerprints"] = {
-        s["id"]: store.config_fingerprint(store.compatible_frozen(s))
-        for s in state["suites"]
-    }
+    result["workFingerprints"] = read_fingerprints(state["suites"], previous, current)
     locks = {
         row[0]
         for row in connection.execute("SELECT obj FROM work_frozen WHERE kind='lock'")
     }
-    result["lockedSuites"] = sorted(
-        set(store.locked_suite_ids(state)) | (locks & visible)
-    )
+    locked = result["lockedSuites"] if "lockedSuites" in result else store.locked_suite_ids(state)
+    result["lockedSuites"] = sorted(set(locked) | (locks & visible))
     if not admin:
-        ws["suites"] = [suite_view(s) for s in state["suites"]]
+        ws["suites"] = [suite_view(s, detached=True) for s in state["suites"]]
         ws["imports"] = [
             {
                 k: v
@@ -1848,6 +1870,8 @@ class Work:
 
     def __init__(self, team):
         self.package = None
+        self._fingerprints = {}
+        self._tag_namespace = uuid4().bytes
         self.team = team
         self.store = team.store
         with team.lock, closing(self.store.connect()) as c, c:
@@ -1858,31 +1882,80 @@ class Work:
     def bind_package(self, dist):
         self.package = Path(dist)
 
+    def _capabilities(self, p, admin):
+        editor = (
+            is_person(p)
+            and p["role"] in ("engineer", "admin")
+            and not p.get("control")
+        )
+        return {
+            "role": p["role"],
+            "epoch": p.get("epoch"),
+            "restoreEpoch": self.team.restore_epoch,
+            "edit": bool(editor),
+            "read": True,
+            "mine": is_person(p),
+            "control": bool(p.get("control") and admin),
+            "summary": bool(editor or p["role"] == "analyst" and p.get("export")),
+            "sceneSummary": True,
+        }
+
+    def _member_tag(self, c, p, capabilities):
+        # Check the exact persisted inputs in this read transaction. This includes
+        # owner and lock changes even if the workspace revision has not advanced.
+        # The opaque tag is only a validator, never a credential or a stored body.
+        wid, revision, meta = c.execute(
+            "SELECT i.wid,m.revision,CAST(m.payload AS BLOB) FROM work_identity i "
+            "JOIN workspace_meta m ON i.singleton=m.singleton WHERE m.singleton=1"
+        ).fetchone()
+        if wid != self.team.wid:
+            raise RuntimeError("团队身份与业务库不匹配")
+        tag = sha256(self._tag_namespace)
+
+        def add(raw):
+            tag.update(len(raw).to_bytes(8, "big"))
+            tag.update(raw)
+
+        add(store.json_text([wid, revision, p["id"], capabilities]).encode())
+        add(meta)
+        for table in [name for _, name in store.TABLES] + ["baseline_active"]:
+            add(table.encode())
+            for (payload,) in c.execute(f"SELECT CAST(payload AS BLOB) FROM {table} ORDER BY position"):
+                add(payload)
+        for sql in ("SELECT obj,kind,version,name,login FROM work_owners ORDER BY rowid",
+                    "SELECT obj FROM work_frozen WHERE kind='lock' ORDER BY obj"):
+            add(sql.encode())
+            for row in c.execute(sql):
+                add(store.json_text(row).encode())
+        return tag.hexdigest()
+
     def read(self, p, admin=False, publisher=False, comparison=True):
+        result, _ = self._read(p, admin, publisher, comparison)
+        return result
+
+    def member_light(self, p, known_tag):
+        permit(p["id"].startswith("member:") and p["role"] in ("engineer", "analyst"))
+        return self._read(p, False, False, False, known_tag=known_tag)
+
+    def _read(self, p, admin, publisher, comparison, *, known_tag=None):
         permit(can_read(p))
         if admin or publisher:
             permit(p["role"] == "admin")
         with self.team.lock, closing(self.store.connect()) as c, c:
             c.execute("BEGIN")
+            capabilities = self._capabilities(p, admin)
+            tag = None
+            if known_tag is not None:
+                tag = self._member_tag(c, p, capabilities)
+                if known_tag == tag:
+                    return None, tag
             rev, state = self.store.read(c)
-            result = projection(c, rev, state, admin or publisher, comparison)
-            editor = (
-                is_person(p)
-                and p["role"] in ("engineer", "admin")
-                and not p.get("control")
-            )
-            result["workCapabilities"] = {
-                "role": p["role"],
-                "epoch": p.get("epoch"),
-                "restoreEpoch": self.team.restore_epoch,
-                "edit": bool(editor),
-                "read": True,
-                "mine": is_person(p),
-                "control": bool(p.get("control") and admin),
-                "summary": bool(editor or p["role"] == "analyst" and p.get("export")),
-                "sceneSummary": True,
-            }
-            return result
+            current = {}
+            result = projection(c, rev, state, admin or publisher, comparison,
+                                previous=self._fingerprints, current=current)
+            result["workCapabilities"] = capabilities
+            self._fingerprints = current
+            return result, tag
 
     def _failure(self, p, op, data, exc):
         exc.request_id = p.get("request_id")

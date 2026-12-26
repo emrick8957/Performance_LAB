@@ -777,17 +777,33 @@ def compatible_frozen(suite):
 
 
 def javascript_json(value):
-    """Serialize the existing canonical105 configuration fingerprint input."""
-    if isinstance(value, dict):
-        def key_order(key):
-            if re.fullmatch(r"0|[1-9][0-9]{0,9}", key) and int(key) < 4294967295:
-                return (0, int(key))
-            return (1, key.encode("utf-16-be", "surrogatepass"))
+    """Serialize canonical105 with key metadata scoped to this one call."""
+    return _javascript_json(value, {})
 
-        return "{" + ",".join(json_text(key) + ":" + javascript_json(value[key])
-                              for key in sorted(value, key=key_order)) + "}"
+
+def _javascript_json(value, keys):
+    if isinstance(value, dict):
+        # Rows in the same suite repeat the same fields. Keep JavaScript's
+        # integer-index ordering and UTF-16 ordering for all other keys.
+        fields = []
+        for key, item in value.items():
+            entry = keys.get(key)
+            if entry is None:
+                if re.fullmatch(r"0|[1-9][0-9]{0,9}", key) and int(key) < 4294967295:
+                    order = (0, int(key))
+                else:
+                    order = (1, key.encode("utf-16-be", "surrogatepass"))
+                entry = order, json_text(key) + ":"
+                if len(keys) < 256:
+                    keys[key] = entry
+            fields.append((entry, item))
+        fields.sort(key=lambda pair: pair[0][0])
+        return "{" + ",".join(entry[1] + _javascript_json(item, keys)
+                              for entry, item in fields) + "}"
     if isinstance(value, list):
-        return "[" + ",".join(javascript_json(item) for item in value) + "]"
+        return "[" + ",".join(_javascript_json(item, keys) for item in value) + "]"
+    if type(value) is int and abs(value) <= 9007199254740991:
+        return str(value)
     if type(value) in (int, float):
         number = float(value)
         if not math.isfinite(number):

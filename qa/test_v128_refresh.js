@@ -1,0 +1,131 @@
+// Offline transport contract. Run with node qa/test_v128_refresh.js.
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const src = fs.readFileSync(path.join(__dirname, '../src/shared.js'), 'utf8');
+const TAG = 'X-LAB-Workspace-Tag', A = 'a1'.repeat(32), B = 'b2'.repeat(32);
+const full = '/member/api/workspace', light = full + '?projection=light';
+const state = revision => ({
+  revision, workCapabilities: {restoreEpoch: 3},
+  workspace: {version: 6, suites: [{id: 'TS-' + revision}], results: [], imports: []}
+});
+const reply = (tag, body = state(7), status = 200) => ({
+  status, headers: new Headers(tag ? {[TAG]: tag} : {}),
+  text: status === 204 ? '' : typeof body === 'string' ? body : JSON.stringify(body)
+});
+
+function harness({member = true, guest = false, admin = false, view = 'history'} = {}) {
+  const requests = [], content = {textContent: ''};
+  const team = {id: 'member:test', member, admin, control: admin, role: admin ? 'admin' : 'engineer', epoch: 1};
+  const window = {LAB_TEAM: team, labTeamWork: {expire() { window.expired = true; }}};
+  const dataset = {sharedLab: admin ? 'admin' : 'public', labApi: '/member', guest: String(guest)};
+  const responses = [];
+  function respond(url, headers) {
+    requests.push([url, headers.get(TAG)]);
+    return responses.shift();
+  }
+  class MockXHR {
+    open(method, url, async) {
+      assert.equal(method, 'GET');
+      assert.equal(async, false);
+      this.url = url;
+      this.sent = new Headers();
+    }
+    setRequestHeader(k, v) { this.sent.append(k, v); }
+    getResponseHeader(k) { return this.received.get(k); }
+    send() {
+      const r = respond(this.url, this.sent);
+      this.status = r.status;
+      this.received = r.headers;
+      this.responseText = r.text;
+    }
+  }
+  const context = vm.createContext({
+    window, LAB_TEAM: team, document: {body: {dataset}, getElementById: () => content},
+    location: {href: 'https://qa.invalid/member/index.html?view=' + view},
+    URL, Headers, setTimeout, clearTimeout, AbortController, XMLHttpRequest: MockXHR,
+    async fetch(url, options) {
+      assert.equal(options.credentials, 'same-origin');
+      assert.equal(options.cache, 'no-store');
+      const r = respond(url, new Headers(options.headers));
+      return {status: r.status, headers: r.headers, json: async () => JSON.parse(r.text)};
+    }
+  });
+  vm.runInContext(src, context, {filename: 'shared.js'});
+  return {lab: vm.runInContext('LAB_SHARED', context), requests, responses, window, content};
+}
+
+async function main() {
+  const h = harness(), {lab} = h;
+  h.responses.push(reply(A), reply(A, null, 204), reply(B, state(8)), reply(B, null, 204),
+    reply(null, state(8)), reply(A, state(8)), reply(B, state(9)));
+  assert.equal((await lab.loadAsync()).suites[0].id, 'TS-7');
+  const first = lab.snapshotToken();
+  assert.equal(lab.refresh(false), null);
+  assert.equal(lab.snapshotToken(), first);
+  assert.equal(lab.refresh().suites[0].id, 'TS-8');
+  assert.equal(lab.revision(), 8);
+  const second = lab.snapshotToken();
+  assert.notEqual(second, first);
+  assert.equal(lab.refresh(), null);
+  assert.equal(lab.snapshotToken(), second);
+  assert.equal(lab.refresh(), null); // Untagged 200, same revision. Forget the previous tag.
+  assert.equal(lab.refresh(), null);
+  assert.equal((await lab.loadAsync()).suites[0].id, 'TS-9');
+  assert.deepEqual(h.requests, [null, A, A, B, B, null, null].map(t => [light, t]));
+  // Lock metadata may change without moving the workspace revision.
+  h.responses.push(reply(A, {...state(9), lockedSuites: ['TS-9']}), reply(A, null, 204));
+  assert.equal(lab.refresh(), null);
+  assert.equal(lab.isLocked('TS-9'), true);
+  assert.equal(lab.refresh(), null);
+  assert.deepEqual(h.requests.slice(-2), [[light, B], [light, A]]);
+  console.log('PASS initial and repeated boot, echoed 204, new revision, tag rotation and legacy 200');
+
+  for (const bad of [reply(B, null, 204), reply(null, null, 204), reply(A, null, 304), reply(A, '{'), reply(B, {}),
+                     reply(A, {code: 'SESSION_REQUIRED'}, 401), reply(A, null, 403)]) {
+    const c = harness();
+    c.responses.push(reply(A), bad);
+    await c.lab.loadAsync();
+    const token = c.lab.snapshotToken();
+    assert.throws(() => c.lab.refresh());
+    assert.equal(c.lab.snapshotToken(), token);
+    assert.equal(c.lab.revision(), 7);
+    assert.deepEqual(c.requests, [[light, null], [light, A]]);
+    if (bad.status === 401) assert.equal(c.window.expired, true);
+  }
+  for (const invalid of [null, 'a'.repeat(63), 'g'.repeat(64), A.toUpperCase()]) {
+    const c = harness();
+    c.responses.push(reply(invalid), reply(A, null, 204));
+    assert.ok(await c.lab.loadAsync());
+    assert.throws(() => c.lab.refresh());
+    assert.deepEqual(c.requests, [[light, null], [light, null]]);
+  }
+  const empty = harness();
+  empty.responses.push(reply(A, null, 204));
+  assert.equal(await empty.lab.loadAsync(), null);
+  assert.match(empty.content.textContent, /无法读取/);
+  console.log('PASS denied, malformed, missing, invalid, unsolicited and mismatched responses fail closed');
+
+  const f = harness();
+  f.responses.push(reply(A), reply(B, {...state(7), dualPath: {records: []}}), reply(A));
+  await f.lab.loadAsync();
+  assert.equal(f.lab.refresh(true), null);
+  assert.ok(f.lab.comparison());
+  f.lab.refresh();
+  assert.deepEqual(f.requests, [[light, null], [full, null], [light, null]]);
+  f.responses.push(reply(A, null, 204));
+  assert.throws(() => f.lab.refresh(true));
+  assert.deepEqual(f.requests.at(-1), [full, null]);
+  for (const opts of [{view: 'caseCompare'}, {member: false}, {guest: true}, {admin: true, member: false}]) {
+    const c = harness(opts);
+    c.responses.push(reply(A), reply(B, state(8)));
+    assert.ok(await c.lab.loadAsync());
+    assert.equal(c.lab.refresh().suites[0].id, 'TS-8');
+    const url = opts.view ? full : light;
+    assert.deepEqual(c.requests, [[url, null], [url, null]]);
+  }
+  console.log('PASS full comparison, guest, administrator and non-member reads never send a member tag');
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -18,10 +18,22 @@ const LAB_SHARED = (() => {
  }
  const copy=value=>JSON.parse(JSON.stringify(value));
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
- function request(method,payload,path='/api/workspace'){
+ // A validator belongs only to the exact in-memory response that passed validation.
+ // Never persist it or send it on a write, reload, full comparison or admin read.
+ const memberTags = new WeakMap();
+ const tagHeader = 'X-LAB-Workspace-Tag';
+ const memberLight = path => path === '/api/workspace?projection=light' && !guest &&
+   window.LAB_TEAM?.member && !window.LAB_TEAM.admin && !window.LAB_TEAM.control;
+ function rememberTag(value, path, tag){
+  if(memberLight(path) && typeof tag === 'string' && /^[0-9a-f]{64}$/.test(tag)) memberTags.set(value,tag);
+  return value;
+ }
+ function request(method,payload,path='/api/workspace',previous=null){
   if(guest&&method!=='GET'&&!(named&&path.startsWith('/api/work/')))throw Error('游客账号仅可浏览');
   const xhr=new XMLHttpRequest();
   xhr.open(method,api+path,false);
+  const known = method === 'GET' && memberLight(path) && previous && memberTags.get(previous);
+  if(known)xhr.setRequestHeader(tagHeader,known);
   if(csrf&&method!=='GET')xhr.setRequestHeader('X-LAB-CSRF',csrf);
   if(payload)xhr.setRequestHeader('Content-Type','application/json');
   const reading=method==='GET'||path==='/api/backup'||payload?.action==='preview';
@@ -29,9 +41,14 @@ const LAB_SHARED = (() => {
   let response;
   try{
    xhr.send(payload?JSON.stringify(payload):null);
+   if(xhr.status===204){
+    if(known && xhr.getResponseHeader(tagHeader)===known && !xhr.responseText)return previous;
+    throw Error(unknown);
+   }
    response=JSON.parse(xhr.responseText);
   }catch{throw Object.assign(Error(unknown),{code:reading?'VERIFY_UNAVAILABLE':'SAVE_UNKNOWN'});}
-  return validateResponse(xhr.status,response,payload,path,unknown,reading);
+  const value = validateResponse(xhr.status,response,payload,path,unknown,reading);
+  return rememberTag(value,path,method==='GET' && xhr.getResponseHeader?.(tagHeader));
  }
  function validateResponse(status,response,payload,path,unknown,reading){
   if(status!==200){
@@ -66,7 +83,8 @@ const LAB_SHARED = (() => {
    response=await fetch(api+path,{method:'GET',credentials:'same-origin',cache:'no-store',signal});
    body=await response.json();
   }catch{throw Object.assign(Error(unknown),{code:'VERIFY_UNAVAILABLE'});}
-  return validateResponse(response.status,body,null,path.split('?')[0],unknown,true);
+  const value = validateResponse(response.status,body,null,path.split('?')[0],unknown,true);
+  return rememberTag(value,path,response.headers?.get(tagHeader));
  }
  const workspacePath=()=>named&&(window.labReady?S.view!=='caseCompare':new URL(location.href).searchParams.get('view')!=='caseCompare')?'/api/workspace?projection=light':'/api/workspace';
  async function loadAsync(){
@@ -123,7 +141,7 @@ const LAB_SHARED = (() => {
   }
  }
  function refresh(comparison=false){
-  const next=request('GET',null,comparison?'/api/workspace':workspacePath());
+  const next=request('GET',null,comparison?'/api/workspace':workspacePath(),server);
   if(next.revision===server.revision){server=next;return null;}
   server=next;
   return localCopy();
