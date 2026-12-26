@@ -69,7 +69,7 @@ $files = @('serve_shared.py','shared_store.py','requirements-shared.txt','dist\i
            $launcherFile,'deploy\Caddyfile')
 $catalogFiles = @('config_catalog.py', 'src\config_catalog_seed.json')
 $baselineFiles = @('baseline_governance.py', 'baseline_key.py', 'dual_path_projection.py')
-$optionalFiles = $baselineFiles + @('ai_scope.py','ai_provider.py','ai_service.py','team_state.py','team_gateway.py','team_work.py','team_ai.py','team_login.html','build-support\nav-shell.json', 'super_admin.py')
+$optionalFiles = $baselineFiles + @('ai_scope.py','scene_coach.py','scene_eval.py','ai_provider.py','ai_service.py','team_state.py','team_gateway.py','team_work.py','team_ai.py','team_login.html','build-support\nav-shell.json', 'super_admin.py')
 $opsFiles = @('dist\analysis.html','dist\analysis-guest.html','dist\operations-admin.html') +
     @('__init__.py','access.py','backup.py','engine.py','governance.py','http.py','import_worker.py','kernel.js','presence.py','presence_worker.py','presentation.py','process.py','runtime.py','service.py','store.py','worker.cjs','migrate_workspace.py') |
     ForEach-Object {if ($_ -like 'dist\*') {$_} else {'operations\'+$_}}

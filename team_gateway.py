@@ -42,7 +42,7 @@ IDLE_PATHS = {
     "team/users/list",
 }
 SHARED_EXPORT = {"/api/work/exports/preview", "/api/work/exports/issue"}
-TEMP_OPS = {"scope", "preferences", "preview", "start", "poll", "cancel", "clear"}
+TEMP_OPS = {"scope", "scene-evaluate", "preferences", "preview", "start", "poll", "cancel", "clear"}
 
 
 def personal_enabled(store):

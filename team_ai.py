@@ -17,7 +17,8 @@ from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 
 import ai_provider as api
-from ai_scope import AIError, ScopeIndex, build_scope, compact, digest, require
+from ai_scope import (AIError, ScopeIndex, build_scope, check_scene_stamp, compact,
+                      digest, require, scene_stamp, scene_trial)
 from ai_service import clean_error, token
 from team_state import Problem, event
 
@@ -67,6 +68,7 @@ UNAVAILABLE = "团队模型尚未启用、已暂停或报价已过期。"
 OPS = {
     "preferences",
     "scope",
+    "scene-evaluate",
     "preview",
     "start",
     "poll",
@@ -90,7 +92,7 @@ OPS = {
     "admin/retention",
     "admin/reconcile",
 }
-SHARED_OPS = {"preferences", "scope", "preview", "start", "poll", "cancel", "clear"}
+SHARED_OPS = {"preferences", "scope", "scene-evaluate", "preview", "start", "poll", "cancel", "clear"}
 
 
 def now():
@@ -116,6 +118,7 @@ def selection(data):
     intent = data["intent"]
     require(isinstance(intent, dict))
     fields = {
+        "scenarioSelection": "",
         "history": "",
         "compare": "",
         "heatmap": "pairs scene sameG selected tolerance settings originalIds",
@@ -793,20 +796,20 @@ class TeamAI:
             )
             return amount is not None and not overflow
 
-    def _transport(self, p, cfg, job, check, limit, *, probe=False):
+    def _transport(self, p, cfg, job, check, limit, *, probe=False, scene=False):
         step = 0
 
         def send(provider, key, path, body, progress):
             nonlocal step
             step += 1
-            if bounded_astra(cfg):
+            if bounded_astra(cfg) or (scene and provider == "gpt"):
                 # Validate before disclosing input, and again before paid dispatch.
                 # Count every tool continuation with the same reasoning and tools.
                 with self.lock, closing(self.team.connect()) as db:
                     require(self.healthy, "团队账本或审计异常，已停止发送。", 503)
                     check()
                     self._reserve(db, p, cfg, job, step, limit, probe, body, preview=True)
-                fields = {k: body[k] for k in ("model", "input", "tools", "reasoning") if k in body}
+                fields = {k: body[k] for k in ("model", "input", "tools", "reasoning", "text") if k in body}
                 counts, _ = self.transport(provider, key, "/v1/responses/input_tokens", fields, None)
                 size = counts.get("input_tokens") if isinstance(counts, dict) else None
                 require(integer(size, 1), "无法核实输入长度，已停止推理。", 502)
@@ -1066,7 +1069,7 @@ class TeamAI:
         policy, _, _ = self._active(db)
         intent = selection(data)
         index = ScopeIndex(self.team.store)
-        scope = build_scope(self.team.store, intent, index=index)
+        scope = build_scope(self.team.store, intent, index=index, summary=p["role"] != "admin")
         if intent["entry"] == "heatmap" and not intent.get("selected"):
             # An independent map includes all and only the actual paired members.
             before, after = intent.get("originalIds"), intent["ids"]
@@ -1096,6 +1099,38 @@ class TeamAI:
         else:
             require(not data.get("rangeTicket"), STALE, 409)
         return scope
+
+    def _trial(self, db, p, data):
+        tid = data.get("session")
+        current = latest = None
+        if tid:
+            require(isinstance(tid, str))
+            cached = self.temporary.get(tid)
+            if cached:
+                require(cached["principal"] == self._principal(p) and cached["expires"] > now(),
+                        NOT_FOUND, 404)
+                body, version = cached["body"], cached["version"]
+            else:
+                require(p["role"] != "shared", NOT_FOUND, 404)
+                row = self._thread(db, p, tid)
+                require(row["restore"] == self.team.restore_epoch, NOT_FOUND, 404)
+                body, version = self._open([p["id"], tid], row["sealed"]), row["version"]
+            require(data.get("version") == version and body["intent"]["entry"] == "scenarioSelection",
+                    "会话已更新，请重新核对。", 409)
+            # The workspace may have advanced since a history item was saved.
+            # Require identical evidence. A trial is not a new model call.
+            current = build_scope(self.team.store, data["intent"], summary=p["role"] != "admin")
+            require(self._content_id(current) == body["content"]
+                    and current["scopeId"] == data["scopeId"], STALE, 409)
+            latest = body["turns"][-1]["scene"]["state"]
+        require(not data.get("export") or latest is not None, "请在有效选型对话中导出。", 409)
+        result = scene_trial(self.team.store, data, summary=p["role"] != "admin",
+                             scope=current, latest=latest)
+        if data.get("export"):
+            audit(db, p, "选型摘要导出" if data["export"] == "summary" else "选型清单导出",
+                  data["scopeId"], after=digest(result["scene"]["state"]),
+                  detail="独立试算" if data.get("trial") else "当前目标")
+        return result
 
     def _range_key(self, p, policy, intent, scope):
         return fingerprint([self._principal(p), policy["generation"], intent, scope["scopeId"]])
@@ -1134,9 +1169,15 @@ class TeamAI:
         body = self._open([p["id"], tid], row["sealed"])
         intent = dict(body["intent"], revision=index.revision)
         try:
-            current = build_scope(self.team.store, intent, index=index)
+            current = build_scope(self.team.store, intent, index=index, summary=p["role"] != "admin")
         except (AIError, KeyError, ValueError, TypeError):
             return item
+        if intent["entry"] == "scenarioSelection":
+            before = body["scope"]["material"]["view"]
+            after = current["material"]["view"]
+            if (not p["ai"] or before["summaryOnly"] != after["summaryOnly"]
+                    or before["evidence"] != after["evidence"]):
+                return item
         if current["members"] != body["scope"]["members"]:
             return item
         turns = body["turns"]
@@ -1160,7 +1201,7 @@ class TeamAI:
             reason=reason,
             entry=intent["entry"],
             title=body["title"],
-            count=len(intent["ids"]),
+            count=current["material"]["view"].get("count", len(intent["ids"])),
             rounds=len(turns),
             target=body["target"],
             generation=body["generation"],
@@ -1307,7 +1348,7 @@ class TeamAI:
         version, tid = data["version"], data.get("session")
         require(integer(version) and (tid is None or isinstance(tid, str)))
         intent = selection(data)
-        scope = build_scope(self.team.store, intent)
+        scope = build_scope(self.team.store, intent, summary=p["role"] != "admin")
         require(data["scopeId"] == scope["scopeId"], "材料已变化，请重新核对。", 409)
         if intent["entry"] == "heatmap" and not intent.get("selected"):
             require(not scope["material"]["view"]["unpaired"], STALE, 409)
@@ -1403,6 +1444,7 @@ class TeamAI:
             404,
         )
         with closing(self.team.store.connect()) as business:
+            check_scene_stamp(business, job.get("sceneStamp"))
             revision = business.execute("SELECT revision FROM workspace_meta WHERE singleton=1").fetchone()[0]
         require(
             job["generation"] == self._policy(db)["generation"]
@@ -1460,6 +1502,7 @@ class TeamAI:
                     "partial": "",
                     "generation": payload["generation"],
                     "revision": ctx["scope"]["revision"],
+                    "sceneStamp": scene_stamp(ctx["scope"]["material"]),
                     "expires": now() + 1800,
                     "validUntil": ctx["cfg"]["price"]["validUntil"],
                     "source": payload.get("session"),
@@ -1529,7 +1572,8 @@ class TeamAI:
                 payload.get("target"),
                 check=check,
                 emit=progress,
-                transport=self._transport(p, cfg, job["id"], check, ctx["cost"]["turnMicros"]),
+                transport=self._transport(p, cfg, job["id"], check, ctx["cost"]["turnMicros"],
+                                          scene=job["sceneStamp"] is not None),
             )
             with self.lock:
                 check()
@@ -1651,7 +1695,7 @@ class TeamAI:
                     "当前身份不可用。",
                     403,
                 )
-                if op in ("scope", "preview", "start", "poll") or p["role"] == "shared":
+                if op in ("scope", "scene-evaluate", "preview", "start", "poll") or p["role"] == "shared":
                     require(p["ai"], "当前身份未开通 AI。", 403)
             # Never open a network connection while holding the command lock.
             with self.team.transaction() as db:
@@ -1667,6 +1711,8 @@ class TeamAI:
                     return self._usage(db, p, data, False)
                 elif op == "scope":
                     return self._scope(db, p, data)
+                elif op == "scene-evaluate":
+                    return self._trial(db, p, data)
                 elif op == "preview":
                     return self._preview(db, p, data)
                 elif op in ("poll", "cancel", "clear"):

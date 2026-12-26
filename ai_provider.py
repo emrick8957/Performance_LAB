@@ -239,12 +239,19 @@ def run_model(
 ):
     probe = material is None
     provider = cfg["provider"]
+    coach = None
     tools = ([PROBE] if probe else TOOLS) if cfg["tools"] else []
     if not probe and not material["view"].get("pairs"):
         tools = [t for t in tools if t["name"] not in ("lab_pairs", "lab_heatmap")]
     if probe:
         question = "调用 lab_probe 一次，value 填 7，收到结果后只回复数字结果。" if tools else "只回复 OK。"
         messages = []
+    elif material.get("entry") == "scenarioSelection":
+        from scene_coach import SceneTurn
+
+        coach = SceneTurn(material, history)
+        tools = coach.tools() if cfg["tools"] else []
+        messages = coach.messages(history, bool(tools))
     else:
         messages = [
             dict(role="system", content=SYSTEM),
@@ -258,14 +265,19 @@ def run_model(
     path = "/v1/responses" if provider == "gpt" else "/v1/chat/completions"
     ids, charts, used, parts = set(), [], [], []
     receipts = evidence if evidence is not None else []
+    # Consume the original stream and preserve its cancellation/receipt semantics.
+    # A scene response contains unvalidated JSON, never a displayable partial answer.
+    progress = (lambda _chunk: emit("")) if coach and emit else emit
     for _ in range(2 if probe else 10):
         body = payload(cfg, messages, tools, bool(emit))
+        if coach and provider == "gpt":
+            body["text"] = {"format": {"type": "json_object"}}
         require(len(compact(body).encode()) <= 650000, "当前对话已过长，请新开对话或缩小范围。")
         check()
         start = time.monotonic()
         receipt = dict(inputDigest=digest(body), status="submitted")
         receipts.append(receipt)
-        doc, rid = transport(provider, cfg["key"], path, body, emit)
+        doc, rid = transport(provider, cfg["key"], path, body, progress)
         model = doc.get("model", "")
         usage = doc.get("usage") or {}
         receipt.update(
@@ -283,25 +295,35 @@ def run_model(
             502,
         )
         answer, calls, continuation = unpack(provider, doc)
-        if answer:
+        if answer and not coach:
             parts.append(answer)
         if not calls:
             require(answer.strip(), "模型没有返回正文。", 502)
             require(
                 not probe or not tools or used and "7" in answer, "未完成工具回交。可明确选择仅直读后重试。"
             )
+            if coach:
+                answer, scene = coach.finish(answer, question, charts)
+                check()
+                return dict(answer=answer, scene=scene, charts=charts, tools=used, receipts=receipts)
             return dict(answer="\n\n".join(parts), charts=charts, tools=used, receipts=receipts)
         require(tools and len(calls) + len(ids) <= 48, "工具请求未授权或次数过多。")
         messages.extend(continuation)
         for call_id, name, arguments in calls:
-            if cfg.get("team"):
+            if cfg.get("team") or coach:
                 check()
             require(isinstance(call_id, str) and call_id and call_id not in ids, "重复的工具调用。")
             ids.add(call_id)
-            args = json.loads(arguments)
+            try:
+                args = json.loads(arguments)
+            except (TypeError, ValueError, RecursionError):
+                raise AIError("模型工具参数不完整，未继续发送。", 502) from None
             if probe:
                 require(name == "lab_probe" and args == {"value": 7}, "工具测试不通过。")
                 result = {"result": 7}
+            elif coach:
+                require(name in {t["name"] for t in tools}, "当前范围无此工具。")
+                result = coach.invoke(name, args, charts)
             else:
                 require(name in {t["name"] for t in tools}, "当前范围无此工具。")
                 try:

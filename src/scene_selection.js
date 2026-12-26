@@ -128,6 +128,9 @@ const scenarioSelection = (() => {
       publicEntry = LAB_SHARED.publicEntry,
       canPublishLimits = LAB_SHARED.mode === 'local';
     const fixed = sceneBaselineRows();
+    const aiEntry = window.labAI?.sceneEnabled
+      ? '<button type="button" data-act="sceneAI" class="plain sceneAiButton">✦ AI 辅助选型</button>'
+      : '';
     const byAdviceRef = new Map(fixed.filter((r) => r.adviceRef).map((r) => [r.adviceRef, r]));
     // Assign opaque labels once per visible data set so filtering by G cannot renumber imports.
     const importLabels = new Map();
@@ -164,6 +167,11 @@ const scenarioSelection = (() => {
       const jump = $('content').querySelector('button');
       if (summaryOnly) jump.remove();
       else jump.onclick = () => go('history');
+      if (aiEntry) {
+        const empty = $('content').querySelector('.empty');
+        empty.insertAdjacentHTML('beforeend', aiEntry);
+        empty.querySelector('[data-act="sceneAI"]').onclick = () => window.labAI.openScene();
+      }
       return;
     }
     let published, advice;
@@ -3244,12 +3252,12 @@ const scenarioSelection = (() => {
         'title="导出筛选范围内的场景、负载、测试数据和建议配置，包含折叠行。' +
           (summaryOnly ? '' : '请从场景详情导出核对依据。') + '"'
       );
-      $('boardtools').innerHTML = summaryOnly
+      $('boardtools').innerHTML = aiEntry + (summaryOnly
         ? exportButton
         : btn('help', ico('book') + '推荐规则', 'plain') +
           btn('taxonomy', ico('layers') + '场景定义', 'plain') +
           exportButton +
-          btn('addScene', ico('plus', 17) + '新增业务场景', 'primary');
+          btn('addScene', ico('plus', 17) + '新增业务场景', 'primary'));
       drawBoard();
     }
     const capLimit = (p, g) => `${p[g + 'F']} s / ${p[g + 'P']} ms`;
@@ -4183,6 +4191,7 @@ const scenarioSelection = (() => {
         '</span><h2 id="scTitle">' +
         esc(d.name) +
         '</h2></div><div class="cluster">' +
+        aiEntry +
         (d.custom ? btn('manageTask', ico('pen', 14) + '编辑场景', 'plain', d.id) : '') +
         btn('deskReset', ico('reset', 14) + '默认负载', 'flat') +
         btn('deskClose', ico('close', 20), 'bare', '', 'aria-label="关闭本行"') +
@@ -5846,6 +5855,32 @@ const scenarioSelection = (() => {
       book.collapsed.clear();
       drawRows();
     }
+
+    // Page conditions are an optional editable draft. Opening never sends them to the provider.
+    if (aiEntry) root.addEventListener('click', (event) => {
+      if (!event.target.closest('[data-act="sceneAI"]')) return;
+      event.stopImmediatePropagation();
+      if (!isLive() || !lcFresh() || !freshLimits()) return;
+      const detail = !summaryOnly && !$('work').hidden;
+      const s = detail ? st() : book.policy;
+      const ask = detail ? mode === 'ask' : boardAsk();
+      const goal = detail ? (ask ? s.goal : s.chartGoal) : bookGoal();
+      const context = [];
+      if (detail && !validate(s)) {
+        context.push(currentScene.name, '输入 ' + s.i + ' Token、输出 ' + s.o + ' Token',
+          '公共前缀 ' + number(s.p * 100, 3) + '%');
+        if (ask) context.push(s.byUsers ? '在线 ' + s.people + ' 人，假设 ' + s.share + '% 同时请求' : s.c + ' 并发');
+      }
+      if (ask) {
+        if (s.model && s.model !== '*') context.push('模型 ' + s.model);
+        if (s.budget && s.budget !== '*') context.push('上限 ' + s.budget + ' 卡');
+      } else if (configs[s.conf]) context.push(configName(configs[s.conf]));
+      if (goal === 'fast' || goal === 'bulk') context.push('首字 P90 ≤ ' + s[goal + 'F'] + ' 秒，逐 Token P90 ≤ ' + s[goal + 'P'] + ' 毫秒');
+      const draft = context.length ? '请按页面条件试算' + (ask ? '可选配置' : '业务覆盖') + '。' +
+        context.join('，') + '。这些是试算条件，实际需求还需核实。' : '';
+      if (detail) closeScene();
+      window.labAI.openScene(draft);
+    }, true);
 
     // Only the table is interactive in summary mode. Do not bind any detail or edit handlers.
     if (summaryOnly) {

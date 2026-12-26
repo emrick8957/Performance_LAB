@@ -127,13 +127,13 @@ class Harness:
         )
         page.goto("https://isolated.invalid/")
         page.expose_function("routeAI", lambda path, data: self.operation(p, path, data))
-        for name in ("styles.css", "ai_analysis.css", "team_ai.css"):
+        for name in ("styles.css", "ai_analysis.css", "scene_ai.css", "team_ai.css"):
             page.add_style_tag(path=SRC / name)
         page.add_script_tag(
             content=f"window.LAB_TEAM={json.dumps(p)};window.fixture={json.dumps(self.fixture)};"
         )
         page.add_script_tag(content=SETUP)
-        for name in ("team_ai.js", "vendor/katex.min.js", "ai_markup.js", "ai_analysis.js"):
+        for name in ("team_ai.js", "vendor/katex.min.js", "ai_markup.js", "scene_ai.js", "ai_analysis.js"):
             page.add_script_tag(path=SRC / name)
         page.evaluate("render()")
         assert not self.errors, self.errors
@@ -768,6 +768,55 @@ def bundled(h):
             expect(person.locator(".tai-history")).to_have_count(0)
         person.close()
     print("PASS bundled LAB menus, all 4 roles, shared lab, actual 4 business scopes and 390px history")
+
+    # Load the same bundled entry through each authenticated gateway. Only the
+    # model transport is synthetic, including tool round-trips and receipts.
+    from test_v130_service import SceneWire, REPO
+
+    wire = SceneWire()
+    wire.state = REPO
+    h.service.transport = wire
+    try:
+        for who in (actor("member:scene"), actor("member:eng2", "engineer"),
+                    actor("admin:qa", "admin"), actor("shared:lab", "shared"),
+                    actor("member:visitor", "visitor", ai=False), actor("member:off", ai=False)):
+            person = bench(who, "scenarioSelection")
+            entry = person.locator('[data-act="sceneAI"]:visible')
+            if not who["ai"]:
+                expect(entry).to_have_count(0)
+                person.close()
+                continue
+            entry.first.click()
+            expect(person.locator(".sai-welcome")).to_be_visible()
+            ai(person, "scene-start:3")
+            person.locator("#ai-question").fill("请核对全仓分析")
+            ai(person, "send")
+            expect(person.locator("#ai-body .sai-trace")).to_have_count(1)
+            person.locator('#ai-body [data-ai="scene-detail:0"]').click()
+            expect(person.locator('#ai-dialog [data-ai="scene-plan"]')).to_have_count(int(who["admin"]))
+            expect(person.locator('#ai-dialog [data-ai="scene-summary"]')).to_be_visible()
+            if not who["admin"]:
+                assert "example" not in json.dumps(wire.prompts[-1])
+                assert not person.locator('#ai-dialog [data-ai^="ref:"]').count()
+                with person.expect_download() as downloaded:
+                    ai(person, "scene-summary")
+                summary = downloaded.value.path().read_text(encoding="utf-8-sig")
+                assert "example" not in summary and "R01" not in summary
+                assert summary.split("下一步")[-1].strip() and "全仓代码分析" in summary
+            ai(person, "close")
+            ai(person, "hide")
+            if who["role"] == "analyst":
+                person.locator('.side [data-team-action="history"]').click()
+                click(person, "read:0")
+                expect(person.locator("#ai-body .sai-trace")).to_have_count(1)
+                person.locator("#ai-question").fill("接上轮，继续核对")
+                ai(person, "send")
+                expect(person.locator("#ai-body .sai-trace")).to_have_count(2)
+                assert "请核对全仓分析" in json.dumps(wire.prompts[-1], ensure_ascii=False)
+            person.close()
+    finally:
+        h.service.transport = h.protocol
+    print("PASS bundled scene assistant, authorized scopes, role-specific exports and saved continuation")
 
 
 def main():

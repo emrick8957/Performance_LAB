@@ -22,7 +22,7 @@ SOURCE_FILES = {
     'src/baseline_key.js', 'src/baseline_governance.js', 'src/dual_path_compare.js',
     'src/team_ui.js', 'src/team_ui.css', 'src/team_ai.js', 'src/team_ai.css', 'src/team_work.js', 'src/team_work.css',
     'src/vendor/katex.min.js', 'src/vendor/katex.LICENSE', 'src/ai_markup.js',
-    'src/guest.js', 'src/bootstrap.js', 'src/ai_analysis.js', 'src/ai_analysis.css',
+    'src/guest.js', 'src/bootstrap.js', 'src/scene_ai.js', 'src/ai_analysis.js', 'src/ai_analysis.css', 'src/scene_ai.css',
     'src/styles.css', 'src/module_header.css', 'src/core.js', 'src/pd_topology.js', 'src/workflow.js', 'src/draft_updates.js', 'src/model_baseline.js',
     'src/config_catalog.js', 'src/config_catalog_seed.json', 'src/scan.js', 'src/lifecycle.js', 'src/ui104.js', 'src/revision105.js',
     'src/max106_helpers.js', 'src/max106.js', 'src/release107.js', 'src/token_filters.js', 'src/table108.js', 'src/shared.js', 'src/workload_catalog.js', 'src/workload_management.js', 'src/fixed_pressure.js', 'src/prefix_ratio.js',
@@ -60,14 +60,14 @@ def navigation(catalog, role, view=None, normal_url="index.html"):
     if not crumb:
         raise ValueError(f"Unknown initial view: {view}")
     brand, actions = (ROOT / "src/navigation_shell.html").read_text(encoding="utf8").splitlines()
-    footer = '<strong>V1.2.11</strong>'
+    footer = '<strong>V1.3.0</strong>'
     if admin:
         brand = '<div class="brand"><div class="mark">A</div><div><b>Performance LAB Admin</b><small>本地数据治理</small></div></div>'
         shared = role == "admin"
         hint = "仅本机回环入口" if shared else "仅本地前端隔离，未实现身份认证"
         title = "本机管理员控制台" if shared else "本地管理员入口（未鉴权）"
         link = f'<a class="entry107" href="{escape(normal_url)}">'
-        footer = f'V1.2.11 · 管理员控制台<br>{hint}<br>{link}返回正常工作台 ↗</a>'
+        footer = f'V1.3.0 · 管理员控制台<br>{hint}<br>{link}返回正常工作台 ↗</a>'
         actions = f'<span>{title}</span>{link}正常工作台 ↗</a>'
     elif role == "public":
         actions = ""

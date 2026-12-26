@@ -29,7 +29,7 @@ function load(repo) {
   const run = (src, filename = 'qa') => vm.runInContext(src, context, {filename});
   // Load the unedited projections and all of their version wrappers in product order.
   for (const [, name] of read('index.template.html').matchAll(/@@INCLUDE:src\/([\w_]+\.js)@@/g)) {
-    if (name === 'bootstrap.js' || name === 'ai_analysis.js') continue;
+    if (name === 'bootstrap.js' || name === 'ai_analysis.js' || name === 'scene_ai.js') continue;
     run(read(name), name);
   }
   return run(`({

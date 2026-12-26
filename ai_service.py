@@ -12,7 +12,7 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 
 import ai_provider as api
-from ai_scope import AIError, build_scope, compact, digest, require
+from ai_scope import AIError, build_scope, check_scene_stamp, compact, digest, require, scene_stamp, scene_trial
 
 
 # Keep ABI settings local. Another reader can register a different DATA_BLOB
@@ -239,8 +239,9 @@ class Service:
                 self.commit(actor, p, {**p["bindings"], provider: cfg}, provider)
             return dict(prefs=self.public(p), receipts=evidence["receipts"])
 
-    def revision(self):
+    def revision(self, stamp=None):
         with closing(self.store.connect()) as conn:
+            check_scene_stamp(conn, stamp)
             return conn.execute("SELECT revision FROM workspace_meta WHERE singleton=1").fetchone()[0]
 
     def start(self, actor, data, authorized):
@@ -295,6 +296,7 @@ class Service:
                 session=session,
                 version=prefs["generation"],
                 rev=scope["revision"],
+                sceneStamp=scene_stamp(scope["material"]),
                 status="running",
                 partial="",
                 expires=time.time() + 1800,
@@ -308,7 +310,7 @@ class Service:
                 and authorized()
                 and time.time() < job["expires"]
                 and self.account(actor)["generation"] == job["version"]
-                and self.revision() == job["rev"],
+                and self.revision(job["sceneStamp"]) == job["rev"],
                 "请求已停止，或身份、选区、模型已变更。",
                 409,
             )
@@ -335,12 +337,16 @@ class Service:
                 with self.lock:
                     check()
                     if not once:
+                        turn = dict(question=q, answer=result["answer"])
+                        if "scene" in result:
+                            turn["scene"] = result["scene"]
+                            result["version"] = len(prior) + 1
                         self.sessions[session] = dict(
                             actor=actor,
                             lastJob=job_id,
                             signature=signature,
                             expires=time.time() + 3600,
-                            turns=prior + [dict(question=q, answer=result["answer"])],
+                            turns=prior + [turn],
                         )
                     job.update(
                         status="done",
@@ -407,7 +413,7 @@ class Service:
                     return {"ok": True}
                 require(
                     not j["cancel"].is_set()
-                    and j["rev"] == self.revision()
+                    and j["rev"] == self.revision(j.get("sceneStamp"))
                     and j["version"] == self.account(actor)["generation"],
                     "任务已失效，请检查数据及模型配置。",
                     409,
@@ -417,6 +423,25 @@ class Service:
             return self.config(actor, op, data, authorized)
         if op == "scope":
             return build_scope(self.store, data["intent"])
+        if op == "scene-evaluate":
+            with self.lock:
+                require(authorized(), "登录已失效。", 403)
+                latest = None
+                if data.get("session"):
+                    session = self.sessions.get(data["session"])
+                    require(session and session["turns"] and session["actor"] == actor and session["signature"] == digest(
+                        [actor, data["scopeId"], self.account(actor)["generation"], None]
+                    ) and len(session["turns"]) == data.get("version"), "会话已更新，请核对后重试。", 409)
+                    latest = session["turns"][-1]["scene"]["state"]
+                require(not data.get("export") or latest is not None, "请在有效选型对话中导出。", 409)
+                result = scene_trial(self.store, data, latest=latest)
+                if data.get("export"):
+                    self.dir.mkdir(mode=0o700, exist_ok=True)
+                    with (self.dir / "usage.jsonl").open("a", encoding="utf8") as log:
+                        log.write(compact(dict(actor=actor, time=int(time.time()), scopeId=data["scopeId"],
+                                               export=data["export"], trial=data.get("trial", False),
+                                               condition=digest(result["scene"]["state"]))) + "\n")
+                return result
         if op == "start":
             return self.start(actor, data, authorized)
         raise AIError("未知操作。", 404)

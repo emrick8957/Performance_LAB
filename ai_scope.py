@@ -1,10 +1,11 @@
-"""Read-only material for the three AI entry points. Never trust client metrics."""
+"""Read-only material for LAB AI. Never trust client metrics or client scope."""
 
 import hashlib
 import json
 import math
 import statistics
 from collections import defaultdict
+from contextlib import closing
 
 from dual_path_projection import projection
 from shared_store import config_fingerprint
@@ -366,9 +367,150 @@ class ScopeIndex:
         )
 
 
-def build_scope(store, intent, *, index=None):
+class _SceneMaterial(dict):
+    """Private evaluator inputs never enter JSON, history, tools or the browser."""
+
+
+def scene_stamp(material):
+    if material.get("entry") == "scenarioSelection":
+        return material["view"]["publication"]
+
+
+def check_scene_stamp(connection, stamp):
+    # Independent publication streams do not increment workspace_meta.revision.
+    if stamp is not None:
+        live = connection.execute(
+            "SELECT COALESCE((SELECT version_id FROM scene_limit_versions ORDER BY revision DESC LIMIT 1),'default'),"
+            "COALESCE((SELECT version_id FROM scene_advice_versions ORDER BY revision DESC LIMIT 1),'default')"
+        ).fetchone()
+        require(digest(list(live)) == stamp, "选型门限或并发建议已更新，请新建对话重新核对。", 409)
+
+
+def _eligible(item, run):
+    load = item.get("load", {})
+    if (item["kind"] != "fixed" or item.get("issues") or not run.get("valid")
+            or run.get("prefixConflict") or load.get("phase", {}).get("value") != "完整PD"
+            or any(cell["status"] in ("conflict", "invalid") for cell in load.values())):
+        return False
+    # Raw metrics are optional. A conflicting observation cannot be silently
+    # replaced with its planned value, or support a different concurrency.
+    values = run.get("values") or {}
+    for name, field in (("data_num", "total_req"), ("concurrency", "max_concurrency")):
+        observed = values.get(field)
+        if observed not in (None, "") and number(observed) != number(load[name]["value"]):
+            return False
+    return True
+
+
+def _scene_scope(store, index, summary):
+    import scene_eval
+
+    active, runs, rev = index.active, index.runs, index.revision
+    ids = sorted(k for k, item in active.items() if k in runs and _eligible(item, runs[k]))
+    refs = {k: f"R{i + 1:02d}" for i, k in enumerate(ids)}
+    labels = batch_labels(index.state.get("imports", []), runs, refs)
+    rows = [make_record(refs[k], active[k], runs[k], labels[k]) for k in ids]
+    links = [
+        dict(id=refs[k], run=k, release=active[k]["releaseId"], digest=digest(runs[k])) for k in ids
+    ]
+    with closing(store.connect()) as conn:
+        conn.execute("BEGIN")
+        current = conn.execute("SELECT revision FROM workspace_meta WHERE singleton=1").fetchone()[0]
+        require(current == rev, "工作区已变化，请刷新后重试。", 409)
+        cfg = scene_eval.settings(index.state, store._scene_limits(conn, False),
+                                  store._scene_advice(conn, False), refs)
+    visible = {k: cfg[k] for k in ("limits", "templates", "limitRevision", "adviceRevision")}
+    view = dict(kind="scenarioSelection", summaryOnly=summary, count=len(rows),
+                publication=digest([cfg["limitVersionId"], cfg["adviceVersionId"]]),
+                excluded=len(active) - len(rows), evidence=digest([links, rows]), protocol=1)
+    # The local population is complete even when it exceeds a provider request.
+    # scene_coach pages and bounds *external* evidence separately.
+    material = _SceneMaterial(
+        entry="scenarioSelection", view=view, sceneSettings=visible if summary else cfg,
+        fields={} if summary else {k: v[1] for k, v in METRICS.items()},
+        records=[] if summary else rows,
+        notes="仅当前有效的完整 PD 固定负载原始发布。初筛不代表联合达标、稳定承载或正式验收。",
+    )
+    if summary:
+        material.private = rows, cfg
+    return dict(material=material, members=[] if summary else links, revision=rev,
+                scopeId=digest(["scene-v1", rev, view, cfg]))
+
+
+def evaluate_scene(material, state):
+    import scene_eval
+
+    if not material["view"].get("summaryOnly"):
+        return scene_eval.evaluate(state, material["records"], material["sceneSettings"])
+    require(not state.get("config"), "当前身份不支持按实测编号核查。", 403)
+    rows, cfg = material.private
+    computed = scene_eval.evaluate(state, rows, cfg)
+    # Positive allow-list. Never copy record-level explanations, configurations,
+    # citations, advice references, measured numbers, or per-run tests.
+    public = []
+    for item in computed["rows"]:
+        passed = item.get("passed")
+        verdict = "通过初筛" if passed is True else "未通过初筛" if passed is False else "待核对"
+        public.append(dict(scene=item["scene"], name=item["name"], target=item["target"],
+                           branch=item.get("branch", ""), verdict=verdict, passed=passed,
+                           reason="当前身份仅展示初筛汇总。", config="", refs=[]))
+    # The evaluator's summary contains only requested targets, derived counts
+    # and verdicts. Rebuild non-evidence caveats from the same user inputs.
+    gaps = []
+    if not public:
+        gaps = computed["gaps"]
+    else:
+        if state.get("once") and state.get("goal", "unknown") == "unknown":
+            gaps.append("只测一次仍需确定要验证目标档，还是与原配置对照。")
+        if len(state.get("scenes", [])) > 1 and state.get("mode") != "separate":
+            gaps.append("逐项初筛不能证明同时承载。")
+        if any(r["passed"] is None for r in public):
+            gaps.append("待核对的项目需要补充条件或由有权限的成员核对实测。")
+    return dict(summary=computed["summary"], rows=public, plan=[], gaps=gaps,
+                assumptions=computed["assumptions"])
+
+
+def scene_trial(store, data, *, summary=False, scope=None, latest=None):
+    from scene_coach import normalize_state
+
+    require(isinstance(data, dict) and set(data) <= {"intent", "scopeId", "state", "session",
+                                                     "version", "export", "trial"})
+    intent = data["intent"]
+    require(isinstance(intent, dict) and intent.get("entry") == "scenarioSelection")
+    require(data.get("export") in (None, "plan", "summary"))
+    require(type(data.get("trial", False)) is bool)
+    require(not summary or data.get("export") != "plan", "当前身份只能导出选型摘要。", 403)
+    scope = scope or build_scope(store, intent, summary=summary)
+    require(data["scopeId"] == scope["scopeId"], "选型依据已更新，请重新核对。", 409)
+    state = normalize_state(data["state"])
+    if data.get("export") and not data.get("trial"):
+        require(latest is not None and state == latest, "导出条件与最新目标不一致，请重新试算。", 409)
+    result = evaluate_scene(scope["material"], state)
+    if data.get("export"):
+        require(result["rows"] and (data["export"] != "plan" or result["plan"]), "暂无可导出的选型结论。")
+    with closing(store.connect()) as conn:
+        conn.execute("BEGIN")
+        check_scene_stamp(conn, scene_stamp(scope["material"]))
+        current = conn.execute("SELECT revision FROM workspace_meta WHERE singleton=1").fetchone()[0]
+        require(current == scope["revision"], "实测材料已变化，请重新核对。", 409)
+    return dict(scopeId=scope["scopeId"], scene=dict(state=state, result=result, suggestions=[]))
+
+
+def build_scope(store, intent, *, index=None, summary=False):
     require(isinstance(intent, dict))
     entry = intent.get("entry")
+    if entry == "scenarioSelection":
+        require(set(intent) == {"entry", "revision", "ids", "releases"}
+                and intent["ids"] == [] and intent["releases"] == [],
+                "场景材料只允许由工作台按当前权限选取。")
+        index = index or ScopeIndex(store)
+        require(type(intent["revision"]) is int and intent["revision"] == index.revision,
+                "工作区已变化，请刷新页面重新确认。", 409)
+        if not hasattr(index, "scene_scopes"):
+            index.scene_scopes = {}
+        if summary not in index.scene_scopes:
+            index.scene_scopes[summary] = _scene_scope(store, index, summary)
+        return index.scene_scopes[summary]
     require(entry in ("history", "compare", "heatmap", "performanceAnalysis"))
     ids = intent.get("ids")
     require(

@@ -1,0 +1,51 @@
+/* The scenario table lives in Shadow DOM. Its AI companion shares the native LAB drawer. */
+#lab-ai .sai-welcome h3 {font-size:18px;margin:2px 0 6px}
+#lab-ai .sai-welcome p {font-size:13px;color:var(--mut);margin:0 0 13px}
+#lab-ai .sai-start {display:block;width:100%;text-align:left;padding:11px 14px;border:1px solid var(--stroke);background:#fff;margin:8px 0;border-radius:9px;color:#153f55;font-size:14px;white-space:normal}
+#lab-ai .sai-start small {display:block;font-weight:400;font-size:13px;line-height:1.6;margin-top:3px}
+#lab-ai .sai-start[data-ai="scene-start:0"], #lab-ai .sai-start:hover {background:#eefaf9;border-color:#96d5d4;color:#066b74}
+#lab-ai .sai-page {color:#086e7f;background:#f6fafc}
+#lab-ai .sai-options {display:flex;gap:6px;flex-wrap:wrap;margin:7px 0}
+#lab-ai .sai-options button {white-space:normal;text-align:left;overflow-wrap:anywhere}
+#lab-ai .sai-options .ai-config {font-weight:500;font-size:13px;padding:6px 9px}
+#lab-ai .sai-trace {border-top:1px dashed var(--stroke);margin-top:10px;padding-top:4px}
+#lab-ai .sai-trace details {margin:6px 0}
+.sai-meta {font-size:12px;color:#55758b;margin-bottom:8px}
+.sai-results {font-size:13px;line-height:1.6;overflow-wrap:anywhere;color:#24475b}
+.sai-results h3,#sai-form h3 {font-size:14px;margin:13px 0 7px;color:#15394e}
+.sai-results p {margin:4px 0;color:#506f82}
+#lab-ai .sai-welcome .sai-guide,.sai-results .sai-guide {background:#edf8f8;color:#15616f;padding:7px 10px;border-radius:6px}
+#ai-dialog .sai-results details {margin:6px 0;padding:6px 9px}
+#ai-dialog .sai-results .sai-unknown,.sai-brief .sai-unknown {background:#fff7e8}
+#ai-dialog .sai-results .sai-unknown summary,.sai-brief .sai-unknown summary {color:#835114}
+.sai-brief .sai-unknown {border-radius:6px;padding:3px 7px;margin-top:5px}
+.sai-results :is(ol,ul),#lab-ai .sai-trace ul {margin:6px 0;padding-left:20px}
+.sai-results li {margin:5px 0}
+.sai-results dl {display:grid;grid-template-columns:minmax(120px,34%) 1fr;gap:5px 12px;margin:8px 0 12px}
+.sai-results dt {color:#5c788c}
+.sai-results dd {margin:0}
+.sai-status {font-size:12px;color:#805713;background:#fff2d9;border-radius:5px;padding:1px 6px}
+.sai-status.ok {color:#086554;background:#e2f6ee}
+.sai-status.miss {color:#a14035;background:#ffede8}
+.sai-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(286px,100%),1fr));gap:9px}
+.sai-item {padding:10px 12px;border:1px solid #dae7eb;background:#fbfdfd;border-radius:8px}
+.sai-brief {padding:14px 16px;border:1px solid #bbdfe3;background:#fff;border-radius:10px;margin-bottom:16px;color:#105768;font-size:15px}
+.sai-brief .ai-row button {font-size:12px;color:#03697b;border-color:#c6e4e6}
+.sai-brief .ai-ref {background:#e7f6f6;color:#086573;border:0;padding:2px 5px;border-radius:4px;font-size:12px}
+.sai-brief summary {cursor:pointer;color:#1e6577;padding:3px 0}
+.sai-brief-content {margin-top:10px;max-height:53vh;overflow:auto;scrollbar-width:thin}
+.sai-collapsed .sai-brief-content {display:none}
+@media (max-width:1150px) {
+  .sai-brief {display:none}
+}
+#sai-form .sai-choice {display:inline-flex;align-items:center;gap:4px;font-size:13px;margin:2px 9px 2px 0}
+.sai-inputs {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:8px}
+.sai-inputs label {font-size:12px;color:#4d7183}
+#ai-dialog .sai-inputs :is(input,select) {width:100%;min-width:0;margin:3px 0;border-radius:6px;border:1px solid #c4d9de;padding:7px;font-size:13px;font-family:inherit;background:white;color:#173f56}
+#ai-dialog #sai-form [hidden] {display:none}
+#ai-dialog .sai-feedback {color:#825216;font-size:13px}
+#ai-dialog .sai-feedback:not(:empty) {padding:8px;background:#fff6e4;border-radius:6px;margin-top:10px}
+@media (max-height:640px) {
+  #lab-ai:has(.sai-welcome,.sai-trace,.ai-wait) .ai-title {padding:5px 10px}
+  #lab-ai:has(.sai-welcome,.sai-trace,.ai-wait) .ai-compose {max-height:38dvh;overflow:auto;padding:5px 10px}
+}

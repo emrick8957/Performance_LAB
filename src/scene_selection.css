@@ -1581,6 +1581,15 @@ select.compact {
   --tint: #f5f8fb;
   --shade: #0c6979;
 }
+#workspace button.sceneAiButton {
+  color: #006c79;
+  border-color: #a5d8d9;
+  background: #e9f8f7;
+  font-weight: 600;
+}
+#workspace button.sceneAiButton:hover {
+  background: #d5f2ef;
+}
 #content .pagehead > .cluster .tag {
   font-weight: 400;
   border: 1px solid #cce7e9;

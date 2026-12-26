@@ -31,6 +31,10 @@ body.ai-split{--ai-width:clamp(440px,35vw,660px);padding-right:var(--ai-width)}
 :is(.ai-content,#ai-live) .ai-equation{display:block;margin:8px 0;padding:7px 0;font-size:1.14em}
 :is(.ai-content,#ai-live) .ai-equation math{width:max-content;margin-inline:auto}
 @media(max-width:435px){#ai-body pre{padding:10px 8px}#ai-body pre>code{font-size:clamp(11px,3vw,13px)}}
+#lab-ai .ai-wait{padding:11px 14px;border-left:3px solid #259da9;border-radius:8px;background:#ecf7f7;color:#0e6474;line-height:1.7}
+#lab-ai .ai-wait::before{content:"";display:inline-block;width:9px;height:9px;margin:0 6px 1px 0;background:#b1dedb;border-radius:50%}
+#lab-ai .ai-wait [data-ai-elapsed]{margin-left:8px;font-variant-numeric:tabular-nums}
+#lab-ai .ai-wait div{color:#527491;font-size:13px}
 #lab-ai details,#ai-dialog details{padding:8px 10px;background:#f6f9fb;border-radius:7px;margin:12px 0;font-size:12px}
 #lab-ai summary,#ai-dialog summary{color:#356078;cursor:pointer}
 #lab-ai .ai-send-details{margin:6px 0 0;padding:5px 8px}

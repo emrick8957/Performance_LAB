@@ -7,7 +7,9 @@ window.labAI = (() => {
     ['engineer','analyst','admin'].includes(team.role)) : !LAB_SHARED.publicEntry);
   if (!enabled) return {enabled};
   const connected = !!team || LAB_SHARED.mode === 'local';
-  const query = new Set(), names = {history:'基线查询', compare:'基线对比', heatmap:'基线热力图', performanceAnalysis:'性能分析'};
+  const sceneEnabled=connected&&(!team||team.ai);
+  const query = new Set(), names = {history:'基线查询', compare:'基线对比', heatmap:'基线热力图', performanceAnalysis:'性能分析',
+    ...(sceneEnabled?{scenarioSelection:'AI 辅助选型'}:{})};
   const brands = {gpt:'GPT', kimi:'Kimi'};
   const $ = selector => document.querySelector(selector);
   const text = v => esc(String(v ?? '—'));
@@ -30,10 +32,27 @@ window.labAI = (() => {
   let prefsRequest, settingsBusy=false;
   let frozen=null, version=0, opening=0, previewing=false;
   let onceJob=null, activeView='', disposed=false, tempExpiry=0;
+  let waitingSince=0, waitingTimer, partial='';
   const catalogCache={};
   const current = () => prefs?.bindings[prefs.active];
   const label = () => team?hub.modelLabel(frozen||current()):current()? current().model+' · '+modeText(current().effort)+(current().blocked?' · 已暂停':''):'模型设置';
   const writable = () => !team || (team.ai && prefs?.canUse && current() && !current().blocked && (!frozen||frozen.canContinue));
+  const isScene=()=>scope?.intent.entry==='scenarioSelection';
+  const scene=window.makeLabSceneAI({
+    button,text,ref,modal,close,api,dialog,
+    context:()=>({scope,turns,session,version,stamp,live:liveScope(),busy:pending||previewing,
+      writable:writable()&&(!team||turns.filter(t=>!t.once).length<40),frozen:!!frozen}),
+    compose(value){
+      if(!value||!isScene()||pending||previewing||!writable())return;
+      const input=$('#ai-question');
+      if(!input)return;
+      const next=[draft.trim(),value].filter(Boolean).join('\n');
+      if(next.length>input.maxLength)return toast('输入过长，请先精简问题。');
+      if(dialog.open)close();
+      input.value=draft=next;
+      input.focus();input.setSelectionRange(next.length,next.length);
+    }
+  });
   const modeText = v => ({auto:'厂商默认',fixed:'固定开启',disabled:'关闭思考',enabled:'开启思考'})[v]||v;
   async function api(op, data={}) {
     if(team) return team.post('/api/ai/'+op,data);
@@ -77,6 +96,11 @@ window.labAI = (() => {
   function snapshot() {
     const entry=S.view;
     if(!names[entry]) return null;
+    if(entry==='scenarioSelection'){
+      // Only the server can project the current authorised catalog and active baseline.
+      const intent={entry,revision:LAB_SHARED.revision(),ids:[],releases:[]};
+      return {intent,hidden:[],blocked:'',info:'当前有效场景与基线',serial:JSON.stringify(intent)};
+    }
     const records=v7rows();
     let ids=[], extra={}, blocked='', hidden=[], excluded='';
     if(entry==='history') {
@@ -114,10 +138,20 @@ window.labAI = (() => {
     return {intent,hidden,blocked,info:info+excluded,serial:JSON.stringify([intent,excluded,selection])};
   }
   const queryConfirmed = shot => team && shot.intent.entry==='history' && shot.hidden.length;
+  // A slow poll should not freeze the clock. Restarting the view preserves elapsed time.
+  function waitClock() {
+    clearInterval(waitingTimer);
+    const clock=panel.querySelector('[data-ai-elapsed]');
+    if(!pending||!clock||panel.hidden)return;
+    const tick=()=>{clock.textContent=Math.floor((performance.now()-waitingSince)/1000)+' 秒'};
+    tick();
+    waitingTimer=setInterval(tick,1000);
+  }
   function stop(closing=false) {
     const old=running;
     if(old) api(team&&(once||temporary&&closing)?'clear':'cancel',{job:old}).catch(()=>{});
     running=null; pending=false; previewing=false; stamp++;
+    clearInterval(waitingTimer);partial='';
     if(team)once=false;
   }
   function discardOnce() {
@@ -128,6 +162,7 @@ window.labAI = (() => {
   }
   function reset(reason='') {
     ++opening;
+    scene.reset();
     discardOnce();
     if(team&&temporary&&session)api('clear',{session}).catch(()=>{});
     stop(true);
@@ -140,6 +175,7 @@ window.labAI = (() => {
     if (!scope||frozen) return;
     const entry=scope.intent.entry, page=$('#content');
     if(entry==='heatmap'||!page)return;
+    if(isScene())return scene.companion(page);
     page.classList.add('ai-focus');
     page.dataset.aiEntry=entry;
     const m=scope.material, box=document.createElement('section');
@@ -166,6 +202,7 @@ window.labAI = (() => {
     $('#content .ai-brief')?.remove();
     $('#content')?.classList.remove('ai-focus');
     panel.hidden=true;
+    clearInterval(waitingTimer);
     panel.classList.remove('ai-large');
     document.body.classList.remove('ai-split');
   }
@@ -199,6 +236,7 @@ window.labAI = (() => {
       reset('分析范围或条件已变化。重新分析将使用当前选择。'); hide();
     }
     if(scope&&!panel.hidden&&entry!=='heatmap'&&!$('#content .ai-brief'))focusResults();
+    if(entry==='scenarioSelection')return;
     const controls=action(count,!!shot.blocked&&!(team&&entry==='history'&&shot.hidden.length));
     if(entry==='history') {
       const msg=shot.hidden.length?button('trim','核对筛选外 '+shot.hidden.length+' 条','ai-status'):'';
@@ -243,16 +281,25 @@ window.labAI = (() => {
   }
   // A scope check has no billable side effects. An independent map changes the
   // business selection only after a second check with the server's range ticket.
-  async function openTeam(s,rangeTicket=null) {
-    const seq=++opening;
-    const valid=()=>!disposed&&seq===opening&&snapshot()?.serial===s.serial;
+  async function openConfirmed(s,rangeTicket=null,restart=false) {
+    const seq=++opening, initial=stamp, generation=prefs?.generation;
+    const selection=s.intent.entry==='scenarioSelection';
+    const valid=()=>!disposed&&seq===opening&&snapshot()?.serial===s.serial&&(!selection||stamp===initial);
     if(!valid())return toast('选区或方向已变化，请重新核对。');
     try {
       await config();
       if(!valid())return;
-      if(!prefs.canUse||!current()||current().blocked)return toast(prefs.unavailable||'团队 AI 暂不可用，请联系管理员。');
+      if(team&&(!prefs.canUse||!current()||current().blocked))return toast(prefs.unavailable||'团队 AI 暂不可用，请联系管理员。');
+      if(!team&&(!current()||current().blocked))return settings();
       const result=await api('scope',rangeTicket?{intent:s.intent,rangeTicket}:{intent:s.intent});
       if(!valid())return;
+      // Limits and advice are published independently of the workspace revision.
+      // Reuse a live conversation only after the server has verified the full scope.
+      const resume=selection&&!restart&&!frozen&&isScene()&&key===s.serial;
+      if(resume&&scope.scopeId===result.scopeId&&generation===prefs.generation&&(!temporary||Date.now()<tempExpiry)){
+        scope.pageDraft=s.pageDraft;
+        reveal();paint();return;
+      }
       const diff=result.change;
       if(!rangeTicket&&diff&&(diff.add.length||diff.drop.length)){
         if(!result.rangeTicket)throw Error('无法确认热力图范围，请重新选择。');
@@ -261,27 +308,35 @@ window.labAI = (() => {
           note('原勾选 '+B7.picked.size+' 条，新增 '+diff.add.length+' 条，移出 '+diff.drop.length+' 条，保留 '+diff.keep.length+' 条。')+
           '<b>'+text(s.info)+'</b><p>'+heatDirection(result.material)+'</p>'+show('新增',diff.add)+show('移出',diff.drop)+
           '<small>确认后同步普通对比的勾选，打开空白对话。发送问题前不计费。</small>',
-          '同步勾选并分析',()=>openTeam(s,result.rangeTicket));
+          '同步勾选并分析',()=>openConfirmed(s,result.rangeTicket));
         return;
       }
       if(rangeTicket)B7.picked=new Set(s.intent.ids);
+      const unsent=selection&&isScene()?draft:'';
       reset();hide();
+      draft=unsent;
       activeView=S.view;
       if(temporary)tempExpiry=Date.now()+3600000;
       key=snapshot().serial;
       scope={...result,...s};
+      if(selection)scope.info=scene.info(scope.material);
       reveal();paint();
+      if(resume)toast('选型依据或会话已更新，已新建对话。请核对问题后再发送。');
     } catch(e){if(seq===opening)toast(e.message)}
   }
-  function choose(restart=false) {
+  function choose(restart=false,pageDraft='') {
     if(!connected) return offline();
     const s=snapshot();
     if(!s)return toast('请在基线查询、基线对比或性能分析中选择数据。');
+    if(s.intent.entry==='scenarioSelection'){
+      if(pending||previewing){reveal();paint();return}
+      return openConfirmed({...s,pageDraft},null,restart);
+    }
     if((s.blocked&&!queryConfirmed(s)) || !s.intent.ids.length)return toast(s.blocked||'请先选择数据。');
     if(team){
       if(!team.ai)return;
       if(!restart&&!frozen&&key===s.serial&&scope){reveal();paint();return}
-      const run=()=>openTeam(s);
+      const run=()=>openConfirmed(s);
       if(s.hidden.length){
         const isQuery=s.intent.entry==='history';
         confirm(isQuery?'核对筛选范围':'确认跨页范围',
@@ -308,7 +363,7 @@ window.labAI = (() => {
     if(!team||!team.ai||pending||previewing)return;
     if(!frozen)return choose(true);
     const next=snapshot();
-    if(!next?.intent.ids.length)return toast('请先在业务页选择新对话的数据。');
+    if(!next?.intent.ids.length&&next?.intent.entry!=='scenarioSelection')return toast('请先在业务页选择新对话的数据。');
     confirm('开始新对话',
       '<p>原会话　'+text(names[scope.intent.entry]+' · '+scope.info)+'</p>'+
       '<p>当前业务选择　'+text(names[next.intent.entry]+' · '+next.info)+'</p>'+
@@ -324,6 +379,7 @@ window.labAI = (() => {
     const info=(v.groups?v.groups.length+' 组 · ':'')+m.records.length+' 条'+
       (v.pairs?' · '+v.pairs.length+' 对 · '+v.unpaired.length+' 条未配':'');
     scope={...h.scope,intent:h.intent,info};
+    if(isScene())scope.info=scene.info(m);
     turns=h.turns.map(a=>({...a,q:a.question??a.q,charts:a.charts||[],receipts:a.receipts||[],tools:a.tools||[]}));
     reveal();paint(true);
   }
@@ -578,6 +634,7 @@ window.labAI = (() => {
   }
   function evidence(id){
     if(!known(id))return;
+    if(isScene()&&scope.material.view.summaryOnly)return;
     const m=scope.material, r=m.records.find(r=>r.id===id), p=m.view.pairs?.find(p=>p.id===id);
     let detail;
     if(r){
@@ -603,11 +660,13 @@ window.labAI = (() => {
           [text(m.fields[k]),text(mean(m.view.pairs,k)),text(mean(stats,k))]))+
           (writable()?button('omit:'+id,'仅这次追问影响','ai-link',pending||previewing):'')+'</details>';
     }
-    modal(id+' · 数据依据',detail,button('range','返回范围')+(writable()?button('follow:'+id,'追问此处','ai-main',pending||previewing):''));
+    modal(id+' · 数据依据',detail,(isScene()?scene.back():button('range','返回范围'))+
+      (writable()?button('follow:'+id,isScene()?'起草追问':'追问此处','ai-main',pending||previewing):''));
   }
   function showRange(){
     if(!scope)return;
     const {records,view:v,fields,notes}=scope.material;
+    if(isScene())return scene.range(label());
     modal('本轮范围 · '+scope.info,`<p>${text(label())}　·　版本 ${scope.revision}　·　${target?'试算首字 '+target+' ms':'原目标'}</p>
       ${note((frozen?'以下为历史会话的原始材料。查看不计费。':'')+'自动整理的材料不含内部 Run 编号、文件名和配置脚本。'+(once?'单次试算不带历史。':''))}
       ${team&&v.pairs?'<p>'+heatDirection(scope.material)+'</p>'+table(['指标','有效配对数'],Object.keys(v.pairs[0].improvementPct).map(k=>[text(fields[k]||k),v.pairs.filter(p=>Number.isFinite(p.improvementPct[k])).length])):''}
@@ -627,14 +686,14 @@ window.labAI = (() => {
   function teamPanel(entry,html) {
     const allowed=writable()&&turns.filter(a=>!a.once).length<40;
     const reason=frozen?.reason||(!writable()?'当前仅可回看和管理历史会话。':'本对话已有 40 轮，请新建对话。');
-    const kinds=shared?'共享临时分析':frozen?'历史会话':'AI 分析';
+    const kinds=isScene()?'AI 辅助选型':shared?'共享临时分析':frozen?'历史会话':'AI 分析';
     const busy=pending||previewing;
     const next=team.ai?button('new','新对话','ai-link',busy):'';
     const head=row('<strong>✦　'+kinds+'</strong>',
       (!shared?button('history','历史会话','ai-link'):'')+
       button('zoom',panel.classList.contains('ai-large')?'还原':'放大','ai-link')+button('hide','×','ai-x'))+
       row('<span class="tai-model">'+text(label())+'</span>',next)+
-      '<div class="ai-range">'+row(text(names[entry]+' · '+scope.info),button('range','查看范围 ›','ai-link'))+'</div>';
+      '<div class="ai-range">'+row(text(isScene()?scope.info:names[entry]+' · '+scope.info),button('range','查看范围 ›','ai-link'))+'</div>';
     const empty='<div class="tai-empty">'+
       button('suggest:0','分析主要发现','ai-config',busy)+button('suggest:1',entry==='heatmap'?'排除单点':'如何留余量？','ai-config',busy)+'</div>';
     let compose=note(reason)+(team.ai?button('new','使用当前选择新建','ai-main'):'');
@@ -646,41 +705,50 @@ window.labAI = (() => {
       const details='<details class="ai-send-details" '+(expanded?'open':'')+'><summary>费用与发送材料</summary>'+
         '<div class="ai-send-info"><p>单轮自动上限 <b data-ai-budget>'+hub.money(prefs.defaultTurnMicros)+'</b> · 单次预占 '+hub.money(prefs.nextMicros)+'</p>'+
         '<small>每轮至多 '+text(prefs.maxRequests)+' 次请求。发送时按个人及团队剩余额度重新核定，实际按用量结算。</small>'+
-        '<p>发送选定的性能指标、模型及部署说明、问题、条件和当前对话的有效历史（'+prior+' 轮）。请确认有权外发，勿输入密钥或客户标识。</p>'+
+        (isScene()&&current()?.provider==='gpt'?'<p>每次推理前向同一厂商核对输入 Token 数，含工具回交。超过报价上限将停止。</p>':'')+
+        '<p>发送'+(isScene()?'授权范围内的业务模板、试算条件、核查结果':'选定的性能指标、模型及部署说明')+'、问题和有效历史（'+prior+' 轮）。请确认有权外发，勿输入密钥或客户标识。</p>'+
         (target?' <p>当前历史试算条件为 TTFT P90 ≤ '+text(target)+' ms。</p>':'')+
         row(button('range','查看发送字段','ai-link'),shared?'':button('usage','我的用量','ai-link'))+'</div></details>';
-      compose='<div class="ai-box"><textarea rows="2" maxlength="8000" id="ai-question" aria-label="向模型提问" placeholder="输入问题，Shift + Enter 换行" '+(busy?'disabled':'')+'>'+text(busy?'':draft)+'</textarea>'+
-        row('<small>发送所选数据至 '+text(provider)+'</small>',busy?button('stop','停止'):button('send','发送 ↑','ai-main'))+'</div>'+
+      compose='<div class="ai-box"><textarea rows="2" maxlength="8000" id="ai-question" aria-label="向模型提问" placeholder="'+(isScene()?'直接说需求，也可以随时纠正或换个方向。':'输入问题，Shift + Enter 换行')+'" '+(busy?'disabled':'')+'>'+text(busy?'':draft)+'</textarea>'+
+        row('<small>发送'+(isScene()?'选型材料':'所选数据')+'至 '+text(provider)+'</small>',busy?button('stop','停止'):button('send','发送 ↑','ai-main'))+'</div>'+
         row('<small>'+text(once&&busy?'单次试算，不保存本次问答':help)+'</small>',
-          turns.length&&!busy?button('again','重新生成','ai-link'):'')+details;
+          turns.length&&!busy&&!isScene()?button('again','重新生成','ai-link'):'')+details;
     }
     return '<div class="ai-title">'+head+'</div><div id="ai-body">'+
       (frozen?'<p class="tai-caption">'+text(frozen.title)+' · 有效至 '+text(hub.time(frozen.expires))+'</p>':'')+
-      (html||empty)+'</div><div class="ai-compose">'+compose+'</div>';
+      (html||(isScene()?'':empty))+'</div><div class="ai-compose">'+compose+'</div>';
   }
   function paint(scroll=false) {
     if(!scope||panel.hidden)return;
     const oldScroll=$('#ai-body')?.scrollTop||0,entry=scope.intent.entry;
+    const showScene=isScene();
+    panel.setAttribute('aria-label',showScene?'AI 辅助选型':'AI 辅助分析');
     let html=turns.map((a,i)=>`<article><div class="ai-question">${text(a.q)}</div>
       ${row('<small>'+text(a.model)+' · 请求 '+text(modeText(a.effort))+' · '+(a.once?'仅本次':'连续')+(a.target?' · '+a.target+' ms':'')+'</small>',button('copy:'+i,'复制','ai-link'))}
       <div class="ai-content">${answer(a)}</div>
+      ${showScene?scene.turn(a,i):''}
       <details><summary>${team&&!(frozen||current())?.tools?'用量明细':'计算与用量 · '+a.tools.length+' 次工具调用'}</summary>
        <p>${text(a.tools.map(t=>t.name).join('、')||'直接分析')} · ${text(a.receipts.length)} 次模型请求</p>
        ${table(['返回型号','输入 Token','输出 Token','耗时 s'],a.receipts.map(r=>[r.model,r.inputTokens,r.outputTokens,r.seconds].map(text)))}
        <small>材料摘要　${text(scope.scopeId)}</small></details></article>`).join('');
-    if(pending||previewing)html+='<article><div class="ai-question">'+text(draft)+'</div><div id="ai-live" role="status">'+(previewing?'正在核对范围和额度…':'正在分析…')+'</div></article>';
+    if(showScene&&!turns.length&&!pending&&!previewing)html=scene.welcome();
+    if(pending||previewing)html+='<article><div class="ai-question">'+text(draft)+'</div><div id="ai-live" role="status">'+
+      (previewing?'正在核对范围和额度…':partial?answer({answer:partial,charts:[]},true):
+        '<div class="ai-wait">正在等待模型答复 <span data-ai-elapsed aria-live="off"></span><div>请保留当前页面，结果返回后再继续。</div></div>')+'</div></article>';
     if(error)html+=note(error);
-    panel.innerHTML=team?teamPanel(entry,html):`<div class="ai-title">${row('<strong>✦　AI 分析</strong>',button('zoom',panel.classList.contains('ai-large')?'还原':'放大','ai-link')+button('hide','×','ai-x'))}
+    panel.innerHTML=team?teamPanel(entry,html):`<div class="ai-title">${row('<strong>✦　'+(showScene?'AI 辅助选型':'AI 分析')+'</strong>',button('zoom',panel.classList.contains('ai-large')?'还原':'放大','ai-link')+button('hide','×','ai-x'))}
       ${row(button('settings',text(label())+' ▾','ai-config'),button('new','＋ 新对话','ai-link',pending))}
-      <div class="ai-range">${row(text(names[entry]+' · '+scope.info),button('range','查看范围 ›','ai-link'))}</div></div>
+      <div class="ai-range">${row(text(showScene?scope.info:names[entry]+' · '+scope.info),button('range','查看范围 ›','ai-link'))}</div></div>
       <div id="ai-body">${html||note('已附选定记录与指标定义。可直接提问。')}</div>
-      <div class="ai-compose">${pending?'':row(button('suggest:0','主要发现')+button('suggest:1',entry==='heatmap'?'排除单点':'如何留余量？')+
+      <div class="ai-compose">${pending||showScene?'':row(button('suggest:0','主要发现')+button('suggest:1',entry==='heatmap'?'排除单点':'如何留余量？')+
         (turns.length?button('again','重新生成'):''))}
-      <div class="ai-box"><textarea rows="2" maxlength="8000" id="ai-question" aria-label="向模型提问" placeholder="继续追问…　Shift + Enter 换行" ${pending?'disabled':''}>${text(pending?'':draft)}</textarea>
-      ${row(button('target',target?'首字 ≤ '+target+' ms':'临时目标','ai-link',pending)+check('once','仅问这次',once),
+      <div class="ai-box"><textarea rows="2" maxlength="8000" id="ai-question" aria-label="向模型提问" placeholder="${showScene?'直接说需求，也可以随时纠正或换个方向。':'继续追问…　Shift + Enter 换行'}" ${pending?'disabled':''}>${text(pending?'':draft)}</textarea>
+      ${row(showScene?'<small>发送选型材料至 '+text(brands[prefs.active])+'</small>':button('target',target?'首字 ≤ '+target+' ms':'临时目标','ai-link',pending)+check('once','仅问这次',once),
         pending?button('stop','停止'):button('send','发送 ↑','ai-main'))}</div>
       <small>${current()?.tools?'可使用只读工具':'仅直读'} · ${once?'不带历史':turns.filter(t=>!t.once).length+' 轮历史'}　AI 分析请结合原值核验</small></div>`;
     const body=$('#ai-body');
+    if(showScene&&!frozen)scene.companion($('#content'));
+    waitClock();
     body.scrollTop=scroll?Math.max(0,(body.querySelector('article:last-of-type')?.offsetTop||0)-10):oldScroll;
   }
 
@@ -713,13 +781,13 @@ window.labAI = (() => {
 
   async function send(question,trial=target,prepared=null) {
     if(pending||previewing||!scope)return;
-    const q=String(question||draft||(team?'':prompts[scope.intent.entry])).trim();
+    const q=String(question||draft||(team||isScene()?'':prompts[scope.intent.entry])).trim();
     if(!q)return $('#ai-question')?.focus();
     if(!liveScope()){reset();hide();return toast('选择已变化，请重新发起分析。')}
     if(team&&!prepared)return preview(q,trial);
     const seq=++stamp, single=once;
+    waitingSince=performance.now();partial='';
     pending=true;draft=q;error='';paint(true);
-    const started=Date.now();
     let lastPartial=null;
     const messageId=prepared?.messageId||crypto.randomUUID();
     try{
@@ -739,14 +807,15 @@ window.labAI = (() => {
           turns.push({...data.result,q,once:single,target:trial});
           if(!single){
             session=data.result.session;
-            if(team)version=data.result.version;
+            if(team||isScene())version=data.result.version;
             if(temporary)tempExpiry=Date.now()+3600000;
           }else if(team)onceJob=job;
           once=false;draft='';break;
         }
         const live=$('#ai-live');
-        if(live&&!data.partial)live.textContent='正在分析… '+Math.floor((Date.now()-started)/1000)+' 秒';
-        if(live&&data.partial&&(data.partial!==lastPartial||!live.childElementCount)) {
+        if(data.partial) {
+          clearInterval(waitingTimer);partial=data.partial;
+          if(!live||(partial===lastPartial&&live.childElementCount))continue;
           const body=$('#ai-body'),auto=body.scrollHeight-body.scrollTop-body.clientHeight<80;
           live.innerHTML=answer({answer:data.partial,charts:[]},true);
           lastPartial=data.partial;
@@ -761,6 +830,7 @@ window.labAI = (() => {
       }
     }finally{
       if(seq===stamp){
+        clearInterval(waitingTimer);partial='';
         pending=false;running=null;
         if(team)once=false;
         paint(true);
@@ -776,7 +846,7 @@ window.labAI = (() => {
   function dispatch(k,v,checked=false) {
     if(disposed)return;
     if(team){
-      if(!checked&&scope&&['copy','range','ref','omit','follow'].includes(k)){
+      if(!checked&&scope&&['copy','range','ref','omit','follow','scene-detail','scene-edit'].includes(k)){
         const seq=stamp;
         return recheckTeam().then(()=>{if(seq===stamp&&scope&&!disposed)dispatch(k,v,true)});
       }
@@ -794,6 +864,8 @@ window.labAI = (() => {
     if(k==='close'){if(!settingsBusy)close();return}
     if(k==='settings')return settings();
     if(edits)return modelAction(k,v);
+    if(k==='new'&&isScene()){close();return choose(true)}
+    if(isScene()&&k.startsWith('scene-'))return scene.dispatch(k,v);
     switch(k) {
       case 'accept':{const fn=pendingAction;close();fn?.();break}
       case 'all':{
@@ -818,13 +890,13 @@ window.labAI = (() => {
         break;
       }
       case 'zoom':panel.classList.toggle('ai-large');paint();break;
-      case 'hide':hide();break;
+      case 'hide':if(isScene())scene.reset();hide();break;
       case 'range':showRange();break;
       case 'ref':evidence(v);break;
       case 'omit':if(team&&!writable())break;close();once=true;send('仅这次试算暂不计 '+v+'，等权改善均值和主要结论有何变化？');break;
-      case 'follow':close();send('请进一步分析 '+v+' 的结果，给出依据和复测建议。');break;
+      case 'follow':if(isScene())return scene.dispatch('scene-follow',v);close();send('请进一步分析 '+v+' 的结果，给出依据和复测建议。');break;
       case 'copy':navigator.clipboard?.writeText(turns[+v].answer).then(()=>toast('已复制回答'),()=>toast('复制失败，请选中文字复制'));break;
-      case 'new':case 'unset':close();stop();target=null;once=false;draft='';turns=[];session=null;error='';paint();break;
+      case 'new':case 'unset':close();stop();scene.reset();target=null;once=false;draft='';turns=[];session=null;version=0;error='';paint();break;
       case 'stop':{
         const preparing=previewing;
         stop();
@@ -916,5 +988,5 @@ window.labAI = (() => {
     reset();hide();if(dialog.open)close();
   }
   window.addEventListener('pagehide',clear);
-  return {enabled,queryHead,queryCell,syncPage:sync,selected:()=>[...query],restore,beforeHistory,deleted,edited,clear};
+  return {enabled,sceneEnabled,openScene:draft=>choose(false,draft),queryHead,queryCell,syncPage:sync,selected:()=>[...query],restore,beforeHistory,deleted,edited,clear};
 })();

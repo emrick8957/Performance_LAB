@@ -10,7 +10,7 @@ window.labTeamAI = (() => {
   const providers={gpt:'GPT',kimi:'Kimi'};
   const levels={none:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高',
     auto:'厂商默认',enabled:'开启思考',disabled:'关闭思考',fixed:'固定开启思考'};
-  const modules={history:'基线查询',compare:'普通对比',heatmap:'基线热力图',performanceAnalysis:'性能分析'};
+  const modules={history:'基线查询',compare:'普通对比',heatmap:'基线热力图',performanceAnalysis:'性能分析',scenarioSelection:'场景选型'};
   const titles={history:'历史会话',usage:'我的用量',model:'统一模型',cost:'用量与费用'};
   const modelLabel=m=>m?[providers[m.provider],m.model,levels[m.effort]||m.effort,m.tools?'可用只读工具':'仅直读'].filter(Boolean).join(' · '):'尚未启用';
   const stamp=sec=>new Date(sec*1000+8*3600000).toISOString();

@@ -261,7 +261,8 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
             for script in ("test_pa_algorithm.js", "test_pa_contracts.js"):
                 run_command([config.node, tree / "qa" / script], log, cwd=tree)
         for script in ("test_shared_store.py", "test_baseline_governance.py", "test_release_recovery.py",
-                       "test_v128_workspace.py", "test_v129_projection.py", "test_v129_pages.py"):
+                       "test_v128_workspace.py", "test_v129_projection.py", "test_v129_pages.py",
+                       "test_v130_coach.py"):
             unit = tree / "qa" / script
             if unit.is_file() or script == "test_shared_store.py":
                 run_command([config.qa_python, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, unit],
@@ -286,7 +287,8 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                            "test_report_aliases.py", "test_list_filters.py",
                            "test_baseline_query_fields.py", "test_report_charts.py", "test_token_filters.py",
                            "test_ordinary_compare.py", "test_compare_pa_v122.py",
-                           "test_dual_path_compare.py", "test_ai_analysis.py", "test_baseline_browser.py"):
+                           "test_dual_path_compare.py", "test_ai_analysis.py", "test_v130_eval.py", "test_v130_service.py",
+                           "test_v130_ui.py", "test_baseline_browser.py"):
                 path = tree / "qa" / script
                 if path.is_file() or script in ("test_shared_web.py", "test_nav_first_render.py"):
                     # Older consoles run AI as part of query acceptance. This runner gives it a separate timeout.
