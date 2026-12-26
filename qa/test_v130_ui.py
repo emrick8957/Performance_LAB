@@ -115,6 +115,17 @@ def exercise_page(browser, path, empty=False):
             assert "行内补全" not in download("summary")
             click(page, "close")
             click(page, "new")
+            send("保留 DeepSeek-R1 名称，按一张卡试算。",
+                 dict(REPO, cards=1, model="DeepSeek-R1", config="R01", window="R2 夜间"),
+                 1, "核查手选条件。")
+            click(page, "scene-detail:0")
+            exported = download("summary")
+            assert "DeepSeek-R1" in exported and "R2 夜间" in exported
+            assert "R01" not in exported and "配置依据" not in exported
+            assert "R01" in download("plan")
+            print("PASS model and window labels retained, only plan includes the record ID")
+            click(page, "close")
+            click(page, "new")
             click(page, "scene-start:3")
             state = dict(REPO, original_cards=32, once=True, goal="unknown")
             send("全仓从 32 卡减到 24 卡，只能测一次，型号甲不换，还没决定要证明什么。", state,

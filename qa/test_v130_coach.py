@@ -222,6 +222,61 @@ class CoachTests(unittest.TestCase):
         cleared = run_turn("去掉卡数限制。", {}, history, clear_quotes={"cards": "去掉卡数限制"})
         self.assertNotIn("cards", cleared["scene"]["state"])
 
+    def test_effective_limits_survive_an_unapproved_override(self):
+        for summary in (True, False):
+            scope = material(summary=summary)
+            state = dict(scenes=["review"], c=24, f=1, t=22)
+            first = run_turn("首字一秒，逐字22毫秒。", state, scope=scope)
+            history = [dict(first, question="首字一秒，逐字22毫秒。")]
+            draft = dict(state, per={"review": {"f": 2, "t": 50}})
+            follow = run_turn("保持条件不变。", draft, history, scope=scope,
+                              clear_quotes={"per.review.f": "保持条件不变"})
+            self.assertFalse(follow["scene"]["result"]["rows"][0]["passed"])
+            self.assertEqual(follow["scene"]["state"]["f"], 1)
+            self.assertNotIn("per", follow["scene"]["state"])
+            self.assertIn("沿用原限制", follow["answer"])
+            approved = run_turn("评审首字改为2秒。", dict(state, per={"review": {"f": 2}}),
+                                history, scope=scope, clear_quotes={"per.review.f": "评审首字改为2秒"})
+            self.assertTrue(approved["scene"]["result"]["rows"][0]["passed"])
+            self.assertEqual(approved["scene"]["state"]["f"], 1)
+            total = dict(state, total_s=3)
+            prior = [dict(first, question="整段三秒", scene={"state": total})]
+            trial = run_turn("只解释一下。", dict(total, per={"review": {"total_s": 8, "t": 18}}),
+                             prior, scope=scope)
+            self.assertEqual(trial["scene"]["state"]["per"]["review"], {"t": 18})
+            self.assertIn("整段 ≤ 3 s", trial["scene"]["result"]["rows"][0]["target"])
+
+    def test_trial_coverage_is_bound_to_the_correct_target(self):
+        state = dict(scenes=["review"], c=24, f=1, t=22)
+        calls = [("lab_evaluate", {"state": dict(state, f=2)}), ("lab_evaluate", {"state": state})]
+        for summary in (True, False):
+            scope = material(summary=summary)
+            wrong = run_turn("只比较假设。", state, calls=calls, scope=scope,
+                             answer="当前目标单项初筛 1/1 通过。", suggestions=["确认通过"])
+            self.assertNotIn("1/1", wrong["answer"])
+            self.assertIn(wrong["scene"]["result"]["summary"], wrong["answer"])
+            self.assertFalse(wrong["scene"]["suggestions"])
+            self.assertFalse(wrong["scene"]["result"]["rows"][0]["passed"])
+            for claim in ("试算2：初筛 1/1", "试算1：当前目标 1/1 通过。"):
+                with self.assertRaises(AIError):
+                    run_turn("只比较假设。", state, calls=calls, scope=scope, answer=claim)
+            ok = run_turn("对照原条件。", state, calls=calls, scope=scope,
+                          answer="试算1：单项初筛 1/1 通过。\n当前目标初筛 0/1 通过。")
+            self.assertFalse(ok["scene"]["result"]["rows"][0]["passed"])
+
+    def test_a_verbatim_refusal_is_never_permission_to_swap(self):
+        state = dict(scenes=["review"], model="SYNTHETIC", swap="no")
+        first = run_turn("不能换模型。", state)
+        history = [dict(first, question="不能换模型。")]
+        for text in ("我不同意更换模型。", "同事同意换模型。", "允许换模型吗？", "仅实验允许换模型。",
+                     "我同意换模型。仅限实验。", "上周可以换模型，后来否决了。"):
+            bad = run_turn(text, dict(state, swap="yes"), history, swap_quote=text.split("。")[0])
+            self.assertEqual(bad["scene"]["state"]["swap"], "no", text)
+        grant = run_turn("我同意更换模型。", dict(state, swap="yes"), history, swap_quote="我同意更换模型。")
+        self.assertEqual(grant["scene"]["state"]["swap"], "yes")
+        revoked = run_turn("我不同意更换模型。", {}, [dict(grant, question="我同意更换模型。")])
+        self.assertEqual(revoked["scene"]["state"]["swap"], "no")
+
     def test_switch_entry_and_cancel_before_tool_continuation(self):
         state = dict(scenes=["inline", "review"], cards=24, mode="mixed", t=22, goal="coverage")
         prior = run_turn("看两项覆盖", state)

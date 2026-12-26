@@ -248,3 +248,5 @@ def run():
 
 if __name__ == "__main__":
     run()
+    from team_acceptance import legacy_version_checks
+    legacy_version_checks()

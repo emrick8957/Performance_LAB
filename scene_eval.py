@@ -598,7 +598,7 @@ def _evaluate(s, records, cfg):
     # choice before they can replace a manually locked deployment.
     over_budget = bool(selected and budget and selected["cards"] > budget)
     if over_budget:
-        gaps.append(f'手选配置 {selected["id"]} 为 {selected["cards"]} 卡，超出 {budget} 卡上限，仅保留对照。'
+        gaps.append(f'手选配置为 {selected["cards"]} 卡，超出 {budget} 卡上限，仅保留对照。'
                     "预算内同型号配置仅供试算，尚未替换手选配置。")
     missing_model = not model and (original or swap in ("no", "test_only") or goal in ("fit", "compare"))
     if missing_model:

@@ -167,6 +167,23 @@ TEAM_TESTS = {
              ("test_team_work.py", ()), ("test_v124.py", ()), ("test_team_work.py", ("--browser",))),
 }
 
+VERSION_JS = ("test_v125_pd.js", "test_v126_projection.js", "test_v128_refresh.js", "test_v129_boot.js")
+VERSION_UNIT = ("test_v128_workspace.py", "test_v129_projection.py", "test_v129_pages.py", "test_v130_coach.py")
+SCENE_TESTS = ("test_v130_eval.py", "test_v130_service.py", "test_v130_ui.py")
+
+
+def run_version_checks(interpreter, tree, env, log, *, browser=False):
+    """The former console runs the same checks through its staged navigation entry."""
+    for script in VERSION_JS:
+        test = tree / "qa" / script
+        if test.is_file() or (script == "test_v125_pd.js" and (tree / "src/pd_topology.js").is_file()):
+            run_command([env["LAB_QA_NODE"], test], log, cwd=tree, env=env)
+    for script in VERSION_UNIT + (SCENE_TESTS if browser else ()):
+        test = tree / "qa" / script
+        if test.is_file():
+            run_command([interpreter, "-B", "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, test],
+                        log, cwd=tree, env=env, timeout=160)
+
 
 def run_team_tests(interpreter, tree, env, log, *, group=None):
     """Use the same test commands and failure handling in current and legacy consoles."""
@@ -246,23 +263,16 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
             run_command([config.node, "--check", source], log, cwd=tree, timeout=25)
 
         stage("测试", revision)
-        env = {**os.environ, "LAB_QA_NODE": str(config.node)}
+        env = {**os.environ, "LAB_QA_NODE": str(config.node), "LAB_QA_VERSION_SEPARATE": "1"}
         catalog = tree / "src/navigation_catalog.json"
         has_pa = (tree / "src/performance_analysis_core.js").is_file() or (
             catalog.is_file() and "performanceAnalysis" in catalog.read_text(encoding="utf-8")
         )
-        if (tree / "src/pd_topology.js").is_file():
-            run_command([config.node, tree / "qa/test_v125_pd.js"], log, cwd=tree)
-        for script in ("test_v126_projection.js", "test_v128_refresh.js", "test_v129_boot.js"):
-            test = tree / "qa" / script
-            if test.is_file():
-                run_command([config.node, test], log, cwd=tree)
+        run_version_checks(config.qa_python, tree, env, log)
         if has_pa:
             for script in ("test_pa_algorithm.js", "test_pa_contracts.js"):
                 run_command([config.node, tree / "qa" / script], log, cwd=tree)
-        for script in ("test_shared_store.py", "test_baseline_governance.py", "test_release_recovery.py",
-                       "test_v128_workspace.py", "test_v129_projection.py", "test_v129_pages.py",
-                       "test_v130_coach.py"):
+        for script in ("test_shared_store.py", "test_baseline_governance.py", "test_release_recovery.py"):
             unit = tree / "qa" / script
             if unit.is_file() or script == "test_shared_store.py":
                 run_command([config.qa_python, "-X", "utf8", "-u", "-c", BOOTSTRAP, tree, unit],
@@ -287,8 +297,7 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
                            "test_report_aliases.py", "test_list_filters.py",
                            "test_baseline_query_fields.py", "test_report_charts.py", "test_token_filters.py",
                            "test_ordinary_compare.py", "test_compare_pa_v122.py",
-                           "test_dual_path_compare.py", "test_ai_analysis.py", "test_v130_eval.py", "test_v130_service.py",
-                           "test_v130_ui.py", "test_baseline_browser.py"):
+                           "test_dual_path_compare.py", "test_ai_analysis.py", *SCENE_TESTS, "test_baseline_browser.py"):
                 path = tree / "qa" / script
                 if path.is_file() or script in ("test_shared_web.py", "test_nav_first_render.py"):
                     # Older consoles run AI as part of query acceptance. This runner gives it a separate timeout.

@@ -22,7 +22,8 @@ per 按业务写独立条件如 {"inline":{"f":2,"window":"白天"},"review":{"f
 DETAIL = """实测记录 input/output 是计划 Token，prefix 是 0 到 1 的比例，g 是前缀组数，ttft90/tpot90 均为毫秒，ttftGoal 秒、tpotGoal 毫秒，screen 依原目标初筛。null 不代表零。只引用实际取得的 R 编号，保留前导零。lab_slice 可缩窄条件、翻页、查看失败项。lab_delta 第二条减第一条。lab_chart 返回的 [[chart:编号]] 可插入正文，不能虚构标记。"""
 DIRECT = """本次仅直读，无工具。只依据所给目录、条件、上轮核算及用户描述回答，不能宣称已核查新目标的实测或编造引用。新条件将由 LAB 在你提交后单独复算。"""
 SUMMARY = """仅有初筛汇总权。不可请求或推测明细、记录编号、指定配置或图表。只能根据获准的汇总和缺口说明。"""
-REVISIONS = """若明确放宽已给出的卡数或时延上限，也用 clear_quotes 记录对应字段路径及本轮原话。swap_quote 须为完整句子。禁止从转述中截取许可。若用户纠正原型号，用 model_quote 摘录本轮原话。减配或不允许换模且原型号未知时，优先核对原型号。"""
+REVISIONS = """若明确放宽已给出的卡数或时延上限，也用 clear_quotes 记录对应字段路径及本轮原话。单项覆盖共同上限也需提供该单项的原话。换模须有直接肯定的完整句子，例如“我同意更换模型。”。若用户纠正原型号，用 model_quote 摘录本轮原话。减配或不允许换模且原型号未知时，优先核对原型号。
+当前目标的通过比例由 LAB 核算。引用其他试算的比例时单独成行，使用工具返回的 trialId，例如“试算1：单项初筛 2/3 通过”。不可将试算作为当前目标。"""
 
 EVALUATE = tool("lab_evaluate", "独立核对一组完整条件，返回初筛、缺口、计划。允许试算多个假设。", state="object")
 EVALUATE["parameters"]["properties"]["state"].update(
@@ -48,7 +49,7 @@ ROW_VALUE = re.compile(
     r"(?:(首字|TTFT|逐\s*Token|TPOT)\s*P90\s*(?:为|是|=|：|:)?\s*)?"
     r"([0-9]+(?:\.[0-9]+)?)\s*(卡|并发|毫秒|秒|ms|s)(?![A-Za-z0-9])"
 )
-COVERAGE = re.compile(r"(?:单项初筛|初筛通过|初筛|覆盖率)\s*(?:为|是|=|：|:)?\s*([0-9]{1,3})\s*/\s*([0-9]{1,3})(?![0-9])")
+COVERAGE = re.compile(r"(?:单项初筛|初筛通过|初筛|覆盖率|当前目标)\s*(?:为|是|=|：|:)?\s*([0-9]{1,3})\s*[/／]\s*([0-9]{1,3})(?![0-9])")
 
 
 def normalize_state(state):
@@ -70,7 +71,7 @@ def _ratios(result):
     return {(items.count(True), len(items)) for items in by_branch.values()}
 
 
-def _check_claims(text, records, ratios):
+def _check_claims(text, records, ratios, trials):
     """Check direct row/number citations, never interpret or route a user's question."""
     for matched in ROW_VALUE.finditer(text):
         ref, timing, value, unit = matched.groups()
@@ -86,8 +87,18 @@ def _check_claims(text, records, ratios):
         tolerance = 0 if field in ("cards", "c") else 0.5 * 10 ** -precision
         require(actual is not None and math.isclose(float(value), actual / scale, rel_tol=0, abs_tol=tolerance),
                 "答复中的数值与引用记录不符，未更新条件。", 502)
-    for passed, total in COVERAGE.findall(text):
-        require((int(passed), int(total)) in ratios, "答复中的初筛比例与已核对的方案不符。", 502)
+    for line in text.splitlines():
+        for match in COVERAGE.finditer(line):
+            # Only a dedicated, explicitly identified line may cite an alternative.
+            label = re.fullmatch(r"\s*(?:[-*]\s*)?(试算[1-9]\d*)\s*[:：]\s*", line[:match.start()])
+            valid = trials.get(label[1], set()) if label else ratios
+            value = tuple(map(int, match.groups()))
+            if not label and value not in ratios and any(value in trial for trial in trials.values()):
+                # Keep the verified final state, never the model's conflicting conclusion.
+                return False
+            require(value in valid and not (label and "当前目标" in line),
+                    "答复中的通过比例与当前目标或指定试算不符，已保留上一轮条件。", 502)
+    return True
 
 
 def _fields(state):
@@ -123,13 +134,34 @@ def _quote(text, question):
     return isinstance(text, str) and bool(text.strip()) and text.strip() in question
 
 
-def _sentence(text, question):
-    # A substring clipped from a qualification or a denial is not a signed-off decision.
+_SWAP_GRANT = re.compile(
+    r"(?:我|我们)?(?:现在|本次|这次)?(?:确认|明确)?(?:同意|允许|准许|授权|可以)"
+    r"(?:在)?(?:正式|生产|线上|上线)?(?:环境)?(?:更换|替换|换用|换)(?:其他|其它|别的)?(?:模型|模)"
+)
+_SWAP_LIMIT = re.compile(
+    r"(?:不|没|未|别|禁止|拒绝|取消|撤回|否决|暂缓|仅|只)[^。！？\n]{0,18}(?:换模|换[^。！？\n]{0,6}模型|更换|替换|许可|授权|实验|测试|试验)"
+    r"|(?:换模|更换|替换)[^。！？\n]{0,18}(?:否决|禁止|撤回|拒绝|取消)"
+    r"|(?:仅|只)(?:限|用于)?(?:实验|试验|测试)"
+)
+
+
+def _grant_swap(text, question):
     if not _quote(text, question):
         return False
-    return text.strip() == question.strip() or text.strip(" \t。！？!?") in {
-        part.strip() for part in re.split("[。！？!?\n]", question)
-    }
+    sentence = text.strip().rstrip("。!！")
+    # A complete quotation of a denial, question or reported speech is not permission.
+    return bool(_SWAP_GRANT.fullmatch(sentence) and
+                sentence in {part.strip() for part in re.split("[。！!\n]", question)})
+
+
+def _quoted_change(path, clear, question):
+    text = clear.get(path)
+    if not _quote(text, question):
+        return False
+    if path.split(".")[-1] in {"cards", "f", "t", "total_s"}:
+        # A question about a hypothetical is not a change to the actual target.
+        return not re.search(r"保持|不变|不改|不要|不能|假设|试算|如果|是否|[？?]", text)
+    return True
 
 
 def _reconcile(previous, final, question):
@@ -142,7 +174,7 @@ def _reconcile(previous, final, question):
         current.setdefault("scenes", previous["scenes"])
     changed_scene = bool(previous.get("scenes")) and not set(previous["scenes"]).intersection(current.get("scenes", []))
     for path, value in _fields(previous):
-        if _quote(clear.get(path), question):
+        if _quoted_change(path, clear, question):
             continue
         if path.startswith("per."):
             _, scene, key = path.split(".")
@@ -169,16 +201,26 @@ def _reconcile(previous, final, question):
 
     prior = dict(_fields(previous))
     relaxed = False
-    for path, value in _fields(current):
+    for path, value in list(_fields(current)):
         key = path.split(".")[-1]
-        if key not in {"cards", "f", "t", "total_s"} or path not in prior or value <= prior[path]:
+        if key not in {"cards", "f", "t", "total_s"}:
             continue
-        if (changed_scene and key != "cards") or _quote(clear.get(path), question):
+        # A new per-scene override replaces the previously effective common limit.
+        limit = prior.get(path, prior.get(key))
+        if limit is None or value <= limit:
             continue
-        if path.startswith("per."):
-            current["per"][path.split(".")[1]][key] = prior[path]
+        if (changed_scene and key != "cards") or _quoted_change(path, clear, question):
+            continue
+        if path not in prior:
+            # Keep inheritance intact for the next edit of the common limit.
+            scene = path.split(".")[1]
+            del current["per"][scene][key]
+            if not current["per"][scene]:
+                del current["per"][scene]
+        elif path.startswith("per."):
+            current["per"][path.split(".")[1]][key] = limit
         else:
-            current[key] = prior[path]
+            current[key] = limit
         relaxed = True
     if relaxed:
         warnings.append("放宽卡数或时延上限缺少依据，沿用原限制。")
@@ -189,10 +231,13 @@ def _reconcile(previous, final, question):
     ):
         current["goal"] = "unknown"
         warnings.append("验证目的缺少本轮明确选择，仍待确认。")
-    if (current.get("swap") == "yes" and previous.get("swap") != "yes"
-            and not _sentence(final.get("swap_quote"), question)):
-        current["swap"] = previous.get("swap", "unknown")
-        warnings.append("缺少本轮换模型许可，继续保留原模型。")
+    if current.get("swap") == "yes":
+        if _SWAP_LIMIT.search(question):
+            current["swap"] = "no"
+            warnings.append("本轮包含换模限制，按不允许上线换模核对。")
+        elif previous.get("swap") != "yes" and not _grant_swap(final.get("swap_quote"), question):
+            current["swap"] = previous.get("swap", "unknown")
+            warnings.append("缺少明确换模许可，继续保留原模型。如需换模，请单独说明“我同意更换模型”。")
     if (previous.get("model") and current.get("model") and current["model"] != previous["model"]
             and not _quote(final.get("model_quote"), question)):
         current["model"] = previous["model"]
@@ -213,7 +258,7 @@ class SceneTurn:
         self.seen = {
             ref for turn in history for ref in REFERENCE.findall(turn["answer"]) if ref in self.records
         }
-        self.ratios = set()
+        self.trials = {}
         self.sent_bytes = 0
         self.turn = len(history) + 1
 
@@ -263,10 +308,13 @@ class SceneTurn:
             require(state["config"] in self.records, "指定配置超出本轮选型范围。")
         return ai_scope.evaluate_scene(self.material, state)
 
-    def _evaluate(self, state):
+    def _evaluate(self, state, *, trial=False):
         full = self._compute(state)
-        self.ratios.update(_ratios(full))
         result = {k: full[k] for k in ("summary", "gaps", "assumptions")}
+        if trial:
+            label = f"试算{len(self.trials) + 1}"
+            result["trialId"] = label
+            self.trials[label] = _ratios(full)
         for key in ("rows", "plan"):
             result[key] = full[key][:16]
             if len(full[key]) > 16:
@@ -317,7 +365,7 @@ class SceneTurn:
         require(isinstance(args, dict) and name in {t["name"] for t in self.tools()}, "工具或参数未获准。")
         if name == "lab_evaluate":
             require(set(args) == {"state"}, "请提供本次试算的完整条件。")
-            result = self._evaluate(normalize_state(args["state"]))
+            result = self._evaluate(normalize_state(args["state"]), trial=True)
             return self._account(result, _references(result))
         if name == "lab_slice":
             return self._slice(args)
@@ -359,8 +407,10 @@ class SceneTurn:
             # Do not publish a conclusion predicated on a permission the user never granted.
             answer = "LAB 核对提醒　" + "".join(warnings) + "\n\n" + result["summary"]
             charts.clear()
-        else:
-            _check_claims(answer.replace("**", ""), self.records, self.ratios | _ratios(result))
+        elif not _check_claims(text, self.records, _ratios(result), self.trials):
+            answer = "试算比例与当前目标不一致，已按当前目标重新核对。\n\n" + result["summary"]
+            choices = []
+            charts.clear()
         changes = _changes(self.previous, state, final, question, self.turn)
         version = digest(json.dumps([state, result], ensure_ascii=False, sort_keys=True))[:16]
         return answer.strip(), dict(state=state, result=result, suggestions=choices, changes=changes,

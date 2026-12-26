@@ -311,14 +311,15 @@ window.makeLabSceneAI = function(deps) {
           phrase(conditions(state)),assumptionsText,caveats,version+' · '+statement])];
       content=rows.map(r=>r.map(csvCell).join(',')).join('\r\n');
     }else{
+      // Omit the evidence field without rewriting names such as DeepSeek-R1.
+      const summaryConditions=conditions({...state,config:null});
       content=['场景选型摘要',version,statement,'',result.summary,
         ...result.rows.map(r=>line([r.name,r.branch,r.verdict,r.target])),
-        '', '核对条件',phrase(conditions(state))||'尚未明确',
+        '', '核对条件',phrase(summaryConditions)||'尚未明确',
         '试算假设',assumptionsText||'无额外假设','仍需核实',caveats||'请核对部署与实际流量。',
         '下一步',...(result.plan.length?unique(result.plan.map(r=>line([r.scene,r.action]))):
           result.rows.map(r=>line([r.name,r.branch,r.passed===true?'复核稳定性和实际流量':
-            r.passed===false?'请有明细权限的成员核对超限项，再安排复测':'核对业务条件和目标档实测'])))].join('\r\n')
-        .replace(/(^|[^a-zA-Z0-9])R\d+\b/g,'$1相关记录');
+            r.passed===false?'请有明细权限的成员核对超限项，再安排复测':'核对业务条件和目标档实测'])))].join('\r\n');
     }
     const file=new Blob(['\ufeff',content],{type:(plan?'text/csv':'text/plain')+';charset=utf-8'});
     const link=document.createElement('a');

@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+NODE = os.environ.get("LAB_QA_NODE") or shutil.which("node")
 sys.path[:0] = [str(ROOT), str(ROOT / "qa")]
 
 from scene_eval import TEMPLATES, clean_state, evaluate
@@ -292,7 +294,7 @@ class EvidenceTests(unittest.TestCase):
             publish(store, "withdraw", ["RUN-48"])
             self.assertFalse(scope()["sceneSettings"]["advice"])
 
-    @unittest.skipUnless(shutil.which("node"), "Node.js is required for JS parity checks")
+    @unittest.skipUnless(NODE, "Node.js is required for JS parity checks")
     def test_js_parity_for_exact_demand(self):
         rows = [record(1, "repo", model="甲", g=32), record(2, "repo", model="乙", g=1, out=220),
                 record(3, "repo", model="丙", g=8, out=180, ttft90=510),
@@ -323,7 +325,7 @@ process.stdout.write(JSON.stringify({templates,refs}));
             offset = selection.index(start)
             source += "\n" + selection[offset:selection.index(end, offset)]
         program = source + "\nconst payload=" + json.dumps([rows, states]) + ";\n" + script
-        result = subprocess.run(["node", "-"], input=program, encoding="utf-8",
+        result = subprocess.run([NODE, "-"], input=program, encoding="utf-8",
                                 capture_output=True, check=True, timeout=20)
         actual = json.loads(result.stdout)
         self.assertEqual(actual["templates"], {k: list(v) for k, v in TEMPLATES.items()})

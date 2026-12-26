@@ -38,6 +38,19 @@ def legacy_fixture(root):
 
 class TeamReleaseTests(unittest.TestCase):
     @patch.object(pipeline, "run_command")
+    def test_version_checks_match_both_consoles(self, run):
+        tree = Path(__file__).resolve().parents[1]
+        env = {"LAB_QA_NODE": "node"}
+        for browser in (False, True):
+            run.reset_mock()
+            pipeline.run_version_checks(sys.executable, tree, env, io.BytesIO(), browser=browser)
+            expected = pipeline.VERSION_JS + pipeline.VERSION_UNIT + (pipeline.SCENE_TESTS if browser else ())
+            self.assertEqual([cmd.args[0][-1].name for cmd in run.call_args_list], list(expected))
+        run.side_effect = pipeline.ReleaseError("failed")
+        with self.assertRaises(pipeline.ReleaseError):
+            pipeline.run_version_checks(sys.executable, tree, env, io.BytesIO(), browser=True)
+
+    @patch.object(pipeline, "run_command")
     def test_staged_groups_match_full_suite(self, run):
         log = io.BytesIO()
         tree = Path(__file__).resolve().parents[1]
