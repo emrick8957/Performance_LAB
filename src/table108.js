@@ -224,7 +224,8 @@ function t108TurnPage(button, compare) {
  // column sizing or view need the normal rebuild and natural width measurement.
  if (!info?.pageScope || !info.t.isConnected || !info.root.contains(button) ||
      !prev || !next || !label || !info.t.tBodies[0] || !V7_CACHE ||
-     S.view !== (compare ? 'compare' : 'history') || LC_ADMIN || LAB_SHARED.guest ||
+     S.view !== (compare ? 'compare' : 'history') || LC_ADMIN ||
+     (LAB_SHARED.guest && !LAB_SHARED.canValidateMemberSnapshot()) ||
      ui104Reset || ui104Last !== ui104Context() || t108Drag || t108Rendering ||
      $('overlay').classList.contains('open') || Object.keys(t108Widths(info)).length) return false;
 

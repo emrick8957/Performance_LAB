@@ -45,7 +45,7 @@ BASIC = "QA-only-gateway-passphrase"
 
 
 @contextmanager
-def site(transport):
+def site(transport, *, paging=False):
     """An actual AdminState, member gateway and Caddy configuration. No changes to system trust."""
     caddy = Path(os.environ["LAB_QA_CADDY"])
     tls, http, upstream, *_ = tls_ports()
@@ -60,7 +60,10 @@ def site(transport):
         path = Path(tmp)
         (path / "super-admin").mkdir()
         AdminState(path / "super-admin").provision(USER, origin, PASSWORD, FACTOR)
-        store = populate(tmp)
+        store = (
+            populate(tmp, (1024, 2048, 4096, 8192), (1, 2, 4, 8, 16, 32, 64))
+            if paging else populate(tmp)
+        )
         assert not personal_enabled(store)
         stack.enter_context(exclusive(store))
         app, gateway = named_site(
@@ -259,7 +262,78 @@ def analyze(a, intent):
     raise AssertionError("analysis timed out")
 
 
+def check_paging(page, origin, role, member_account):
+    prefix = "/member" if member_account else ""
+    base = origin + prefix
+    light = base + "/api/workspace?projection=light"
+    validated = member_account and role in ("analyst", "engineer")
+    page.set_default_timeout(15000)
+    for view, stem in (("history", ""), ("compare", "cmp-")):
+        with page.expect_response(light) as loaded:
+            page.goto(base + "/index.html?view=" + view)
+        page.wait_for_function("window.labReady === true")
+        assert page.evaluate("LAB_TEAM.role") == role
+        assert loaded.value.status == 200
+        assert bool(loaded.value.headers.get("x-lab-workspace-tag")) == validated
+        if view == "history":
+            with page.expect_response(light) as refreshed:
+                page.locator('.b7table [data-b7="sort"][data-k="qps"]').click()
+            response = refreshed.value
+            assert response.status == (204 if validated else 200)
+            assert bool(response.request.headers.get("x-lab-workspace-tag")) == validated
+            if validated:
+                assert response.headers["x-lab-workspace-tag"] == loaded.value.headers["x-lab-workspace-tag"]
+            if role in ("visitor", "shared"):
+                expect(page.locator('[data-b7="export"]')).to_have_count(0)
+        rows = page.locator(".b7table tbody tr[data-t108-row]")
+        previous = page.locator(f'.b7pager [data-b7="{stem}prev"]')
+        following = page.locator(f'.b7pager [data-b7="{stem}next"]')
+        expect(previous).to_be_disabled()
+        expect(following).to_be_enabled()
+        expect(rows).to_have_count(50)
+        if view == "compare":
+            rows.first.locator('input[data-b7check="pick"]').check()
+        keys = "rows => rows.map(r => r.dataset.t108Row)"
+        first = rows.evaluate_all(keys)
+        check = base + "/api/account/view" if validated else light
+        with page.expect_response(check) as next_read:
+            following.click()
+        assert next_read.value.status == 200
+        expect(rows).to_have_count(6)
+        expect(following).to_be_disabled()
+        assert len(set(first + rows.evaluate_all(keys))) == 56
+        with page.expect_response(check) as prev_read:
+            previous.click()
+        assert prev_read.value.status == 200
+        expect(rows).to_have_count(50)
+        assert rows.evaluate_all(keys) == first
+        if view == "compare":
+            expect(rows.first.locator('input[data-b7check="pick"]')).to_be_checked()
+        if role in ("visitor", "shared"):
+            expect(page.locator('[data-ai-id],[data-ai-page]')).to_have_count(0)
+
+
+def test_paging_roles():
+    errors = []
+    with site(Wire(), paging=True) as (origin, browser, store, _, _):
+        admin = control(browser, origin, errors)
+        before = store.get(admin=True)
+        for role in ("engineer", "analyst", "visitor"):
+            login = "qa-" + role
+            page, _ = member(browser, origin, errors, login, create(admin, login, role))
+            check_paging(page, origin, role, True)
+            page.close()
+        for login, role in (("lab", "shared"), ("guest", "visitor")):
+            page = tab(browser, errors, login)
+            check_paging(page, origin, role, False)
+            page.close()
+        assert not errors, errors
+        assert store.get(admin=True) == before
+    print("PASS member and shared paging, selections, conditional refresh and read-only controls")
+
+
 def run():
+    test_paging_roles()
     wire = Wire()
     errors = []
     with site(wire) as (origin, browser, store, gateway, plain):

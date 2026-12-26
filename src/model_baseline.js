@@ -348,10 +348,12 @@ function v7Page(rows, compare) {
 }
 
 const v7PageSteps = new Map([['prev', -1], ['next', 1], ['cmp-prev', -1], ['cmp-next', 1]]);
+function v7PageButton(button) {
+  return v7PageSteps.has(button.dataset.b7) && button.matches('button:not([data-v6]):not([data-lc])') &&
+    !!button.closest('#content .b7pager');
+}
 function v7MemberPageButton(button) {
-  return window.LAB_TEAM?.member && !LC_ADMIN && !LAB_SHARED.guest &&
-    v7PageSteps.has(button.dataset.b7) && button.closest('#content .b7pager') &&
-    !button.hasAttribute('data-v6') && !button.hasAttribute('data-lc');
+  return !LC_ADMIN && v7PageButton(button) && LAB_SHARED.canValidateMemberSnapshot();
 }
 
 // Member navigation already has an authenticated, revision-only read. Keep

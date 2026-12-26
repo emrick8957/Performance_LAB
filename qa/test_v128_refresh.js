@@ -16,9 +16,9 @@ const reply = (tag, body = state(7), status = 200) => ({
   text: status === 204 ? '' : typeof body === 'string' ? body : JSON.stringify(body)
 });
 
-function harness({member = true, guest = false, admin = false, view = 'history'} = {}) {
+function harness({member = true, guest = false, admin = false, view = 'history', role = 'engineer'} = {}) {
   const requests = [], content = {textContent: ''};
-  const team = {id: 'member:test', member, admin, control: admin, role: admin ? 'admin' : 'engineer', epoch: 1};
+  const team = {id: 'member:test', member, admin, control: admin, role: admin ? 'admin' : role, epoch: 1};
   const window = {LAB_TEAM: team, labTeamWork: {expire() { window.expired = true; }}};
   const dataset = {sharedLab: admin ? 'admin' : 'public', labApi: '/member', guest: String(guest)};
   const responses = [];
@@ -118,7 +118,18 @@ async function main() {
   f.responses.push(reply(A, null, 204));
   assert.throws(() => f.lab.refresh(true));
   assert.deepEqual(f.requests.at(-1), [full, null]);
-  for (const opts of [{view: 'caseCompare'}, {member: false}, {guest: true}, {admin: true, member: false}]) {
+  const analyst = harness({guest: true, role: 'analyst'});
+  analyst.responses.push(reply(A), reply(A, null, 204), reply(B, state(8)), reply(B, null, 403));
+  assert.ok(await analyst.lab.loadAsync());
+  assert.equal(analyst.lab.guest, true);
+  assert.equal(analyst.lab.refresh(), null);
+  assert.equal(analyst.lab.refresh().suites[0].id, 'TS-8');
+  assert.throws(() => analyst.lab.refresh());
+  assert.deepEqual(analyst.requests, [[light, null], [light, A], [light, A], [light, B]]);
+  console.log('PASS read-only analyst reuses a tagged snapshot and rechecks changes and denial');
+  for (const opts of [{view: 'caseCompare'}, {member: false}, {guest: true}, {admin: true, member: false},
+                      {role: 'visitor', guest: true}, {role: 'visitor'}, {role: 'shared', member: false},
+                      {role: 'analyst', guest: true, member: false}, {role: 'unknown'}]) {
     const c = harness(opts);
     c.responses.push(reply(A), reply(B, state(8)));
     assert.ok(await c.lab.loadAsync());

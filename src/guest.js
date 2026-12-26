@@ -25,6 +25,7 @@ if (LAB_SHARED.guest) {
     }
     const {view} = element.dataset;
     if (view) return views.has(view);
+    if (v7PageButton(element)) return true;
     if (element.matches('[data-heat-open]')) return true;
     if (element.closest('#bh-root') && element.matches('button,input,select') &&
         !element.matches('[data-hm="export"],[data-hm="png"]')) return true;

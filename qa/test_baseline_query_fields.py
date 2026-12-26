@@ -620,6 +620,8 @@ def test_shared(browser, stack, folder):
         assert visitor.goto(public+"/?view=history").ok
         assert visitor.evaluate("LAB_SHARED.guest")
         assert visitor.locator(".b7tablehead .b7pager").is_visible()
+        for action in ("prev", "next"):
+            expect(visitor.locator(f'.b7pager [data-b7="{action}"]')).to_be_disabled()
         visitor.locator(f'{TABLE} [data-t108-filter="output"]').click()
         visitor.get_by_role("checkbox", name="1K", exact=True).check()
         visitor.get_by_role("button", name="应用", exact=True).click()

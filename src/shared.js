@@ -22,8 +22,14 @@ const LAB_SHARED = (() => {
  // Never persist it or send it on a write, reload, full comparison or admin read.
  const memberTags = new WeakMap();
  const tagHeader = 'X-LAB-Workspace-Tag';
- const memberLight = path => path === '/api/workspace?projection=light' && !guest &&
-   window.LAB_TEAM?.member && !window.LAB_TEAM.admin && !window.LAB_TEAM.control;
+ // Analysts share the read-only shell with visitors. Only named engineers
+ // and analysts can validate a member snapshot. Write guards still use guest.
+ function canValidateMemberSnapshot() {
+  const team = window.LAB_TEAM;
+  return team?.member === true && !team.admin && !team.control &&
+    (team.role === 'analyst' || (team.role === 'engineer' && !guest));
+ }
+ const memberLight = path => path === '/api/workspace?projection=light' && canValidateMemberSnapshot();
  function rememberTag(value, path, tag){
   if(memberLight(path) && typeof tag === 'string' && /^[0-9a-f]{64}$/.test(tag)) memberTags.set(value,tag);
   return value;
@@ -229,7 +235,7 @@ const LAB_SHARED = (() => {
   if(change&&mode!=='local')throw Error('仅授权发布工作台可以更新公网门限。');
   return request(change?'POST':'GET',change,'/api/scene-limits');
  }
- return {mode,publicEntry,guest,named,command,reconcile,snapshotToken,
+ return {mode,publicEntry,guest,named,command,reconcile,snapshotToken,canValidateMemberSnapshot,
   actors:id=>server?.workActors?.[id]||{},fingerprint:id=>server?.workFingerprints?.[id],get sceneSummaryOnly(){return sceneSummaryOnly;},load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,sceneLimits,sceneAdvice,
   sceneReference:id=>server?.sceneRefs?.[id],
   loadAsync, sceneLimitsAsync:signal=>readAsync('/api/scene-limits',signal),sceneAdviceAsync:signal=>readAsync('/api/scene-advice',signal),

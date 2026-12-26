@@ -1,5 +1,9 @@
 # Performance LAB
 
+V1.2.10 恢复只读入口的基线查询和对比翻页。个人分析用户与工程师复用成员身份、工作区版本和轻量读取标记。游客、共享入口和管理员沿用原校验。详见[只读翻页和成员刷新](docs/系统设计与数据契约.md#v1210)。
+
+发布台的团队网关回归使用 56 条合成基线验证五种入口的前后翻页、末页、跨页选择和权限边界。运行 `node qa/test_v128_refresh.js` 验证轻量刷新协议。
+
 V1.2.9 优化首次打开和完整工作区对比。页面下载业务模板的同时读取工作区。服务端复用已校验的静态页面片段，并在一次对比内建立冻结行与报告列索引。详见[首屏与双路径对比](docs/系统设计与数据契约.md#v129)。
 
 在仓库根目录运行 `python -B -m unittest qa.test_v129_projection qa.test_v129_pages qa.test_v128_workspace` 和 `node qa/test_v129_boot.js`。构建后用 `python -B qa/benchmark_v128.py ../Performance_LAB_V1.2.8 --tagged-reference --pages` 对照同一份页面和同一临时工作区。追加 `--wide` 可模拟每条报告带 48 个额外列。
