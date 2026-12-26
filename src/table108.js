@@ -309,7 +309,7 @@ function t108CloseMenu(restoreFocus=false){
  if(restoreFocus===true)current?.button.focus({preventScroll:true});
 }
 function t108Clear(id,renderNow=true){delete t108Prefs.filters[id];t108Save();if(renderNow)render();}
-function t108ApplyRule(info,key,rule){const focus=info.compact?t108Menu?.button?.dataset.t108Filter:null;let map=t108Prefs.filters[info.id]||{};if(rule)map[key]=rule;else delete map[key];if(Object.keys(map).length)t108Prefs.filters[info.id]=map;else delete t108Prefs.filters[info.id];if(info.controlled==='work')dual.page=1;if(info.paged){if(info.id==='baseline-query')B7.page=1;else{B7.cmpPage=1;const eligible=new Set(v7cmpRows().map(r=>r.key));for(const k of [...B7.picked])if(!eligible.has(k))B7.picked.delete(k);}}t108Save();t108CloseMenu();if(info.root.id==='drawerbody'){t108FilterRows(info);}else render();
+function t108ApplyRule(info,key,rule){const focus=info.compact?t108Menu?.button?.dataset.t108Filter:null;let map=t108Prefs.filters[info.id]||{};if(rule)map[key]=rule;else delete map[key];if(Object.keys(map).length)t108Prefs.filters[info.id]=map;else delete t108Prefs.filters[info.id];if(info.controlled==='work')dual.page=1;if(info.paged){if(info.id==='baseline-query')B7.page=1;else{B7.cmpPage=1;const eligible=new Set(v7cmpRows().map(r=>r.key));for(const k of [...B7.picked])if(!eligible.has(k))B7.picked.delete(k);}}t108Save();t108CloseMenu();if(info.root.id==='drawerbody'){t108FilterRows(info);}else if(info.paged)v7refresh();else render();
  if(focus)t108TableSet.get(info.id)?.h.querySelector(`[data-t108-filter="${CSS.escape(focus)}"]`)?.focus({preventScroll:true});
 }
 function t108TagsMenu(info,key,menu,old){
@@ -458,7 +458,7 @@ document.addEventListener('click',e=>{
  if(b.hasAttribute('data-t108-point-recovery')){stop();t108PointRecovery();return;}
  if(b.hasAttribute('data-t108-point-apply')){stop();t108ApplyPointRecovery();return;}
  if(b.dataset.t108Filter!==undefined){stop();const i=t108Contexts.get(b.closest('table')),f=i?.fields.find(x=>x.key===b.dataset.t108Filter);if(i&&f)t108MenuOpen(i,f,b);return;}
- if(b.hasAttribute('data-t108-clear')||b.hasAttribute('data-t108-widthreset')||b.hasAttribute('data-t108-remove')){stop();const i=t108LookupBar(b);if(!i)return;if(b.hasAttribute('data-t108-widthreset'))t108RestoreWidth(i);else if(b.hasAttribute('data-t108-remove'))t108ApplyRule(i,b.dataset.t108Remove,null);else{delete t108Prefs.filters[i.id];t108Save();t108CloseMenu();if(i.root.id==='drawerbody')t108FilterRows(i);else{if(i.controlled==='work')dual.page=1;if(i.id==='baseline-query')B7.page=1;if(i.id==='baseline-compare')B7.cmpPage=1;render();}}return;}
+ if(b.hasAttribute('data-t108-clear')||b.hasAttribute('data-t108-widthreset')||b.hasAttribute('data-t108-remove')){stop();const i=t108LookupBar(b);if(!i)return;if(b.hasAttribute('data-t108-widthreset'))t108RestoreWidth(i);else if(b.hasAttribute('data-t108-remove'))t108ApplyRule(i,b.dataset.t108Remove,null);else{delete t108Prefs.filters[i.id];t108Save();t108CloseMenu();if(i.root.id==='drawerbody')t108FilterRows(i);else{if(i.controlled==='work')dual.page=1;if(i.id==='baseline-query')B7.page=1;if(i.id==='baseline-compare')B7.cmpPage=1;if(i.paged)v7refresh();else render();}}return;}
  if(b.dataset.t108Remark){stop();t108EditRemark(b.dataset.t108Remark);return;}
  if(b.dataset.t108SaveRemark){stop();t108SaveRemark(b.dataset.t108SaveRemark);return;}
  if(t108Menu&&!t108Menu.node.contains(b))t108CloseMenu();

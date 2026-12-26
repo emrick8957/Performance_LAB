@@ -253,6 +253,9 @@ def run_pipeline(config, git, revision, profile, deploy, log, stage):
         )
         if (tree / "src/pd_topology.js").is_file():
             run_command([config.node, tree / "qa/test_v125_pd.js"], log, cwd=tree)
+        projection_test = tree / "qa/test_v126_projection.js"
+        if projection_test.is_file():
+            run_command([config.node, projection_test], log, cwd=tree)
         if has_pa:
             for script in ("test_pa_algorithm.js", "test_pa_contracts.js"):
                 run_command([config.node, tree / "qa" / script], log, cwd=tree)

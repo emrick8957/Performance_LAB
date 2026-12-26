@@ -10,6 +10,12 @@ const LAB_SHARED = (() => {
  const draftKey='performance-lab-batch12-draft';
  const keys=['suites','results','imports'];
  let server=null, prepared=null;
+ const snapshotTokens = new WeakMap();
+ function snapshotToken(){
+  if(!server)return null;
+  if(!snapshotTokens.has(server))snapshotTokens.set(server,{});
+  return snapshotTokens.get(server);
+ }
  const copy=value=>JSON.parse(JSON.stringify(value));
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  function request(method,payload,path='/api/workspace'){
@@ -205,7 +211,7 @@ const LAB_SHARED = (() => {
   if(change&&mode!=='local')throw Error('仅授权发布工作台可以更新公网门限。');
   return request(change?'POST':'GET',change,'/api/scene-limits');
  }
- return {mode,publicEntry,guest,named,command,reconcile,
+ return {mode,publicEntry,guest,named,command,reconcile,snapshotToken,
   actors:id=>server?.workActors?.[id]||{},fingerprint:id=>server?.workFingerprints?.[id],get sceneSummaryOnly(){return sceneSummaryOnly;},load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,sceneLimits,sceneAdvice,
   sceneReference:id=>server?.sceneRefs?.[id],
   loadAsync, sceneLimitsAsync:signal=>readAsync('/api/scene-limits',signal),sceneAdviceAsync:signal=>readAsync('/api/scene-advice',signal),

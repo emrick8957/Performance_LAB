@@ -44,11 +44,11 @@ function frozenPrefixRatio(suite, row) {
   return prefixRatio(evidence?.rows.find(c => c.name === row.name)?.prefix_ratio);
 }
 
-function resultPrefixRatio(suite, run) {
+function resultPrefixRatio(suite, run, index) {
   const version = run?.configVersion;
   const frozenSuite = version && suite?.version !== version
     ? suite?.revisions?.find(revision => revision.snapshot?.version === version)?.snapshot : suite;
-  const row = resultCase102(frozenSuite, run);
+  const row = resultCase102(frozenSuite, run, index);
   if ((row?.phase ?? run?.raw?.phase ?? run?.raw?.['测试方式']) === '纯D') return null;
   return prefixRatio(run?.prefix_ratio) ?? frozenPrefixRatio(frozenSuite, row) ?? explicitHistoricalPrefix(run?.raw);
 }

@@ -26,16 +26,61 @@ function actualProduct9(s,r){if(r?.sourceKey){let h=BASE_HISTORY.find(x=>`${x['�
 const bjFormatter9=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
 function createdTime9(x){let t=x?new Date(x):null;return t&&Number.isFinite(+t)?bjFormatter9.format(t):'未记录'}
 // V1.0.9: the baseline table is a projection of only active, explicitly published baseline records.
-function baselineEntry103(r,db=DB){return r&&db.baselineGovernance?.active.find(entry=>entry.runId===r.id);}
-function baselineBinding103(r,db=DB){return r&&(r.baselineBinding||db.baselineGovernance?.bindings?.[r.id]?.binding||baselineEntry103(r,db)?.binding);}
-function baselineType103(r,db=DB){if(!r)return null;const active=baselineEntry103(r,db);if(active)return active.kind;let s=db.suites.find(s=>s.id===r.suiteId);if(!s)return null;let c=resultCase102(s,r);if(c?.maxSequence?.purpose==='probe'||c?.maxSequence&&!maxResult106(s,c,r).publishable)return null;if(s.profile.mode==='fixed')return 'fixed';if(s.profile.mode!=='slo')return null;if(r.finalBaseline?.active)return 'final';if(baselineBinding103(r,db)||r.publicationKind==='existing')return 'existing';return null;}
-function isBaselinePublished103(r,db=DB){if(db.baselineGovernance)return !!baselineEntry103(r,db);return !!(r?.valid&&r.published&&!r.publicationDeleted&&baselineType103(r,db));}
+// Ephemeral indexes for one synchronous projection. Never keep them across a write.
+// An ambiguous source may be displayed by first match, but cannot supply load evidence.
+function baselineReadIndex103() {
+  const entries = new Map(), suites = new Map(), runs = new Map();
+  const firstSource = new Map(), sources = new Map();
+  for (const entry of DB.baselineGovernance?.active || []) {
+    if (!entries.has(entry.runId)) entries.set(entry.runId, entry);
+  }
+  const index = {entries, suites, runs, sources, firstSource};
+  // A legacy offline file can have conflicting IDs. Match the original first
+  // lookup for display and last lookup for load evidence, only then allocating a second map.
+  function addFirst(map, key, value, evidence) {
+    if (map.has(key)) index[evidence] ??= new Map(map);
+    else map.set(key, value);
+    index[evidence]?.set(key, value);
+  }
+  for (const suite of DB.suites) addFirst(suites, suite.id, suite, 'evidenceSuites');
+  for (const run of DB.results) {
+    if (!isBaselinePublished103(run, DB, index)) continue;
+    addFirst(runs, run.id, run, 'evidenceRuns');
+    if (!run.sourceKey) continue;
+    if (!firstSource.has(run.sourceKey)) firstSource.set(run.sourceKey, run);
+    sources.set(run.sourceKey, sources.has(run.sourceKey) ? null : run);
+  }
+  return index;
+}
+
+function baselineSourceRun103(h, index) {
+  if (h?.__result) return index?.runs ? index.runs.get(h.__result)
+    : DB.results.find(r => r.id === h.__result && isBaselinePublished103(r));
+  const key = `${h?.['交付页签']}:${h?.['交付行号']}`;
+  return index?.firstSource ? index.firstSource.get(key)
+    : DB.results.find(r => r.sourceKey === key && isBaselinePublished103(r));
+}
+
+function baselineEntry103(r, db=DB, index) {
+  return r && (index ? index.entries.get(r.id) : db.baselineGovernance?.active.find(entry => entry.runId === r.id));
+}
+function baselineBinding103(r, db=DB, index) {
+  return r && (r.baselineBinding || db.baselineGovernance?.bindings?.[r.id]?.binding || baselineEntry103(r, db, index)?.binding);
+}
+function baselineType103(r,db=DB,index){if(!r)return null;const active=baselineEntry103(r,db,index);if(active)return active.kind;let s=index?index.suites.get(r.suiteId):db.suites.find(s=>s.id===r.suiteId);if(!s)return null;let c=resultCase102(s,r);if(c?.maxSequence?.purpose==='probe'||c?.maxSequence&&!maxResult106(s,c,r).publishable)return null;if(s.profile.mode==='fixed')return 'fixed';if(s.profile.mode!=='slo')return null;if(r.finalBaseline?.active)return 'final';if(baselineBinding103(r,db)||r.publicationKind==='existing')return 'existing';return null;}
+function isBaselinePublished103(r, db=DB, index) {
+  if (db.baselineGovernance) return !!baselineEntry103(r, db, index);
+  return !!(r?.valid && r.published && !r.publicationDeleted && baselineType103(r, db, index));
+}
 function baselinePublicationState103(r){if(isBaselinePublished103(r))return 'PUBLISHED';if(DB.baselineGovernance&&(r.published||DB.baselineGovernance.events?.some(event=>event.runId===r.id)))return 'HISTORICAL';return 'DRAFT';}
 function canPublishRun103(r,db=DB){let k=baselineType103(r,db);return !!(r?.valid&&!(db.baselineGovernance?baselineEntry103(r,db):r.published)&&!r.publicationDeleted&&(k==='fixed'||k==='existing')&&!pendingPrefixConflict(db.suites.find(s=>s.id===r.suiteId),r.identity,r.configVersion,db));}
 function publishedSourceKeys9(){return new Set(DB.results.filter(r=>isBaselinePublished103(r)&&r.sourceKey).map(r=>r.sourceKey))}
 // The sole active baseline-table projection. Archive and process Runs never become rows via a view switch.
-function baselineTable103(){let active=DB.results.filter(r=>isBaselinePublished103(r)),keys=new Set(active.filter(r=>r.sourceKey&&!DB.baselineGovernance).map(r=>r.sourceKey)),ids=new Set(active.map(r=>r.id));return D.history.filter(h=>h.__result?ids.has(h.__result):keys.has(`${h['交付页签']}:${h['交付行号']}`));}
-function visibleHistory9(_legacyScope='published'){return baselineTable103();}
+function baselineTable103(index = baselineReadIndex103()) {
+  return D.history.filter(h => h.__result ? index.runs.has(h.__result)
+    : !DB.baselineGovernance && index.sources.has(`${h['交付页签']}:${h['交付行号']}`));
+}
+function visibleHistory9(_legacyScope='published',options){return baselineTable103(options?.index);}
 function compareMethod9(r){if(!r.__result)return 'history';return suiteOf(r.__suite)?.profile?.mode||'unknown'}
 
 function legacyDraftTemplate(){return {step:1,maxStep:1,suite:'Unified',selected:[],model:V41,quant:'W4A8C16',weights:'',tokenizer:'',device:'Atlas 800I A3',cards:16,pcards:8,dcards:8,version:'0.32.0.RC1',build:'',cann:'',driver:'',firmware:'',product_combination:'',deploy:'PD分离',p:1,d:1,parallel:'P:DP4 PCP4 D:DP16',context:1048576,features:'',mode:'fixed',level:'low',paths:['ASCEND_NATIVE','MA_SERVICE'],nativeUrl:'',maUrl:'',nativeCredential:'',maCredential:'',cacheMethod:'待核：数据集共享前缀与实际复用率独立验证',dMechanism:'',legacyTTFT:null,searchMin:16,searchMax:128,searchStep:16,searchRateMin:0.5,searchRateMax:5,searchRateStep:0.5,scanMinN:500,scanFactor:10,scanRepeat:1,scanConfirmRepeat:3,scanRateCap:128,scanRateSeconds:120,scanOverrides:{},searchAxis:'concurrency',rows:[],sel:[],confirmed:false,generated:[],counter:0,copyOf:null,notes:''}}
@@ -55,7 +100,9 @@ const routeOpts=[['','全部路径'],['ASCEND_NATIVE','昇腾 · 已确认 / 已
 function routeOf(r){if(r.__route)return r.__route;let f=histFact(r);return f&&f['Run ID']?'ASCEND_NATIVE':'UNKNOWN'}
 function routeLabel(r){if(r.__route)return routeText(r.__route)+' · 已发布';return pathLabel(r)}
 function suiteOf(id){return DB.suites.find(s=>s.id===id)}
-function updateHistory(){let added=DB.results.filter(r=>isBaselinePublished103(r)&&(!r.sourceKey||DB.baselineGovernance)).map(r=>{let s=baselineFrozenSuite103(suiteOf(r.suiteId),r),c=resultCase102(s,r);if(!s||!c)return null;let v=r.values;return {'表格ID':'LOCAL','交付页签':'发布测试结果','交付行号':r.id,'原始行号':r.rowIndex,'来源图片':null,'行级版本':s.profile.version,'设备':s.profile.device,'模型原名':s.profile.model,'量化格式':s.profile.quant,'测试方式':c.phase,'部署形态':s.profile.deploy,'卡数':s.profile.cards,'P卡':PdTopology.roleValue(s.profile,'pcards'),'D卡':PdTopology.roleValue(s.profile,'dcards'),'P实例':PdTopology.roleValue(s.profile,'p'),'D实例':PdTopology.roleValue(s.profile,'d'),'并行策略':s.profile.parallel,'上下文长度':s.profile.context,'名义输入Token':c.input_len,'名义输出Token':c.output_len,'匹配输出Token':c.output_len,'实测平均输入原值':v.actual_input,'实测平均输出原值':v.actual_output,'匹配比例%':c.target_cache,[PREFIX_LABEL]:resultPrefixRatio(s,r),'卡TTFT(s)':executionTarget(c,'ttft'),'卡TPOT(ms)':executionTarget(c,'tpot'),'场景':scene9(s.profile,c),'产品组合':s.profile.product_combination||null,'总请求数':v.total_req,'最大并发':v.max_concurrency,'请求频率':v.request_rate,'TTFT均值(ms)':v.ttft_avg,'TPOT均值(ms)':v.tpot_avg,'TTFT P90(ms)':v.ttft_p90,'TPOT P90(ms)':v.tpot_p90,'输入吞吐':v.input_tps,'输出吞吐':v.output_tps,'E2E吞吐':v.total_tps,'QPS':v.qps,'记录性质':'导入实测（用户提供）','同显式SLO Case(排理论)':null,'负载映射Case':c.case_id,'备注':r.note,'__route':s.route,'__result':r.id,'__suite':s.id};}).filter(Boolean);D.history=[...BASE_HISTORY,...added]}
+function updateHistory(){
+  const index = baselineReadIndex103();
+  let added=DB.results.filter(r=>isBaselinePublished103(r,DB,index)&&(!r.sourceKey||DB.baselineGovernance)).map(r=>{let s=baselineFrozenSuite103(index.suites.get(r.suiteId),r),c=resultCase102(s,r,index);if(!s||!c)return null;let v=r.values;return {'表格ID':'LOCAL','交付页签':'发布测试结果','交付行号':r.id,'原始行号':r.rowIndex,'来源图片':null,'行级版本':s.profile.version,'设备':s.profile.device,'模型原名':s.profile.model,'量化格式':s.profile.quant,'测试方式':c.phase,'部署形态':s.profile.deploy,'卡数':s.profile.cards,'P卡':PdTopology.roleValue(s.profile,'pcards'),'D卡':PdTopology.roleValue(s.profile,'dcards'),'P实例':PdTopology.roleValue(s.profile,'p'),'D实例':PdTopology.roleValue(s.profile,'d'),'并行策略':s.profile.parallel,'上下文长度':s.profile.context,'名义输入Token':c.input_len,'名义输出Token':c.output_len,'匹配输出Token':c.output_len,'实测平均输入原值':v.actual_input,'实测平均输出原值':v.actual_output,'匹配比例%':c.target_cache,[PREFIX_LABEL]:resultPrefixRatio(s,r,index),'卡TTFT(s)':executionTarget(c,'ttft'),'卡TPOT(ms)':executionTarget(c,'tpot'),'场景':scene9(s.profile,c),'产品组合':s.profile.product_combination||null,'总请求数':v.total_req,'最大并发':v.max_concurrency,'请求频率':v.request_rate,'TTFT均值(ms)':v.ttft_avg,'TPOT均值(ms)':v.tpot_avg,'TTFT P90(ms)':v.ttft_p90,'TPOT P90(ms)':v.tpot_p90,'输入吞吐':v.input_tps,'输出吞吐':v.output_tps,'E2E吞吐':v.total_tps,'QPS':v.qps,'记录性质':'导入实测（用户提供）','同显式SLO Case(排理论)':null,'负载映射Case':c.case_id,'备注':r.note,'__route':s.route,'__result':r.id,'__suite':s.id};}).filter(Boolean);D.history=[...BASE_HISTORY,...added]}
 updateHistory();
 function saveDraft(){DB.draft=clone(W);if(PdTopology.mixed(DB.draft))PdTopology.freeze(DB.draft);if(LAB_SHARED.mode)LAB_SHARED.saveDraft(DB.draft);else persist()}
 function field(label,key,type='text',hint='',opts=null,value=W[key]){let v=value??'';return `<div class="field"><label for="w-${key}">${esc(label)}</label>${opts?`<select id="w-${key}" data-w="${key}">${opts.map(o=>{let a=Array.isArray(o)?o:[o,o];return `<option value="${esc(a[0])}" ${String(a[0])===String(v)?'selected':''}>${esc(a[1])}</option>`}).join('')}</select>`:`<input id="w-${key}" class="finput" data-w="${key}" type="${type}" ${type==='number'?'step="any"':''} value="${esc(v)}" placeholder="${type==='number'?'待绑定':'可留空待绑定'}">`}${hint?`<small>${esc(hint)}</small>`:''}</div>`}
@@ -508,7 +555,7 @@ function applyBulk(){
   saveDraft();closeDrawer();render();
 }
 function baselineFrozenSuite103(s,r){return s&&r?.configVersion!=null&&String(r.configVersion)!==String(s.version)?s.revisions?.find(x=>String(x.snapshot?.version)===String(r.configVersion))?.snapshot:s;}
-function resultCase102(s,r){return baselineBinding103(r)||s?.rows.find(c=>c.name===r?.name)}
+function resultCase102(s,r,index){return baselineBinding103(r,DB,index)||s?.rows.find(c=>c.name===r?.name)}
 function resultsFor(s){return DB.results.filter(r=>r.suiteId===s.id)}
 // Status is derived, not persisted: a publication target is a governed key, not a design-row count.
 function suiteStatus124({runs,published,pending,process,rejected,exported}){
@@ -798,9 +845,29 @@ const compactCols=[['path','测试路径'],['model','模型 / 量化'],['device'
 const fullCols=[['path','测试路径'],['model','模型 / 量化'],['device','设备 / 卡数'],['version','引擎版本'],['scene','场景'],['product','产品组合'],['phase','测试方式'],['caseId','标准Case'],['deploy','部署形态'],['instances','P / D实例'],['pcdc','P / D卡数'],['parallel','并行策略'],['context','上下文','Token'],['seq','输入 / 输出','目标Token'],['prefix',PREFIX_LABEL],['g','前缀数量'],['refSlo','标准SLO','TTFT(s) / TPOT(ms)'],['execSlo','本次评价目标','TTFT(s) / TPOT(ms)'],['strategy','测试方案'],['plannedNC','计划请求数 / 并发'],...METRICS8.map(m=>[m.runKey,m.label,m.unit]),['status','数据状态']];
 let detailCols='compact',baselineCols='compact';
 const pair=(x,y,d=4)=>`${fmt(x,d)} / ${fmt(y,d)}`;const ratePct=x=>finite(x)?(x*100).toFixed(2)+'%':'—';
+// The table needs only these fields. Keep the expensive per-metric display
+// formatting and link list in perfHistory for consumers of the full detail.
+function historySummary8(r, run, row, prefixRun, prefixSuite, index) {
+  const values = run?.values || {};
+  return {
+    caseId: r.__result ? (row?.case_id || r['负载映射Case']) + (row?.derived ? '（派生）' : '')
+      : r['同显式SLO Case(排理论)'] || r['负载映射Case'],
+    prefix: r['测试方式'] === '纯D' ? null : prefixRun
+      ? resultPrefixRatio(prefixSuite, prefixRun, index) : explicitHistoricalPrefix(r),
+    success: ratePct(values.success_rate), joint: ratePct(values.joint_slo_rate),
+    cacheActual: ratePct(values.actual_cache_rate),
+    status: run ? run.slo : historicalStatus8(r),
+    source: run ? run.file : `${r['交付页签']} · ${r['交付行号']}`
+  };
+}
+function historicalStatus8(r) {
+  const fact = histFact(r);
+  return isTheory(r) ? '理论计算' : fact?.['Run ID'] ? '人工确认实测 · 待正式验收' : fact ? '候选证据' : '历史参考';
+}
 function perfHistory(r){let f=histFact(r),p=r.__result?DB.results.find(x=>x.id===r.__result):null,s=p?suiteOf(p.suiteId):null,c=p?resultCase102(s,p):null,v=p?.values||{};let oldKey=`${r['交付页签']}:${r['交付行号']}`;let rm=rawMetrics8(r),extra8=Object.fromEntries(METRICS8.map(m=>[m.runKey,v[m.key]??rm[m.key]??null]));let links=DB.results.filter(x=>isBaselinePublished103(x)&&x.sourceKey===oldKey);
  const prefixRun=p||(links.length===1?links[0]:null), prefixSuite=prefixRun?suiteOf(prefixRun.suiteId):null;
- return {key:r.__result||oldKey,...extra8,scene:r['场景'],product:s?.profile?.product_combination||actualProduct9(null,{sourceKey:oldKey}),strategy:s?s.profile.mode==='fixed'?'固定负载':'固定SLO':'历史策略待核',plannedNC:c?pair(c.data_num,c.concurrency,0):'—',actualIn:r['实测平均输入原值'],actualOut:r['实测平均输出原值'],req:r['总请求数'],maxc:r['最大并发'],history:r,kind:r.__result?'published':'history',path:routeLabel(r),model:r['模型原名'],quant:r['量化格式'],device:r['设备'],cards:r['卡数'],version:r['行级版本'],phase:r['测试方式'],caseId:r.__result?(c?.case_id||r['负载映射Case'])+(c?.derived?'（派生）':''):r['同显式SLO Case(排理论)']||r['负载映射Case'],deploy:r['部署形态'],instances:r['部署形态']==='PD混部'?'不适用':pair(r['P实例'],r['D实例']),pcdc:r['部署形态']==='PD混部'?'不适用':pair(r['P卡'],r['D卡']),parallel:r['并行策略'],context:r['上下文长度'],seq:pair(r['名义输入Token'],r['匹配输出Token'],0),actual:pair(r['实测平均输入原值'],r['实测平均输出原值'],4),prefix:r['测试方式']==='纯D'?null:prefixRun?resultPrefixRatio(prefixSuite,prefixRun):explicitHistoricalPrefix(r),g:c?.prefix_num,refSlo:c?pair(c.ref_ttft,c.ref_tpot):'—',execSlo:pair(r['卡TTFT(s)'],r['卡TPOT(ms)']),nc:pair(r['总请求数'],r['最大并发'],0),sysc:p?v.system_concurrency:f?.['X｜系统并发数'],rate:r['请求频率'],ttft:r['TTFT均值(ms)'],tpot:r['TPOT均值(ms)'],ttftp90:r['TTFT P90(ms)'],tpotp90:r['TPOT P90(ms)'],duration:p?v.e2e:f?.['AA｜E2E时间(s)'],in:r['输入吞吐'],out:r['输出吞吐'],total:r['E2E吞吐'],qps:r['QPS'],success:ratePct(v.success_rate),joint:ratePct(v.joint_slo_rate),cacheActual:ratePct(v.actual_cache_rate),status:p?p.slo:isTheory(r)?'理论计算':f?.['Run ID']?'人工确认实测 · 待正式验收':f?'候选证据':'历史参考',published:!!p||links.length>0,links:links.map(x=>x.suiteId),source:p?p.file:`${r['交付页签']} · ${r['交付行号']}`}}
+ const summary = historySummary8(r, p, c, prefixRun, prefixSuite);
+ return {key:r.__result||oldKey,...extra8,scene:r['场景'],product:s?.profile?.product_combination||actualProduct9(null,{sourceKey:oldKey}),strategy:s?s.profile.mode==='fixed'?'固定负载':'固定SLO':'历史策略待核',plannedNC:c?pair(c.data_num,c.concurrency,0):'—',actualIn:r['实测平均输入原值'],actualOut:r['实测平均输出原值'],req:r['总请求数'],maxc:r['最大并发'],history:r,kind:r.__result?'published':'history',path:routeLabel(r),model:r['模型原名'],quant:r['量化格式'],device:r['设备'],cards:r['卡数'],version:r['行级版本'],phase:r['测试方式'],caseId:summary.caseId,deploy:r['部署形态'],instances:r['部署形态']==='PD混部'?'不适用':pair(r['P实例'],r['D实例']),pcdc:r['部署形态']==='PD混部'?'不适用':pair(r['P卡'],r['D卡']),parallel:r['并行策略'],context:r['上下文长度'],seq:pair(r['名义输入Token'],r['匹配输出Token'],0),actual:pair(r['实测平均输入原值'],r['实测平均输出原值'],4),prefix:summary.prefix,g:c?.prefix_num,refSlo:c?pair(c.ref_ttft,c.ref_tpot):'—',execSlo:pair(r['卡TTFT(s)'],r['卡TPOT(ms)']),nc:pair(r['总请求数'],r['最大并发'],0),sysc:p?v.system_concurrency:f?.['X｜系统并发数'],rate:r['请求频率'],ttft:r['TTFT均值(ms)'],tpot:r['TPOT均值(ms)'],ttftp90:r['TTFT P90(ms)'],tpotp90:r['TPOT P90(ms)'],duration:p?v.e2e:f?.['AA｜E2E时间(s)'],in:r['输入吞吐'],out:r['输出吞吐'],total:r['E2E吞吐'],qps:r['QPS'],success:summary.success,joint:summary.joint,cacheActual:summary.cacheActual,status:summary.status,published:!!p||links.length>0,links:links.map(x=>x.suiteId),source:summary.source}}
 function perfRun(s,c,r){let v=r?.values||{},display8=Object.fromEntries(METRICS8.map(m=>[m.runKey,v[m.key]==null?(!applicable8(c,m.key)?'不适用':null):m.unit==='%'?v[m.key]*100:v[m.key]])),ref=c.ref_ttft===null&&c.ref_tpot===null?'—':pair(c.ref_ttft,c.ref_tpot);return {key:r?.id||c.ecid,kind:'run',...display8,metricMeta:r?.metricProvenance||{},scene:actualScene9(s,c,r),product:actualProduct9(s,r),strategy:s.profile.mode==='fixed'?'固定负载':'固定SLO',plannedNC:pair(c.data_num,c.concurrency,0),run:r,caseId:c.case_id+(c.derived?'（派生）':''),name:c.name,phase:c.phase,path:routeText(s.route),model:s.profile.model,quant:s.profile.quant,device:s.profile.device,cards:s.profile.cards,version:s.profile.version,deploy:s.profile.deploy,instances:PdTopology.mixed(s.profile)?'不适用':pair(s.profile.p,s.profile.d),pcdc:PdTopology.mixed(s.profile)?'不适用':pair(s.profile.pcards,s.profile.dcards),parallel:s.profile.parallel,context:s.profile.context,seq:pair(c.input_len,c.output_len,0),actual:pair(v.actual_input,v.actual_output,4),prefix:r?resultPrefixRatio(s,r):frozenPrefixRatio(s,c),g:c.prefix_num,refSlo:ref,execSlo:sloPair8(c),nc:pair(v.total_req,v.max_concurrency,0),sysc:v.system_concurrency,rate:v.request_rate,ttft:v.ttft_avg,tpot:v.tpot_avg,ttftp90:v.ttft_p90,tpotp90:v.tpot_p90,duration:v.e2e,in:v.input_tps,out:v.output_tps,total:v.total_tps,qps:v.qps,...display8,status:r?r.slo:'待导入',published:r?.published,source:r?(LAB_SHARED.named?window.labTeamWork.actor(r.id,'import'):r.file):'设计参数',externalRun:r?.externalRun}}
 function sloPair8(c){return (c.phase==='纯D'?'不适用':fmt(executionTarget(c,'ttft')))+' / '+(c.phase==='纯P'?'不适用':fmt(executionTarget(c,'tpot')))}
 function perfCell(r,k){if(k==='prefix')return showPrefixRatio(r.prefix,r.phase);let mk=METRICS8.find(m=>m.runKey===k)?.key,meta=r.metricMeta?.[mk];if(meta?.type==='派生计算')return fmt(r[k],6)+`<span class="muted" title="${esc(meta.formula+'；'+meta.note)}">派生 / ${meta.denominator}${meta.denominatorType}</span>`;if(k==='model')return `<strong>${fmt(r.model)}</strong><span class="muted">${fmt(r.quant)}</span>`;if(k==='device')return `${fmt(r.device)}<span class="muted">${fmt(r.cards)} 卡</span>`;if(k==='caseId')return `${fmt(r.caseId)}${r.name?`<span class="muted">${esc(r.name)}</span>`:''}`;if(k==='path')return pill(r.path,r.path.startsWith('MA')?'blue':r.path.startsWith('昇腾')?'gray':'gray');if(k==='status')return `${pill(r.status,/超限|缺失|候选|待导入/.test(r.status)?'amber':'gray')}${r.published?'<span class="muted">已发布 / 关联</span>':''}`;return fmt(r[k],6)}

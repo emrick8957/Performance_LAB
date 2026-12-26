@@ -127,7 +127,14 @@ function maxImportCheck106(s,a,raws){for(let [i,r] of a.entries()){let c=r.basel
  }return a;}
 const maxValidateImportBefore106=validateImport;validateImport=function(s,rows,file,hash){return maxImportCheck106(s,maxValidateImportBefore106(s,rows,file,hash),rows);};
 const maxExistingBefore106=lcExistingValidate;lcExistingValidate=function(s,rows,file,hash){return maxImportCheck106(s,maxExistingBefore106(s,rows,file,hash),rows);};
-const maxKindBefore106=lcKind;lcKind=function(r){let s=suiteOf(r?.suiteId),c=s&&resultCase102(s,r);if(c?.maxSequence?.purpose==='probe')return '序列边界探索';return maxKindBefore106(r);};
+const maxKindBefore106=lcKind;
+lcKind=function(r, options) {
+  const index = options?.index;
+  const s = index ? index.suites.get(r?.suiteId) : suiteOf(r?.suiteId);
+  const c = s && resultCase102(s, r, index);
+  if (c?.maxSequence?.purpose === 'probe') return '序列边界探索';
+  return maxKindBefore106(r, options);
+};
 const maxPubLabelBefore106=lcPubLabel;lcPubLabel=function(r){let s=suiteOf(r?.suiteId),c=s&&resultCase102(s,r);if(c?.maxSequence){let a=maxResult106(s,c,r);if(c.maxSequence.purpose==='probe')return '已保存 · 序列边界探索（不入基线）';if(!a.publishable)return '已保存 · 长度条件待核（不入基线）';}return maxPubLabelBefore106(r);};
 const maxDetailBefore106=renderResultDetail;renderResultDetail=function(){let h=maxDetailBefore106(),s=suiteOf(selectedSuite);if(!s?.rows.some(isMaxRow106))return h;let probe=s.rows.every(c=>c.maxSequence?.purpose==='probe'),msg=note(probe?'W07序列边界探索：结果仅保存。各档长度可查询、导出；不认定最大支持能力或发布基线。':'W07最长序列：实际平均输入/输出须符合冻结目标且无已报告截断，方可发布已有/固定负载基线。均值一致仅初筛；自主摸高最终点还需要逐请求截断证据。','warning');if(probe)h=h.replaceAll('发布测试结果','保存探索结果').replaceAll('发布选中 / 全部有效结果','探索结果仅保存').replace('未选择时发布本套全部可发布Run。','探索过程不发布。');return h.replace('<div class="scope">',msg+'<div class="scope">');};
 function maxRunVerification(s,c,r){
@@ -141,7 +148,13 @@ function maxRunVerification(s,c,r){
   ])}</details>`;
 }
 // Use frozen length and token-accounting basis in compare; prevent cross-group mismatched-length rankings too.
-const maxFactBefore106=v7fact;v7fact=function(h){let f=maxFactBefore106(h),r=lcSourceRun(h),s=suiteOf(r?.suiteId),c=s&&resultCase102(s,r);if(c?.maxSequence){f.maxSequencePurpose=c.maxSequence.purpose;f.maxSequenceContext=c.maxSequence.effectiveContext;f.maxSequenceReserve=c.maxSequence.reserve;f.maxSequenceLengthStatus=maxResult106(s,c,r).status;f.baselineEvidence=(f.baselineEvidence||'')+' / '+f.maxSequenceLengthStatus;}return f;};
+const maxFactBefore106=v7fact;
+v7fact=function(h, options){
+  const index = options?.index;
+  const f=maxFactBefore106(h, options), r=lcSourceRun(h, index);
+  const s=index ? index.suites.get(r?.suiteId) : suiteOf(r?.suiteId);
+  const c=s && resultCase102(s, r, index);
+  if(c?.maxSequence){f.maxSequencePurpose=c.maxSequence.purpose;f.maxSequenceContext=c.maxSequence.effectiveContext;f.maxSequenceReserve=c.maxSequence.reserve;f.maxSequenceLengthStatus=maxResult106(s,c,r).status;f.baselineEvidence=(f.baselineEvidence||'')+' / '+f.maxSequenceLengthStatus;}return f;};
 V7FIELDS.push(['maxSequenceContext','W07有效上下文(Token)'],['maxSequenceReserve','W07模板预留(Token)'],['maxSequenceLengthStatus','W07长度核验']);
 // Render after committed W07 configuration edits so live previews stay consistent, without altering drafts when not selected.
 document.addEventListener('change',e=>{if(e.target.dataset.w?.startsWith('maxSequence')&&e.target.tagName==='INPUT'&&[3,4].includes(W.step))render();});
