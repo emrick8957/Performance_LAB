@@ -3627,6 +3627,19 @@ const scenarioSelection = (() => {
     });
     signal.addEventListener('abort', () => sceneWidths.disconnect(), { once: true });
 
+    // Native Tab scrolling treats the area under sticky columns as visible.
+    $('matrix').addEventListener('focusin', ({ target, currentTarget: matrix }) => {
+      if (!target.matches(':focus-visible') || !target.closest('tbody') ||
+          target.closest('.tier1, .tier2, .tier3, .noteCell') || matrix.scrollWidth <= matrix.clientWidth) return;
+      const group = matrix.querySelector('.h1 th');
+      if (!group?.offsetWidth) return; // The mobile cards have no frozen header.
+      const left = group.getBoundingClientRect().right + 4;
+      const right = matrix.getBoundingClientRect().left + matrix.clientLeft + matrix.clientWidth - 4;
+      const box = target.getBoundingClientRect();
+      if (box.left < left) matrix.scrollLeft -= Math.ceil(left - box.left);
+      else if (box.right > right) matrix.scrollLeft += Math.ceil(box.right - right);
+    }, { signal });
+
     function fitMatrix(root) {
       const t = root.querySelector('.big');
       const removeCfg = !boardAsk();

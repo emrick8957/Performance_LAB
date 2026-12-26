@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
 from test_baseline_query_fields import STORAGE, actual_service, fixture_pair, publish
 
 from test_shared_web import free_ports
@@ -134,7 +134,65 @@ def verify_rules(page):
     )
 
 
-def verify_scene_scroll(page, width):
+def wait_scene_table(page, expected, *, custom=False):
+    """Navigation may return before the selected view has restored its rows."""
+    try:
+        page.wait_for_function("window.labReady === true && S.view === 'scenarioSelection'", timeout=12000)
+        expect(page.locator("#matrix .sceneLine")).to_have_count(expected, timeout=12000)
+        expect(page.locator('#boardtools [data-act="exportBook"]')).to_be_enabled()
+        if custom:
+            expect(page.locator("#matrix .tier3")).to_contain_text(["=自定义任务"])
+            expect(page.locator("#matrix")).to_contain_text("<b>自定义描述</b>")
+    except (AssertionError, PlaywrightError):
+        state = page.evaluate("""() => {
+            const root = document.querySelector('#scene-selection')?.shadowRoot;
+            const info = {document:document.readyState, ready:!!window.labReady,
+                rows:root?.querySelectorAll('#matrix .sceneLine').length,
+                recover:!!root?.querySelector('[data-act="recover"]')};
+            try {
+                const keys = Object.keys(localStorage).filter(k => k.startsWith('performanceLAB.scene.'));
+                info.preferenceCount = keys.length;
+                if (keys.length === 1) info.customCount = JSON.parse(localStorage.getItem(keys[0])).custom?.length;
+            } catch { info.unreadable = true; }
+            return info;
+        }""")
+        print("Scene table readiness failure", expected, state)
+        raise
+
+
+def verify_scene_keyboard(page, summary):
+    matrix = page.locator("#matrix")
+    anchor = ".tier2 .fold" if summary else '[data-act="noteEdit"]'
+    matrix.locator(anchor).first.focus()
+
+    def scroll_right():
+        matrix.evaluate("m => { m.scrollTop = 0; m.scrollLeft = m.scrollWidth; }")
+
+    def tab(key, selector):
+        page.keyboard.press(key)
+        position = matrix.evaluate("""(m, selector) => {
+            const root = m.getRootNode(), el = root.activeElement;
+            if (!el?.matches(selector)) return {wrongFocus:el?.tagName};
+            const r = el.getBoundingClientRect(), bounds = m.getBoundingClientRect();
+            const hit = root.elementFromPoint(r.left + r.width/2, r.top + r.height/2);
+            return {visible:r.left >= m.querySelector('.h1 th').getBoundingClientRect().right - 1 &&
+                r.right <= bounds.left + m.clientLeft + m.clientWidth + 1,
+                hit:el.contains(hit), top:m.scrollTop};
+        }""", selector)
+        assert position == {"visible": True, "hit": True, "top": 0}, (key, selector, position)
+
+    scroll_right()
+    if not summary:
+        tab("Tab", ".bload button")
+        scroll_right()
+    tab("Tab", ".contextCell select")
+    if not summary:
+        scroll_right()
+        tab("Shift+Tab", ".bload button")
+    matrix.evaluate("m => { m.scrollLeft = 0; }")
+
+
+def verify_scene_scroll(page, width, *, summary=False):
     """Header geometry alone misses a later sticky cell painting over the title."""
     original = page.viewport_size
     page.set_viewport_size({"width": width, "height": 950})
@@ -177,6 +235,7 @@ def verify_scene_scroll(page, width):
             return issues;
         }""")
         assert not errors, (width, errors)
+        verify_scene_keyboard(page, summary)
     finally:
         page.set_viewport_size(original)
     print(f"PASS scene header and body stay aligned and unobstructed at {width}px")
@@ -295,9 +354,7 @@ def verify_book(page):
     esc()
     assert loc("#matrix .sceneLine").count() == 14
     page.reload()
-    loc("#matrix .sceneLine").first.wait_for()
-    assert loc("#matrix .sceneLine").count() == 14
-    assert "<b>自定义描述</b>" in loc("#matrix").inner_text()
+    wait_scene_table(page, 14, custom=True)
     data = download("exportBook", "#boardtools")
     assert "'=自定义任务" in str(data) and data[0][-1] == "初筛结果"
     for width in [1085, 390, 1450]:
@@ -308,8 +365,7 @@ def verify_book(page):
     loc('.side [data-view="history"].active').wait_for()
     assert not loc("#scene-selection").count()
     page.locator('.side [data-view="scenarioSelection"]').click()
-    loc("#matrix .sceneLine").first.wait_for()
-    assert loc("#matrix .sceneLine").count() == 14
+    wait_scene_table(page, 14, custom=True)
     assert not page.evaluate("""() => Object.keys(localStorage).filter(k=>k.startsWith('performanceLAB.scene.'))
         .some(k=>/QA-private|TS-QA|RUN-|PICK/.test(localStorage[k]))""")
     print(
@@ -595,6 +651,7 @@ def verify_summary(page, user):
     assert loc('.nav[data-view="design"]').is_visible() == (user == "lab")
     for mode in ("ask", "supply"):
         loc(f'#bControls [data-id="{mode}"]').click()
+        verify_scene_scroll(page, 1336 if mode == "ask" else 1580, summary=True)
         if mode == "supply":
             page.set_viewport_size({"width": 1085, "height": 850})
             loc("#bConf").select_option(label=next(v for v in loc("#bConf option").all_inner_texts() if "模型甲" in v))
@@ -650,8 +707,9 @@ def verify_summary(page, user):
         loc("#foldAll").click()
         loc("#bSearch").clear()
     loc('.nav[data-view="overview"]').click()
+    page.wait_for_function("window.labReady === true && S.view === 'overview'", timeout=12000)
     loc('.nav[data-view="scenarioSelection"]').click()
-    assert loc('#matrix .sceneLine').count() == 26 and export.is_enabled()
+    wait_scene_table(page, 26)
     assert not loc('#workspace [data-act="scene"]').count()
     print(f"PASS {user}: table-only navigation, both tabs, filters, folded CSV, no details or editing")
 
@@ -680,9 +738,9 @@ def shared_checks(browser, folder, errors):
                 page.set_default_timeout(6000)
                 loc = page.locator
                 assert page.goto(base + "/?view=scenarioSelection").ok
+                wait_scene_table(page, 26)
                 assert page.evaluate("LAB_SHARED.guest") == (user == "guest")
                 assert page.evaluate("LAB_SHARED.sceneSummaryOnly") == summary
-                assert loc("#matrix .sceneLine").count() == 26
                 if summary:
                     verify_summary(page, user)
                     assert not page.evaluate("""() => [localStorage, sessionStorage].some(store=>
@@ -691,7 +749,8 @@ def shared_checks(browser, folder, errors):
                     pref = "performanceLAB.scene.v1.public./"
                     page.evaluate("k=>sessionStorage.setItem(k,'prior-account')", pref)
                     page.reload()
-                    assert loc("#matrix .sceneLine").count() == 26 and not loc("#work").count()
+                    wait_scene_table(page, 26)
+                    assert not loc("#work").count()
                     assert page.evaluate("k=>sessionStorage.getItem(k)", pref) == "prior-account"
                     continue
                 for action in ["exportBook", "addScene", "taxonomy", "help"]:
