@@ -168,18 +168,21 @@ def verify_scene_keyboard(page, summary):
     def scroll_right():
         matrix.evaluate("m => { m.scrollTop = 0; m.scrollLeft = m.scrollWidth; }")
 
-    def tab(key, selector):
+    def tab(key, selector, *, at_top=True):
         page.keyboard.press(key)
         position = matrix.evaluate("""(m, selector) => {
             const root = m.getRootNode(), el = root.activeElement;
             if (!el?.matches(selector)) return {wrongFocus:el?.tagName};
             const r = el.getBoundingClientRect(), bounds = m.getBoundingClientRect();
             const hit = root.elementFromPoint(r.left + r.width/2, r.top + r.height/2);
-            return {visible:r.left >= m.querySelector('.h1 th').getBoundingClientRect().right - 1 &&
-                r.right <= bounds.left + m.clientLeft + m.clientWidth + 1,
-                hit:el.contains(hit), top:m.scrollTop};
+            const frozen = el.closest('.noteCell');
+            const left = frozen ? bounds.left : m.querySelector('.h1 th').getBoundingClientRect().right;
+            return {visible:r.left >= left - 1 && r.right <= bounds.left + m.clientLeft + m.clientWidth + 1 &&
+                r.top >= m.querySelector('.h2 th').getBoundingClientRect().bottom - 1 &&
+                r.bottom <= bounds.top + m.clientTop + m.clientHeight + 1,
+                hit:el.contains(hit), atTop:m.scrollTop === 0};
         }""", selector)
-        assert position == {"visible": True, "hit": True, "top": 0}, (key, selector, position)
+        assert position == {"visible": True, "hit": True, "atTop": at_top}, (key, selector, position)
 
     scroll_right()
     if not summary:
@@ -189,7 +192,22 @@ def verify_scene_keyboard(page, summary):
     if not summary:
         scroll_right()
         tab("Shift+Tab", ".bload button")
-    matrix.evaluate("m => { m.scrollLeft = 0; }")
+    # Return to a control covered by the two sticky header rows, including a frozen note.
+    selector = ".contextCell select" if summary else ".noteCell button"
+    controls = matrix.locator(selector)
+    target = controls.nth(controls.count() // 2)
+    target.focus()
+    page.keyboard.press("Tab")
+    covered = target.evaluate("""el => {
+        const m = el.closest('#matrix'), bottom = m.querySelector('.h2 th').getBoundingClientRect().bottom;
+        const r = el.getBoundingClientRect();
+        m.scrollTop += r.bottom - bottom + 3;
+        return el.getBoundingClientRect().bottom < bottom;
+    }""")
+    assert covered
+    tab("Shift+Tab", selector, at_top=False)
+    expect(target).to_be_focused()
+    matrix.evaluate("m => { m.scrollLeft = 0; m.scrollTop = 0; }")
 
 
 def verify_scene_notes(page, expected, *, summary=False):
@@ -438,6 +456,20 @@ def verify_current_limits_and_manual(browser, db, errors):
         def choose(c):
             loc(f'#evidence [aria-label="将 {c} 设为建议并发"]').click()
 
+        def check_supply_reload(manual):
+            def saved_settings():
+                saved = page.evaluate("""() => JSON.parse(localStorage.getItem(
+                    Object.keys(localStorage).find(k => k.startsWith('performanceLAB.scene.'))))""")
+                assert saved["method"] == "supply" and saved["supplyGoal"] == "bulk"
+                assert list(saved["manual"].values()) == manual
+                assert "RUN-" not in str(saved) and "QA-private" not in str(saved)
+                return saved
+
+            before = saved_settings()
+            page.reload()
+            wait_scene_table(page, 13)
+            assert saved_settings() == before
+
         def check_trial(expected, share=None):
             control("refSettings", "#checkCapacity").click()
             if share is not None:
@@ -498,13 +530,10 @@ def verify_current_limits_and_manual(browser, db, errors):
         assert exported["建议并发"] == exported["实测并发"] == "64"
         assert exported["选型意见"] == "手动指定" and exported["最高实测达标并发"] == "96"
         control("deskApply", "#tools").click()
-        page.reload()
+        expect(row).to_contain_text("手动指定")
+        check_supply_reload([{"c": 64, "g": 64}])
         assert "手动指定" in row.inner_text() and "约 320 人" in row.inner_text()
         assert row.locator(".bpeak").inner_text() == "96"
-        saved = page.evaluate("""() => JSON.parse(localStorage.getItem(
-            Object.keys(localStorage).find(k => k.startsWith('performanceLAB.scene.'))))""")
-        assert list(saved["manual"].values()) == [{"c": 64, "g": 64}]
-        assert "RUN-" not in str(saved) and "QA-private" not in str(saved)
         item = next(r for r in export("exportBook", "#boardtools") if "跨文件修复" in r.values())
         assert item["指标对应并发"] == "64" and "手动指定" in item["初筛结果"]
         gate(1.5)
@@ -527,7 +556,8 @@ def verify_current_limits_and_manual(browser, db, errors):
         check_trial("80 ÷ 20% = 400 人")
         assert "约 320 人" in row.inner_text()
         control("deskApply", "#tools").click()
-        page.reload()
+        expect(row).to_contain_text("约 400 人")
+        check_supply_reload([])
         assert "手动指定" not in row.inner_text() and "约 400 人" in row.inner_text()
     print("PASS current gates only, manual levels, isolation, cancel, persistence, risks, CSV and automatic restore")
 
