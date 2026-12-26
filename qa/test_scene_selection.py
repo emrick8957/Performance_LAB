@@ -192,6 +192,25 @@ def verify_scene_keyboard(page, summary):
     matrix.evaluate("m => { m.scrollLeft = 0; }")
 
 
+def verify_scene_notes(page, expected, *, summary=False):
+    """Every expanded scene must show its own note, not just a tooltip or edit icon."""
+    matrix = page.locator("#matrix")
+    expect(matrix.locator(".tier3 .task")).to_have_count(expected)
+    expect(matrix.locator(".noteCell")).to_have_count(expected)
+    missing = matrix.evaluate("""(m, summary) => {
+        const tasks = Array.from(m.querySelectorAll('.tier3 .task'));
+        const selector = summary ? '.noteCell span.inlineNote' : '.noteCell button.inlineNote';
+        return tasks.filter(task => {
+            const note = task.closest('tr').querySelector(selector);
+            const text = note?.querySelector('span');
+            const box = text?.getBoundingClientRect();
+            return !box?.width || !box.height || !text.innerText.trim() || text.innerText !== note.title ||
+                (summary && task.title !== note.title);
+        }).map(task => task.innerText);
+    }""", summary)
+    assert not missing, (page.viewport_size, missing)
+
+
 def verify_scene_scroll(page, width, *, summary=False):
     """Header geometry alone misses a later sticky cell painting over the title."""
     original = page.viewport_size
@@ -204,10 +223,11 @@ def verify_scene_scroll(page, width, *, summary=False):
             const root = m.getRootNode(), group = m.querySelector('.h1 th');
             const headings = m.querySelector('.h2').cells;
             const cells = m.querySelector('.sceneLine').cells;
-            const count = matchMedia('(max-width:1215px)').matches ? 3 : 4;
+            const count = 4;
             const max = m.scrollWidth - m.clientWidth;
-            if (max <= 0 || group.colSpan !== count || !cells[count].matches('.bload'))
-                return [{max, columns:group.colSpan, count}];
+            if (max <= 0 || group.colSpan !== count || !cells[count]?.matches('.bload') ||
+                !headings[3]?.textContent.includes('场景描述') || !cells[3]?.matches('.noteCell'))
+                return [{max, columns:group.colSpan, fourth:headings[3]?.textContent}];
             const issues = [], rect = cell => cell.getBoundingClientRect();
             const hit = (cell, y) => {
                 const r = rect(cell);
@@ -235,6 +255,7 @@ def verify_scene_scroll(page, width, *, summary=False):
             return issues;
         }""")
         assert not errors, (width, errors)
+        verify_scene_notes(page, 13, summary=summary)
         verify_scene_keyboard(page, summary)
     finally:
         page.set_viewport_size(original)
@@ -272,7 +293,8 @@ def verify_book(page):
         page.keyboard.press("Escape")
 
     main_table(26)
-    verify_scene_scroll(page, 1336)
+    for width in (1180, 731, 1215, 1216, 1336):
+        verify_scene_scroll(page, width)
     tap("bGoal", "bulk", "#bFilter")
     main_table()
     save("01-按需求选配置")
@@ -340,8 +362,9 @@ def verify_book(page):
     data = download("exportBook", "#boardtools")
     assert len(data) == 27 and all(len(r)==17 for r in data) and data[0][-1]=="初筛结果"
     tap("foldAll")
-    for width in [1085, 390, 1450]:
+    for width in [1085, 731, 730, 390, 1450]:
         page.set_viewport_size({"width": width, "height": 900})
+        verify_scene_notes(page, 13)
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         assert repair.first.locator(".bpeak").is_visible()
         assert repair.first.locator(".bnum").is_visible()
@@ -359,6 +382,8 @@ def verify_book(page):
     assert "'=自定义任务" in str(data) and data[0][-1] == "初筛结果"
     for width in [1085, 390, 1450]:
         page.set_viewport_size({"width": width, "height": 900})
+        verify_scene_notes(page, 14)
+        expect(loc("#matrix .noteCell").get_by_text("<b>自定义描述</b>", exact=True)).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
         assert loc("#matrix").evaluate("el=>el.clientWidth>0")
     page.locator('.side [data-view="history"]').click()
@@ -651,6 +676,7 @@ def verify_summary(page, user):
     assert loc('.nav[data-view="design"]').is_visible() == (user == "lab")
     for mode in ("ask", "supply"):
         loc(f'#bControls [data-id="{mode}"]').click()
+        verify_scene_scroll(page, 1180, summary=True)
         verify_scene_scroll(page, 1336 if mode == "ask" else 1580, summary=True)
         if mode == "supply":
             page.set_viewport_size({"width": 1085, "height": 850})
@@ -666,6 +692,7 @@ def verify_summary(page, user):
         for goal in ("fast", "bulk", "both"):
             loc(f'#bFilter [data-id="{goal}"]').click()
             assert loc('#matrix .sceneLine').count() == (26 if goal == "both" else 13)
+            verify_scene_notes(page, 13, summary=True)
         loc("#bStatus").select_option(label="待补测")
         assert 0 < loc('#matrix .sceneLine').count() < 26
         loc("#bStatus").select_option(label="全部结果")
@@ -674,6 +701,8 @@ def verify_summary(page, user):
         loc('#matrix [data-act="clearSearch"]').click()
         loc("#bSearch").fill("跨文件修复")
         assert loc("#matrix .sceneLine").count() == 2
+        description = loc("#matrix .noteCell .inlineNote span").inner_text()
+        assert description
         for cell in (".tier3", ".bload", ".bnum", ".meas", ".baction"):
             loc("#matrix " + cell).first.click()
             if loc('#quickDialog[open]').count():
@@ -701,10 +730,12 @@ def verify_summary(page, user):
         with file.path().open(encoding="utf-8-sig", newline="") as src:
             rows = list(csv.DictReader(src))
         assert len(rows) == 2 and all(r["三级场景"] == "跨文件修复" for r in rows)
+        assert all(r["场景描述"] == description for r in rows)
         assert {r["模式"] for r in rows} == {"低时延", "高吞吐"}
         assert ("目标并发" if mode == "ask" else "建议并发") in rows[0]
         assert all(key not in str(rows) for key in ("QA-private", "TS-QA", "RUN-", "测试批次"))
         loc("#foldAll").click()
+        verify_scene_notes(page, 1, summary=True)
         loc("#bSearch").clear()
     loc('.nav[data-view="overview"]').click()
     page.wait_for_function("window.labReady === true && S.view === 'overview'", timeout=12000)

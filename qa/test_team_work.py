@@ -725,6 +725,7 @@ def browser_check():
     from serve_shared import named_site
     from super_admin import COOKIE, TLS_HEADER, AdminState, totp
     from team_gateway import MEMBER_COOKIE
+    from test_scene_selection import verify_scene_scroll, wait_scene_table
 
     origin = "https://workbench.invalid"
     with TemporaryDirectory() as temp, sync_playwright() as pw:
@@ -994,6 +995,12 @@ def browser_check():
             publish,
             lambda: store.baseline(publish, admin=True),
         )
+        # The member summary has no edit button to fall back on if the note column disappears.
+        engineer.goto(origin + "/member/index.html?view=scenarioSelection")
+        wait_scene_table(engineer, 26)
+        verify_scene_scroll(engineer, 1180, summary=True)
+        engineer.locator('#bControls [data-id="supply"]').click()
+        verify_scene_scroll(engineer, 1180, summary=True)
         analyst.goto(origin + "/member/index.html?view=history")
         assert not errors and not failures, (errors, failures)
         analyst.locator('[data-ai-id="' + rid + '"]').check()

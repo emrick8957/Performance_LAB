@@ -1198,7 +1198,7 @@ select.compact {
     margin-top: 5px;
   }
 }
-@media (max-width: 730px) {
+@media (width < 731px) {
   .qgrid.more,
   .qgrid.loads,
   .qgrid.more.capacity {
@@ -1430,7 +1430,7 @@ select.compact {
 .sample #series {
   max-width: 100%;
 }
-@media (max-width: 730px) {
+@media (width < 731px) {
   .mainResult .scroll {
     border: none;
     overflow: visible;
@@ -2381,7 +2381,7 @@ select.compact {
     gap: 3px !important;
   }
 }
-@media (max-width: 730px) {
+@media (width < 731px) {
   #content .pagehead .tag {
     display: none;
   }
@@ -2782,7 +2782,7 @@ select.compact {
   color: #577286;
   font-weight: 400;
 }
-@media (max-width: 730px) {
+@media (width < 731px) {
   .book .bopt .bmeta.flat {
     display: none;
   }
@@ -3025,8 +3025,7 @@ select.compact {
   .matrix .big .loadlink {
     font-size: 12px;
   }
-  /* Keep both header rows and the body on the same side of the group boundary.
-     The compact layout folds the description into the third column. */
+  /* Keep both header rows and all four scene cells on the same side of the boundary. */
   .matrix .big :is(.tier1, .tier2, .tier3, .noteCell) {
     position: sticky;
     z-index: 2;
@@ -3036,8 +3035,7 @@ select.compact {
     background: white;
   }
   .matrix .big .h1 th:first-child,
-  .matrix .big .h2 th:nth-child(-n+3),
-  .matrix .big:not(.compact-notes) .h2 th:nth-child(4) {
+  .matrix .big .h2 th:nth-child(-n+4) {
     z-index: 5;
   }
   .matrix .big .h1 th:first-child,
@@ -3053,7 +3051,7 @@ select.compact {
   .matrix .big .tier3 {
     left: var(--scene-left-3);
   }
-  .matrix .big:not(.compact-notes) .h2 th:nth-child(4),
+  .matrix .big .h2 th:nth-child(4),
   .matrix .big .noteCell {
     left: var(--scene-left-4);
   }
@@ -3179,7 +3177,7 @@ select.compact {
     padding-right: 11px;
   }
 }
-@media (max-width: 730px) {
+@media (width < 731px) {
   .big .noteCell {
     grid-column: 1/-1;
     max-width: none;
@@ -3442,7 +3440,7 @@ select.compact {
   min-width: 0;
   word-break: break-word;
 }
-@media (max-width: 730px) {
+@media (width < 731px) {
   .drawer.editScene #drawerhead {
     padding: 12px 13px;
   }
@@ -3557,7 +3555,7 @@ select.compact {
     max-width: none;
   }
 }
-@media (max-width: 730px) {
+@media (width < 731px) {
   .big .task .userpin {
     display: inline-block;
     margin: 0 0 0 7px;
@@ -4346,9 +4344,6 @@ select.compact {
   .matrix table.big.condensed5 .lastcol {
     width: 82px;
   }
-  .matrix table.big.condensed5.compact-notes .tier3 {
-    padding: 5px 18px 5px 5px;
-  }
   .matrix table.big.condensed5 .bmodel {
     white-space: normal;
     word-wrap: break-word;
@@ -4368,17 +4363,14 @@ select.compact {
   .matrix table.big.condensed5 .action {
     position: sticky;
   }
-  .smallNote5 {
-    position: absolute;
-    top: calc(50% - 11px);
-    right: 0;
-    background: transparent;
-    padding: 3px;
-    color: #718fa3;
-    border: 0;
-  }
   .matrix table.big.condensed5 .task {
     text-align: left;
+  }
+}
+/* Leave space for the 132px context column beside the four frozen cells. */
+@media (min-width: 731px) and (max-width: 800px) {
+  .matrix table.big.condensed5 .descCol {
+    width: 112px;
   }
 }
 .kHdr,
@@ -4858,7 +4850,7 @@ select.compact {
     overflow-wrap: anywhere;
   }
 }
-@media (max-width: 730px) {
+@media (width < 731px) {
   .matrix .big.supply .bload {
     grid-column: 1/-1;
   }
@@ -5233,7 +5225,7 @@ select.compact {
   font-size: 12px;
   color: #506c80;
 }
-@media (max-width: 730px) {
+@media (width < 731px) {
   #shotTrial .trialPlans,
   #shotTrial .trialPlans tbody {
     display: block;

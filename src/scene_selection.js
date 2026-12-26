@@ -3615,7 +3615,7 @@ const scenarioSelection = (() => {
     const smallDesktop = matchMedia('(min-width:731px) and (max-width:1215px)');
     const mediumSupply = matchMedia('(min-width:1216px) and (max-width:1439px)');
     // The browser distributes spare width between columns in the compact table.
-    // Only the first three widths affect the left edges, even with a description.
+    // The first three widths determine the left edges of all four frozen columns.
     const sceneWidths = new ResizeObserver(([entry]) => {
       const table = entry.target.closest('table');
       if (!table?.isConnected) return;
@@ -3642,35 +3642,19 @@ const scenarioSelection = (() => {
 
     function fitMatrix(root) {
       const t = root.querySelector('.big');
-      const removeCfg = !boardAsk();
-      const removeDesc = smallDesktop.matches;
-      if (!t || !(removeDesc || (removeCfg && mediumSupply.matches))) return;
+      const supply = !boardAsk();
+      const compact = smallDesktop.matches || (supply && mediumSupply.matches);
+      if (!t || !compact) return;
       t.classList.add('condensed5');
+      // Only the supply view omits the two configuration columns. Keep the scene group intact.
+      if (!supply) return;
       const head1 = t.querySelector('.h1'),
         head2 = t.querySelector('.h2');
-      if (removeCfg) {
-        head1.cells[3].remove();
-        head2.cells[head2.cells.length - 1].remove();
-        head2.cells[head2.cells.length - 1].remove();
-        t.querySelectorAll('col.cardcol,col.modelcol,td.bmodel,td.bcard').forEach((el) => el.remove());
-      }
-      if (removeDesc) {
-        t.classList.add('compact-notes');
-        head1.cells[0].colSpan = 3;
-        head2.cells[3].remove();
-        t.querySelector('.descCol').remove();
-        t.querySelectorAll('.noteCell').forEach((td) => {
-          if (summaryOnly) return td.remove();
-          const btn = td.querySelector('button');
-          btn.title = btn.innerText || '编辑描述';
-          btn.className = 'smallNote5';
-          btn.innerHTML = ico('pen', 12);
-          td.previousElementSibling.append(btn);
-          td.remove();
-        });
-      }
-      const removed = (removeCfg ? 2 : 0) + Number(removeDesc);
-      t.querySelectorAll('.shortsum').forEach((td) => (td.colSpan -= removed));
+      head1.cells[3].remove();
+      head2.lastElementChild.remove();
+      head2.lastElementChild.remove();
+      t.querySelectorAll('col.cardcol,col.modelcol,td.bmodel,td.bcard').forEach((el) => el.remove());
+      t.querySelectorAll('.shortsum').forEach((td) => (td.colSpan -= 2));
     }
     for (const query of [smallDesktop, mediumSupply]) {
       query.addEventListener('change', () => {
