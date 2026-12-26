@@ -27,6 +27,7 @@ PLANNED = {
     "concurrency": ("planned_concurrency", "计划最大并发数(个)"),
 }
 OBSERVED_LOAD = {"data_num": "total_req", "concurrency": "max_concurrency"}
+SHORT_LOAD = "负载无效：总请求数 N 小于最大并发数 C，仅保留原值"
 PRIVATE = re.compile(r"://|(?:bearer\s+|(?:authorization|password|api[_ -]?key|密码|密钥|令牌)\s*[:=])", re.I)
 
 
@@ -61,6 +62,12 @@ def cell(value, field, source):
         return {"value": numeric, "status": "known", "source": source}
     status = "unknown" if str(value).strip() in ("", "—", "-", "未知", "未采集", "待绑定") else "invalid"
     return {"value": None, "status": status, "source": source}
+
+
+def short_load(n, c):
+    """Never combine one observed count with a frozen cap from another source."""
+    count, concurrency = number(n, "total_req"), number(c, "concurrency")
+    return count is not None and count.isdigit() and concurrency is not None and int(count) < int(concurrency)
 
 
 def compact(label):
@@ -272,7 +279,10 @@ def projection(workspace, fingerprint):
             continue
         cells = load_cells(workspace, frozen, row, run, binding, work, original, problem, columns)
         observed = {k: display_scalar((run.get("values") or {}).get(k)) for k in OBSERVED}
-        base.update(load=cells, issues=[], version=display_scalar(frozen.get("version")), observed=observed,
+        invalid = (short_load(observed["total_req"], observed["max_concurrency"])
+                   or short_load(cells["data_num"]["value"], cells["concurrency"]["value"]))
+        base.update(load=cells, issues=[SHORT_LOAD] if invalid else [],
+                    version=display_scalar(frozen.get("version")), observed=observed,
                     optional={k: display_scalar(frozen["profile"].get(k)) for k in OPTIONAL},
                     targets={k: display_scalar(row.get(k) if row.get("sloSource") or row.get(k) is not None else row.get("ref_" + k)) for k in ("ttft", "tpot")})
         records.append(base)

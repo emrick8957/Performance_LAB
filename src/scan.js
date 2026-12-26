@@ -186,7 +186,31 @@ p.cases=p.cases.map((c,i)=>({...c,search_group_id:groupFor(s,s.rows[i]),scan_axi
 const origMapping10=mappingFor;mappingFor=function(s){return origMapping10(s).map((m,i)=>{let c=s.rows[i];return c.scanKey?{...m,search_group_id:groupFor(s,c),scan_axis:c.scanAxis,scan_level:c.scanAxis==='concurrency'?c.concurrency:c.request_rate,scan_round:c.scanRound||1,scan_kind:c.scanKind}:m})};
 const origTemplate10=templateMatrix8;templateMatrix8=function(s){let m=origTemplate10(s);if(!s.rows.some(c=>c.scanKey))return m;let n=templateInfo8.length;m.headers.splice(n,0,'摸高组ID','摸高变量','计划摸高档位(C或req/s)','摸高轮次','运行阶段');m.notes.splice(n,0,'配置冻结的组标识','concurrency或request_rate','按摸高变量解释；不是实测','同组补测轮次','explore/refine/confirm');m.rows.forEach((r,i)=>{let c=s.rows[i];r.splice(n,0,groupFor(s,c),c.scanAxis,c.scanAxis==='concurrency'?c.concurrency:c.request_rate,c.scanRound,c.scanKind)});return m};
 // Do not claim a scan result matched its planned load just because the Case ID matched.
-const origValidateImport10=validateImport;validateImport=function(s,rows,file,hash){let a=origValidateImport10(s,rows,file,hash);for(let r of a){let c=s.rows.find(x=>x.name===r.name);if(!c?.scanKey)continue;let gid=r.raw['摸高组ID']??r.raw.search_group_id;if(gid!=null&&gid!==''&&String(gid)!==groupFor(s,c))r.errors.push('摸高组ID与冻结配置不一致');let level=r.raw['计划摸高档位(C或req/s)']??r.raw.scan_level,exp=c.scanAxis==='concurrency'?c.concurrency:c.request_rate;if(level!=null&&level!==''&&Number(level)!==exp)r.errors.push('计划摸高档位与冻结配置不一致');let ax=r.raw['摸高变量']??r.raw.scan_axis;if(ax!=null&&ax!==''&&ax!==c.scanAxis)r.errors.push('摸高变量与冻结配置不一致');r.valid=r.errors.length===0&&!r.duplicate;}return a};
+const origValidateImport10=validateImport;
+validateImport=function(s,rows,file,hash){
+  const accepted=origValidateImport10(s,rows,file,hash);
+  for(const r of accepted){
+    const c=s.rows.find(x=>x.name===r.name);
+    if(!c)continue;
+    for(const [key,cell] of Object.entries(r.raw)){
+      const value=String(cell??'').trim();
+      if(!value)continue;
+      const header=normHeader8(key);
+      if(header==='摸高组id'||header==='search_group_id'){
+        // Bare IDs occur in legacy templates. Never truncate a supplied signature.
+        if(value!==c.searchGroup&&value!==groupFor(s,c))r.errors.push('摸高组ID与冻结配置不一致');
+      }else if(header==='计划摸高档位(c或req/s)'||header==='scan_level'){
+        const expected=c[c.scanAxis];
+        if(!c.scanAxis||BASELINE_KEY.decimal(cell)===null||
+           BASELINE_KEY.decimal(cell)!==BASELINE_KEY.decimal(expected))r.errors.push('计划摸高档位与冻结配置不一致');
+      }else if((header==='摸高变量'||header==='scan_axis')&&value!==c.scanAxis){
+        r.errors.push('摸高变量与冻结配置不一致');
+      }
+    }
+    r.valid=r.errors.length===0&&!r.duplicate;
+  }
+  return accepted;
+};
 // Publication is handled by lifecycle.js; process Runs are saved on import, never published.
 function baselineKind10(h){let r=h?.__result?DB.results.find(r=>r.id===h.__result):DB.results.find(r=>r.published&&r.sourceKey===`${h?.['交付页签']}:${h?.['交付行号']}`);if(!r)return '历史参考';if(r.finalBaseline?.active)return '最终基线';return suiteOf(r.suiteId)?.profile.mode==='slo'?'摸高过程':r.sourceKey?'历史已关联':'固定负载结果';}
 compareMethod9=function(h){let k=baselineKind10(h);if(k==='摸高过程')return 'slo_process';if(k==='最终基线')return 'slo_final';if(!h.__result)return 'history';return suiteOf(h.__suite)?.profile?.mode||'unknown'};

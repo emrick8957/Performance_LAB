@@ -993,6 +993,20 @@ def historical_suite(state, package, *, validated=None):
     }
 
 
+def scan_export_id(suite, row):
+    """Rebuild src/scan.js groupFor from the matched frozen case, never from report cells."""
+    group = governance.scan_group(suite, row)
+    if group is None:
+        return None
+    base, route, environment, axis, workload, fixed, maximum = group
+    signature = store.javascript_json([route, *environment, axis, *workload, fixed])
+    if maximum is not None:
+        # W07's JSON.stringify preserves the frozen plan's field order. Its
+        # lengths and limits are integers. Sorting these keys changes old IDs.
+        signature = signature[:-1] + "," + store.json_text(maximum) + "]"
+    return base + "~" + browser_hash(signature)
+
+
 def make_run(state, suite, raw, kind, index, seen, batch, samples):
     ids, values, cells, meta = parse_report(raw)
     source_key = ids.get("source_key")
@@ -1082,7 +1096,10 @@ def make_run(state, suite, raw, kind, index, seen, batch, samples):
             "历史负载与冻结配置不符",
         )
     prefix = governance.evidence_prefix(state, suite, row, {})
-    governance.check_report(suite, row, {"raw": raw}, prefix, kind)
+    try:
+        governance.check_report(suite, row, {"raw": raw}, prefix, kind)
+    except governance.KeyErrorDetail as exc:
+        raise Problem("、".join(exc.fields), 422) from exc
     for aliases, target in [
         (("卡ttft(s)", "ttft_limit"), row.get("ttft")),
         (("卡tpot(ms)", "tpot_limit"), row.get("tpot")),
@@ -1107,23 +1124,16 @@ def make_run(state, suite, raw, kind, index, seen, batch, samples):
             ),
             "回填的计划、门限或档位与冻结用例不符",
         )
-    for key in (
-        "phase",
-        "测试方式",
-        "search_group_id",
-        "摸高组id",
-        "scan_axis",
-        "摸高变量",
-    ):
+    for key in ("phase", "测试方式", "scan_axis", "摸高变量"):
+        target = "phase" if key in ("phase", "测试方式") else "scanAxis"
         if key in cells:
-            target = (
-                "phase"
-                if key in ("phase", "测试方式")
-                else "scanAxis"
-                if key in ("scan_axis", "摸高变量")
-                else "searchGroup"
-            )
-            require(cells[key] == row.get(target), "阶段或摸高组与冻结用例不符")
+            require(cells[key] == row.get(target), "阶段或摸高变量与冻结用例不符")
+    reported_groups = [cells[k] for k in ("search_group_id", "摸高组id") if k in cells]
+    if reported_groups:
+        # Older clients used the bare searchGroup. A supplied suffix is
+        # evidence of the full configuration and must match exactly.
+        allowed = {row.get("searchGroup"), scan_export_id(suite, row)}
+        require(all(g in allowed for g in reported_groups), "摸高组ID与冻结用例不符")
     if row.get("scene"):
         require(
             not ids.get("scene") or ids["scene"] == row["scene"], "场景与冻结配置不符"
@@ -1253,6 +1263,11 @@ def old_file_hash(rows):
         )
         + "]"
     )
+    return browser_hash(raw)
+
+
+def browser_hash(raw):
+    """Equivalent to stableHash in workflow.js, including non-BMP text."""
     number = 2166136261
     for character in raw:
         unit = ord(character)

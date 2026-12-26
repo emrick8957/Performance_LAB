@@ -11,7 +11,7 @@ import json
 import math
 import re
 
-from shared_store import SCENE_DEFAULTS, SCENE_LOADS, scene_references
+from shared_store import SCENE_DEFAULTS, SCENE_LOADS, scene_references, scene_topology_valid
 
 
 # Names and trial concurrency match src/scene_selection.js catalogTree + initialScenario.
@@ -297,10 +297,9 @@ def _eligible(row):
             return False
     if row.get("path") not in ("MA", "昇腾", "MA_SERVICE", "ASCEND_NATIVE"):
         return False
-    if row.get("deploy") == "PD分离":
-        return (all(positive(k) for k in ("p", "d", "pcards", "dcards"))
-                and row["pcards"] + row["dcards"] == row["cards"])
-    return row.get("deploy") == "PD混部"
+    if row.get("deploy") == "PD分离" and not all(positive(k) for k in ("p", "d", "pcards", "dcards")):
+        return False
+    return scene_topology_valid(row)
 
 
 def _evidence_index(records, gaps):

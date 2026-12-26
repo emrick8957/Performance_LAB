@@ -737,8 +737,70 @@ function parseJSONResults(t){let a=JSON.parse(t);if(!Array.isArray(a))a=a.result
 async function unzipEntries(bytes,include=name=>name.startsWith('xl/')||name.startsWith('_rels/')){let b=new Uint8Array(bytes),v=new DataView(b.buffer,b.byteOffset,b.byteLength),e=-1;for(let i=b.length-22;i>=Math.max(0,b.length-65557);i--)if(v.getUint32(i,true)===0x06054b50){e=i;break}if(e<0)throw Error('XLSX ZIP目录损坏');let n=v.getUint16(e+10,true),p=v.getUint32(e+16,true),out={};if(n>1000)throw Error('工作簿文件过多');let total=0;for(let i=0;i<n;i++){if(v.getUint32(p,true)!==0x02014b50)throw Error('XLSX目录异常');let method=v.getUint16(p+10,true),size=v.getUint32(p+20,true),rawSize=v.getUint32(p+24,true),nl=v.getUint16(p+28,true),el=v.getUint16(p+30,true),cl=v.getUint16(p+32,true),off=v.getUint32(p+42,true),name=new TextDecoder().decode(b.slice(p+46,p+46+nl));p+=46+nl+el+cl;if(!include(name))continue;if(rawSize>25e6||(total+=rawSize)>75e6)throw Error('XLSX解压规模超出离线原型限制');let local=off+30+v.getUint16(off+26,true)+v.getUint16(off+28,true);let data=b.slice(local,local+size);if(method===8){if(typeof DecompressionStream==='undefined')throw Error('浏览器不支持XLSX解压，请转换CSV');data=new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())}else if(method!==0)throw Error('不支持的ZIP压缩类型');if(data.length!==rawSize)throw Error('XLSX解压长度不符');out[name]=new TextDecoder().decode(data)}return out}
 function xml(t){let x=new DOMParser().parseFromString(t||'','application/xml');if(x.getElementsByTagName('parsererror').length)throw Error('XML无法解析');return x}
 const xtags=(x,k)=>Array.from(x.getElementsByTagNameNS('*',k));
-function matrixXlsx(files,path,ss){let x=xml(files[path]),a=[];for(let r of xtags(x,'row')){let row=[];for(let c of xtags(r,'c')){let col=(c.getAttribute('r')||'A').replace(/\d/g,''),j=0;for(let k of col)j=j*26+k.charCodeAt(0)-64;let type=c.getAttribute('t'),vv=xtags(c,'v')[0]?.textContent??'',z=type==='s'?ss[Number(vv)]??'':type==='inlineStr'?xtags(c,'t').map(t=>t.textContent).join(''):type==='b'?vv==='1':type==='str'||type==='e'?vv:vv===''?null:finite(Number(vv))?Number(vv):vv;row[j-1]=z}if(row.some(v=>v!==null&&v!==undefined&&v!==''))a.push(row)}return a}
-async function parseXLSX(buf){let files=await unzipEntries(buf);let wb=xml(files['xl/workbook.xml']),rels=xml(files['xl/_rels/workbook.xml.rels']),rm=new Map(xtags(rels,'Relationship').map(x=>[x.getAttribute('Id'),x.getAttribute('Target')]));let ss=files['xl/sharedStrings.xml']?xtags(xml(files['xl/sharedStrings.xml']),'si').map(x=>xtags(x,'t').map(t=>t.textContent).join('')):[];let result=[];for(let s of xtags(wb,'sheet')){let id=s.getAttribute('r:id')||s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id'),t=rm.get(id);if(!t)continue;let p=t.startsWith('/')?t.slice(1):'xl/'+t;let a=matrixXlsx(files,p,ss);if(a.length)result.push({name:s.getAttribute('name'),matrix:a})}if(!result.length)throw Error('XLSX无可读取的数据页签');return result}
+// Excel stores a percentage as a fraction. Only scale cells whose *column*
+// expects percentage points. A 0.5 in an unformatted (%) column means 0.5%.
+function xlsxPercentageStyles(styles) {
+  if (!styles) return new Set();
+  const doc=xml(styles);
+  const codes=new Map(xtags(doc,'numFmt').map(f=>[f.getAttribute('numFmtId'),f.getAttribute('formatCode')||'']));
+  const formats=xtags(doc,'cellXfs')[0];
+  const result=new Set();
+  if (formats) xtags(formats,'xf').forEach((xf,i)=>{
+    const id=xf.getAttribute('numFmtId');
+    // A quoted or escaped % is a literal. Valid rates are non-negative,
+    // so use the positive section. Zero is unchanged under either scale.
+    const code=(codes.get(id)||'').replace(/"[^"]*"|\\.|[_*].|\[[^\]]*\]/g,'').split(';')[0];
+    if (id==='9'||id==='10'||code.includes('%')) result.add(i);
+  });
+  return result;
+}
+function xlsxPercentColumn(header) {
+  const name=normHeader8(header);
+  return (name.endsWith('(%)') && M8[reportHeaders.get(name)]?.unit==='%') ||
+    prefixPercentHeaders.some(k=>normHeader8(k)===name);
+}
+function xlsxColumnNumber(letters) {
+  let index=0;
+  for (const letter of letters) index=index*26+letter.charCodeAt(0)-64;
+  return index-1;
+}
+function matrixXlsx(files,path,ss,percentStyles=new Set()) {
+  const doc=xml(files[path]), matrix=[], columnStyles=new Map();
+  if (percentStyles.size) {
+    for (const col of xtags(doc,'col')) {
+      if (!col.hasAttribute('style')) continue;
+      const last=Math.min(+col.getAttribute('max'),16384);
+      for (let j=Math.max(1,+col.getAttribute('min'));j<=last;j++)
+        columnStyles.set(j-1,+col.getAttribute('style'));
+    }
+  }
+  let percentCols;
+  for (const r of xtags(doc,'row')) {
+    const row=[];
+    const rowStyle=r.getAttribute('s');
+    for (const c of xtags(r,'c')) {
+      const j=xlsxColumnNumber((c.getAttribute('r')||'A').replace(/\d/g,''));
+      const type=c.getAttribute('t'), vv=xtags(c,'v')[0]?.textContent??'';
+      let value=type==='s'?ss[Number(vv)]??'':type==='inlineStr'?xtags(c,'t').map(t=>t.textContent).join(''):
+        type==='b'?vv==='1':type==='str'||type==='e'?vv:vv===''?null:finite(Number(vv))?Number(vv):vv;
+      if (percentCols?.[j] && finite(value) &&
+          percentStyles.has(Number(c.getAttribute('s')??rowStyle??columnStyles.get(j)??0))) {
+        // Decimal shift keeps 0.29 equal to the CSV cell 29, without using
+        // Excel's rounded display value. Preserve the unit in the raw row.
+        const [digits,power=0]=String(value).split('e');
+        const points=Number(digits+'e'+(Number(power)+2));
+        value=String(points).includes('e') ? points : String(points)+'%';
+      }
+      row[j]=value;
+    }
+    if (row.some(v=>v!==null&&v!==undefined&&v!=='')) {
+      if (!percentCols) percentCols=row.map(xlsxPercentColumn);
+      matrix.push(row);
+    }
+  }
+  return matrix;
+}
+async function parseXLSX(buf){let files=await unzipEntries(buf);let wb=xml(files['xl/workbook.xml']),rels=xml(files['xl/_rels/workbook.xml.rels']),rm=new Map(xtags(rels,'Relationship').map(x=>[x.getAttribute('Id'),x.getAttribute('Target')]));let ss=files['xl/sharedStrings.xml']?xtags(xml(files['xl/sharedStrings.xml']),'si').map(x=>xtags(x,'t').map(t=>t.textContent).join('')):[];const percentStyles=xlsxPercentageStyles(files['xl/styles.xml']);let result=[];for(let s of xtags(wb,'sheet')){let id=s.getAttribute('r:id')||s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id'),t=rm.get(id);if(!t)continue;let p=t.startsWith('/')?t.slice(1):'xl/'+t;let a=matrixXlsx(files,p,ss,percentStyles);if(a.length)result.push({name:s.getAttribute('name'),matrix:a})}if(!result.length)throw Error('XLSX无可读取的数据页签');return result}
 const stableHash=t=>{let h=2166136261;for(let c of t)h=Math.imul(h^c.charCodeAt(0),16777619)>>>0;return h.toString(16).padStart(8,'0')};
 function sampleHistoryRows(){return BASE_FACTS.filter(f=>f['Run ID']).map(f=>({case_id:f['Case ID'],run_id:f['Run ID'],source_key:f['源页签']+':'+f['源行'],model:f['A｜模型'],device:f['L｜设备'],engine_version:'0.32.0.RC1',route:'ASCEND_NATIVE',quantization:f['B｜数据格式'],actual_input:f['T｜平均输入'],actual_output:f['U｜平均输出'],total_req:f['V｜总请求数'],max_concurrency:f['W｜最大并发数'],concurrency:f['X｜系统并发数'],'TTFT avg':f['Y｜TTFT平均(ms)'],'TPOT avg':f['Z｜TPOT平均(ms)'],input_token_throughput:f['AB｜输入吞吐(tps)'],output_token_throughput:f['AD｜输出吞吐(tps)'],total_token_throughput:f['AF｜E2E吞吐(tps)'],qps:f['AH｜QPS'],'E2E_time':f['AA｜E2E时间(s)'],input_tps_per_card:f['AC｜单卡输入吞吐(tps)'],output_tps_per_card:f['AE｜单卡输出吞吐(tps)'],e2e_tps_per_card:f['AG｜单卡E2E吞吐(tps)']}))}
 
@@ -782,10 +844,53 @@ function importActions(rows) {
   return {n,errors,duplicates:rows.length-n-errors,detail:effects.join('，')||'没有可保存的内容',
     label:n?'确认导入有效记录':verified?'保存配置核实':conflicts?'保存配置异常':'无可导入记录'};
 }
-function validateImport(s,rows,file,hash,deferPrefix=false){let accepted=[],seen=new Map();for(let i=0;i<rows.length;i++){let raw=rows[i],errors=[],warnings=[];let nm=lookup(raw,'name'),cid=lookup(raw,'case_id'),run=String(lookup(raw,'run_id')??'').trim(),sourceKey=lookup(raw,'source_key'),v=metricValues(raw),match=nm?s.rows.filter(x=>x.name===String(nm)):cid?s.rows.filter(x=>x.case_id===String(cid)):[];let c=match.length===1?match[0]:null;if(!c)errors.push(match.length>1?'此用例有多个执行配置，请填写模板中的运行名称（name）':'当前测试套中找不到对应执行用例，请核对运行名称和用例编号');let metricProvenance=c?enrich8(s,c,v,raw,sourceKey):{};for(let [key,meta] of Object.entries(metricProvenance)){if(meta.type==='派生计算')warnings.push(M8[key].label+'按配置'+meta.denominatorType+meta.denominator+'计算，实际参与卡数待核');if(['input_token_throughput_avg','prefill_token_throughput'].includes(key)&&meta.type==='原始导入')warnings.push(M8[key].label+'沿用文件原值，比较前请核对统计口径');if(c&&!applicable8(c,key)&&v[key]!=null)warnings.push(M8[key].label+'不适用于本阶段，仅保留原值');}if(c&&cid&&String(cid)!==c.case_id)errors.push('运行名称与用例编号指向不同用例，请核对模板');let expected={suite_id:s.id,profile_route:s.route,model:s.profile.model,device:s.profile.device,version:s.profile.version,quant:s.profile.quant,product_combination:sourceKey?actualProduct9(s,{sourceKey}):s.profile.product_combination||null};for(let [k,val] of Object.entries(expected)){let actual=lookup(raw,k);if(actual!==null&&actual!==''&&String(actual)!==String(val)&&!(k==='profile_route'&&routeText(s.route)===String(actual)))errors.push('来源字段 '+k+' 与测试套不一致')}for(let [k,x] of Object.entries(v)){if(Number.isNaN(x)||finite(x)&&x<0)errors.push(importedMetricLabels[k]+' 非法数值');if(['success_rate','joint_slo_rate','actual_cache_rate'].includes(k)&&finite(x)&&x>1)errors.push(importedMetricLabels[k]+' 应为0~1或百分数字符串')}if(!METRICS8.slice(6,21).some(m=>finite(v[m.key])))errors.push('没有可识别的性能指标');if(finite(v.actual_input)&&c&&v.actual_input!==c.input_len)warnings.push('实测平均输入与目标不同');if(finite(v.actual_output)&&c&&v.actual_output!==c.output_len)warnings.push('实测平均输出与目标不同');if(c&&s.profile.mode==='fixed'&&finite(v.total_req)&&v.total_req!==c.data_num)warnings.push('实际总请求数与设计不同，不能严格回放');if(c&&s.profile.mode==='fixed'&&finite(v.max_concurrency)&&v.max_concurrency!==c.concurrency)warnings.push('实际最大并发与设计不同');if(c&&!sourceKey&&lookup(raw,'scene')&&String(lookup(raw,'scene'))!==scene9(s.profile,c))errors.push('场景与冻结测试套不一致');if(c&&sourceKey&&s.profile.product_combination&&actualProduct9(s,{sourceKey})!==s.profile.product_combination)errors.push('历史产品组合与测试套不一致');if(!lookup(raw,'profile_route'))warnings.push('沿用测试套路径，文件未提供路径');let ref=null;
+// Keep the aliases in sync with baseline_governance.frozen_report_conflicts.
+// Every supplied alias must agree. Measured fields remain separate from targets.
+const frozenReportFields = new Map(Object.entries({
+  cards:['总卡数(张)','总卡数','卡数(张)','卡数','cards','card_count','total_cards'],
+  pcards:['P卡数(张)','P卡数','P卡','pcards','p_cards'],
+  dcards:['D卡数(张)','D卡数','D卡','dcards','d_cards'],
+  input_len:['目标输入(Token)','planned_input'],
+  output_len:['目标输出(Token)','planned_output'],
+  data_num:['计划总请求数(个)','planned_total_req','planned_requests'],
+  concurrency:['计划最大并发数(个)','planned_concurrency'],
+  request_rate:['计划请求速率(req/s)','planned_request_rate','planned_rate'],
+  deploy:['部署形态','deploy'], phase:['测试方式','phase'],
+  model:['模型'], quant:['数据格式'], device:['设备'], version:['引擎版本'],
+}).flatMap(([key,names])=>names.map(name=>[normHeader8(name),key])));
+
+function frozenReportErrors(profile,row,raw,external=false){
+  const conflicts=[];
+  for(const [label,actual] of Object.entries(raw||{})){
+    const field=frozenReportFields.get(normHeader8(label));
+    if(!field||actual==null||String(actual).trim()==='')continue;
+    if((field==='pcards'||field==='dcards')&&!PdTopology.split(profile))continue;
+    if(external&&['data_num','concurrency','request_rate'].includes(field))continue;
+    const source=['input_len','output_len','data_num','concurrency','request_rate','phase'].includes(field)?row:profile;
+    const expected=source[field];
+    if(expected==null)continue;
+    if(['model','quant','device','version','deploy','phase'].includes(field)){
+      if(String(actual).trim()!==String(expected).trim())conflicts.push(label);
+    }else{
+      const value=BASELINE_KEY.decimal(actual,field!=='request_rate');
+      if(value===null||value!==BASELINE_KEY.decimal(expected)){
+        const cards=['cards','pcards','dcards'].includes(field);
+        conflicts.push(cards ? label+'（文件 '+(value??'格式无效')+'，测试套 '+expected+'）' : label);
+      }
+    }
+  }
+  return conflicts.length?['回填与冻结不符：'+conflicts.join('、')]:[];
+}
+function validateImport(s,rows,file,hash,deferPrefix=false){let accepted=[],seen=new Map();for(let i=0;i<rows.length;i++){let raw=rows[i],errors=[],warnings=[];let nm=lookup(raw,'name'),cid=lookup(raw,'case_id'),run=String(lookup(raw,'run_id')??'').trim(),sourceKey=lookup(raw,'source_key'),v=metricValues(raw),match=nm?s.rows.filter(x=>x.name===String(nm)):cid?s.rows.filter(x=>x.case_id===String(cid)):[];let c=match.length===1?match[0]:null;if(!c)errors.push(match.length>1?'此用例有多个执行配置，请填写模板中的运行名称（name）':'当前测试套中找不到对应执行用例，请核对运行名称和用例编号');
+ if(c)errors.push(...frozenReportErrors(s.profile,c,raw,deferPrefix));
+ let metricProvenance=c&&!errors.length?enrich8(s,c,v,raw,sourceKey):{};for(let [key,meta] of Object.entries(metricProvenance)){if(meta.type==='派生计算')warnings.push(M8[key].label+'按配置'+meta.denominatorType+meta.denominator+'计算，实际参与卡数待核');if(['input_token_throughput_avg','prefill_token_throughput'].includes(key)&&meta.type==='原始导入')warnings.push(M8[key].label+'沿用文件原值，比较前请核对统计口径');if(c&&!applicable8(c,key)&&v[key]!=null)warnings.push(M8[key].label+'不适用于本阶段，仅保留原值');}if(c&&cid&&String(cid)!==c.case_id)errors.push('运行名称与用例编号指向不同用例，请核对模板');let expected={suite_id:s.id,profile_route:s.route,model:s.profile.model,device:s.profile.device,version:s.profile.version,quant:s.profile.quant,product_combination:sourceKey?actualProduct9(s,{sourceKey}):s.profile.product_combination||null};for(let [k,val] of Object.entries(expected)){let actual=lookup(raw,k);if(actual!==null&&actual!==''&&String(actual)!==String(val)&&!(k==='profile_route'&&routeText(s.route)===String(actual)))errors.push('来源字段 '+k+' 与测试套不一致')}for(let [k,x] of Object.entries(v)){if(Number.isNaN(x)||finite(x)&&x<0)errors.push(importedMetricLabels[k]+' 非法数值');if(['success_rate','joint_slo_rate','actual_cache_rate'].includes(k)&&finite(x)&&x>1)errors.push(importedMetricLabels[k]+' 应为0~1或百分数字符串')}if(!METRICS8.slice(6,21).some(m=>finite(v[m.key])))errors.push('没有可识别的性能指标');if(finite(v.actual_input)&&c&&v.actual_input!==c.input_len)warnings.push('实测平均输入与目标不同');if(finite(v.actual_output)&&c&&v.actual_output!==c.output_len)warnings.push('实测平均输出与目标不同');if(c&&s.profile.mode==='fixed'&&finite(v.total_req)&&v.total_req!==c.data_num)warnings.push('实际总请求数与设计不同，不能严格回放');if(c&&s.profile.mode==='fixed'&&finite(v.max_concurrency)&&v.max_concurrency!==c.concurrency)warnings.push('实际最大并发与设计不同');if(c&&!sourceKey&&lookup(raw,'scene')&&String(lookup(raw,'scene'))!==scene9(s.profile,c))errors.push('场景与冻结测试套不一致');if(c&&sourceKey&&s.profile.product_combination&&actualProduct9(s,{sourceKey})!==s.profile.product_combination)errors.push('历史产品组合与测试套不一致');if(!lookup(raw,'profile_route'))warnings.push('沿用测试套路径，文件未提供路径');let ref=null;
  if(sourceKey){ref=BASE_FACTS.find(f=>f['Run ID']&&`${f['源页签']}:${f['源行']}`===sourceKey);let orig=sampleHistoryRows().find(r=>r.source_key===sourceKey);if(!ref||!orig)errors.push('找不到对应历史记录，请核对来源页和行号');else{if(s.route!=='ASCEND_NATIVE'||s.profile.model!==V41||s.profile.device!=='Atlas 800I A3'||s.profile.version!=='0.32.0.RC1'||s.profile.quant!=='W4A8C16'||c?.case_id!==ref['Case ID']||c?.input_len!==ref['T｜平均输入']||c?.output_len!==ref['U｜平均输出']||c?.data_num!==ref['V｜总请求数']||c?.concurrency!==ref['W｜最大并发数'])errors.push('历史证据与目标测试套配置不匹配');let ov=metricValues(orig);for(let k of metricKeys)if(finite(ov[k])?v[k]!==ov[k]:v[k]!==null)errors.push('历史证据原值不一致：'+k);if(run&&run!==ref['Run ID'])errors.push('历史Run ID不一致');run=ref['Run ID'];warnings.push('历史结果仅链接既有事实，不新增源表记录；原测试套全配置未取得')}}
  let identity=sourceKey?'SRC:'+sourceKey:run?'RUN:'+String(run):'FILE:'+hash+':'+(i+1);let existing=DB.results.find(x=>x.identity===identity);let duplicate=false;let canonical=JSON.stringify([s.id,c?.name,v]);if(existing){if(existing.suiteId===s.id&&existing.name===c?.name&&metricKeys.every(k=>(existing.values[k]??null)===(v[k]??null)))duplicate=true;else if(sourceKey)errors.push('历史来源已关联其他测试套，请查看原关联');else errors.push('编号或文件行与已有记录冲突，请核对原记录和所属测试套')}if(seen.get(identity)===canonical)duplicate=true;seen.set(identity,canonical);if(!String(run??'').trim())warnings.push('未提供现场运行编号，可导入普通结果。跨文件可能重复，不能作为独立复测。');accepted.push({raw,values:v,metricProvenance,caseId:c?.case_id??String(cid??''),name:c?.name??String(nm??''),run:run?String(run):null,sourceKey:sourceKey?String(sourceKey):null,identity,file,hash,rowIndex:i+1,errors,warnings,duplicate,valid:errors.length===0&&!duplicate,slo:c?sloAssessment(c,v):'未匹配'});if(!deferPrefix)checkResultPrefix(accepted.at(-1),s,c);}return reviewImportIdentities(quarantineConflictingPrefixes(accepted),s)}
-function importPreview(s,stage){let a=stage.preview||[],summary=importActions(a);return `<section class="panel">${titlePanel('导入预览',`${esc(stage.file)} · ${a.length}行`)}<div class="panelbody">${stage.sheets?`<div class="field" style="max-width:350px"><label>选择XLSX结果页签</label><select data-sheet-select>${stage.sheets.map((z,i)=>`<option value="${i}" ${i===stage.sheetIndex?'selected':''}>${esc(z.name)}</option>`).join('')}</select></div>`:''}<div class="row" style="margin:12px 0">${pill('可导入 '+summary.n,'green')}${pill('重复 '+summary.duplicates)}${pill('异常 '+summary.errors,'amber')}<span>${summary.detail}${!summary.n?'，不新增结果':''}</span><span class="spacer"></span>${b6('取消导入','cancel-import')}${b6(summary.label,'commit-import','primary',a.some(x=>x.valid||x.prefixConflict||x.prefixVerified&&!x.errors.length)?'':'disabled')}</div><div class="tablewrap short"><table><thead><tr>${th('行号')}${th('Case / 运行名称')}${th('TTFT avg')}${th('TPOT avg')}${th('QPS')}${th('检查状态')}${th('问题 / 提醒')}</tr></thead><tbody>${a.map(x=>`<tr><td>${x.rowIndex}</td><td>${esc(x.caseId)}<span class="muted">${esc(x.name)}</span></td><td>${fmt(x.values.ttft_avg,4)}</td><td>${fmt(x.values.tpot_avg,4)}</td><td>${fmt(x.values.qps,5)}</td><td>${pill(x.errors.length?'异常':x.duplicate?'重复':'可导入',x.errors.length?'red':x.duplicate?'gray':'green')}</td><td class="wrap">${esc([...x.errors,...x.warnings].join('；')||'—')}</td></tr>`).join('')}</tbody></table></div></div></section>`}
+function previewPercent(value) {
+  if (!finite(value)) return '—';
+  return Number((value*100).toPrecision(14))+'%';
+}
+function importPreview(s,stage){let a=stage.preview||[],summary=importActions(a);return `<section class="panel">${titlePanel('导入预览',`${esc(stage.file)} · ${a.length}行`)}<div class="panelbody">${stage.sheets?`<div class="field" style="max-width:350px"><label>选择XLSX结果页签</label><select data-sheet-select>${stage.sheets.map((z,i)=>`<option value="${i}" ${i===stage.sheetIndex?'selected':''}>${esc(z.name)}</option>`).join('')}</select></div>`:''}<div class="row" style="margin:12px 0">${pill('可导入 '+summary.n,'green')}${pill('重复 '+summary.duplicates)}${pill('异常 '+summary.errors,'amber')}<span>${summary.detail}${!summary.n?'，不新增结果':''}</span><span class="spacer"></span>${b6('取消导入','cancel-import')}${b6(summary.label,'commit-import','primary',a.some(x=>x.valid||x.prefixConflict||x.prefixVerified&&!x.errors.length)?'':'disabled')}</div><div class="tablewrap short"><table><thead><tr>${th('行号')}${th('Case / 运行名称')}${th('TTFT avg')}${th('TPOT avg')}${th('QPS')}${th('请求成功率')}${th('联合SLO达标率')}${th('实际缓存复用率')}${th('SLO初筛')}${th('检查状态')}${th('问题 / 提醒')}</tr></thead><tbody>${a.map(x=>`<tr><td>${x.rowIndex}</td><td>${esc(x.caseId)}<span class="muted">${esc(x.name)}</span></td><td>${fmt(x.values.ttft_avg,4)}</td><td>${fmt(x.values.tpot_avg,4)}</td><td>${fmt(x.values.qps,5)}</td><td>${previewPercent(x.values.success_rate)}</td><td>${previewPercent(x.values.joint_slo_rate)}</td><td>${previewPercent(x.values.actual_cache_rate)}</td><td>${esc(x.errors.length?'请先修正':x.slo||'—')}</td><td>${pill(x.errors.length?'异常':x.duplicate?'重复':'可导入',x.errors.length?'red':x.duplicate?'gray':'green')}</td><td class="wrap">${esc([...x.errors,...x.warnings].join('；')||'—')}</td></tr>`).join('')}</tbody></table></div></div></section>`}
 function prepImport(s,file,rows,sheets=null,sheetIndex=0){let hash=stableHash(JSON.stringify(rows));importStage={suiteId:s.id,file,rows,sheets,sheetIndex,hash,preview:validateImport(s,rows,file,hash)};render()}
 async function onResultFile(file){let s=suiteOf(selectedSuite);if(!file||!s)return;if(file.size>20e6){if(LAB_SHARED.named)window.labTeamWork.recordFailure(s,'size');toast('文件超过20MB，请拆分导入');return}try{let name=file.name,ext=name.split('.').pop().toLowerCase();if(ext==='xlsx'){let sheets=await parseXLSX(await file.arrayBuffer());let idx=sheets.findIndex(x=>{try{objectsFromMatrix(x.matrix);return true}catch(e){return false}});if(idx<0)throw Error('未找到包含关联字段的结果页签');prepImport(s,name,objectsFromMatrix(sheets[idx].matrix),sheets,idx)}else{let t=await file.text();prepImport(s,name,ext==='json'?parseJSONResults(t):parseCSV(t))}}catch(e){importStage=null;if(LAB_SHARED.named)window.labTeamWork.recordFailure(s,'format');toast('未导入。请检查文件是否可打开，使用含运行名称或用例编号的 XLSX、CSV 或 JSON 文件。');render()}}
 function commitImport() {

@@ -7,8 +7,8 @@ import statistics
 from collections import defaultdict
 from contextlib import closing
 
-from dual_path_projection import projection
-from shared_store import config_fingerprint
+from dual_path_projection import SHORT_LOAD, projection, short_load
+from shared_store import config_fingerprint, scene_topology_valid
 
 
 class AIError(Exception):
@@ -97,6 +97,8 @@ def change(a, b):
 
 
 def screening(row, ttft, tpot):
+    if row.get("loadIssue"):
+        return "待核"
     checks = []
     if row["phase"] != "纯D":
         checks.append((row["ttft90"], ttft or (row["ttftGoal"] or 0) * 1000))
@@ -125,7 +127,7 @@ def batch_labels(imports, runs, refs):
 
 def make_record(key, item, run, batch):
     require(
-        not item.get("issues") and "load" in item and run.get("valid"),
+        all(issue == SHORT_LOAD for issue in item.get("issues", [])) and "load" in item and run.get("valid"),
         "记录缺少唯一的冻结执行依据，未发送。",
         409,
     )
@@ -153,6 +155,9 @@ def make_record(key, item, run, batch):
     row["tpotGoal"] = number(targets.get("tpot"))
     for k, (name, _) in METRICS.items():
         row[k] = number(observed.get(name))
+    if SHORT_LOAD in item.get("issues", []) or short_load(row["n"], row["c"]):
+        # Keep the original metrics available to history and ordinary diagnostics.
+        row["loadIssue"] = SHORT_LOAD + "。仅供异常诊断，不得用于配对、容量、拐点或补测建议。"
     unavailable = []
     for field, name in (
         ("input", "input_len"),
@@ -203,6 +208,8 @@ def heat_view(intent, rows, refs):
     for pair in pairs:
         require(isinstance(pair, list) and len(pair) == 2 and all(k in refs for k in pair))
         a, b = (index[refs[k]] for k in pair)
+        require(not (a.get("loadIssue") or b.get("loadIssue")),
+                "总请求数小于最大并发数，不能参与热力图配对。", 409)
         coord = (a["input"], a["c"])
         require(
             a != b and not used.intersection((a["id"], b["id"])) and coord not in coords,
@@ -268,6 +275,8 @@ def adjacent(left, right, axis, index):
 
 
 def analysis_view(intent, rows, refs):
+    require(not any(r.get("loadIssue") for r in rows),
+            "总请求数小于最大并发数，请在基线查询核对原值。", 409)
     axis, groups = intent.get("axis"), intent.get("groups")
     require(axis in AXES and isinstance(groups, list) and groups)
     index = {r["id"]: r for r in rows}
@@ -406,7 +415,8 @@ def _scene_scope(store, index, summary):
     import scene_eval
 
     active, runs, rev = index.active, index.runs, index.revision
-    ids = sorted(k for k, item in active.items() if k in runs and _eligible(item, runs[k]))
+    ids = sorted(k for k, item in active.items()
+                 if k in runs and _eligible(item, runs[k]) and scene_topology_valid(item.get("env", {})))
     refs = {k: f"R{i + 1:02d}" for i, k in enumerate(ids)}
     labels = batch_labels(index.state.get("imports", []), runs, refs)
     rows = [make_record(refs[k], active[k], runs[k], labels[k]) for k in ids]

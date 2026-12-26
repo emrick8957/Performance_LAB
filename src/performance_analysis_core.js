@@ -79,6 +79,7 @@ const PerformanceAnalysis = (() => {
   }
   function describe(p,axis,strict) {
     const key=[],problems=[...p.issues],notes=[];
+    if (shortLoad(p.n,p.c)) problems.push(shortLoadReason);
     function required(label,value) {
       key.push(value??null);
       if(unknown(value))problems.push(value==null||!String(value).trim()?'缺少'+label:label+'未确认');
@@ -122,8 +123,12 @@ const PerformanceAnalysis = (() => {
   }
   const algorithm = axis => axis==='c'?'PA-ALG-3':'PA-ALG-1';
   const positive = v => Number.isSafeInteger(v) && v>0;
+  // Compare only N and C from the same source. Never substitute a planned cap
+  // for reported concurrency, or interpret the request rate as a request count.
+  const shortLoad = (n,c) => Number.isSafeInteger(n) && n>=0 && positive(c) && n<c;
+  const shortLoadReason = '总请求数 N 小于最大并发数 C，仅保留原值';
   function nc(p) {
-    if(p.ncConflict || !positive(p.n) || !positive(p.c))return null;
+    if(p.ncConflict || !positive(p.n) || !positive(p.c) || p.n<p.c)return null;
     const n=BigInt(p.n), c=BigInt(p.c);
     let a=n,b=c;
     while(b)[a,b]=[b,a%b];
@@ -204,6 +209,7 @@ const PerformanceAnalysis = (() => {
   }
   function reference(point,slo) {
     if (slo.mode==='off') return {state:'关闭'};
+    if (shortLoad(point.n,point.c)) return {state:'待核'};
     const t=target(point,slo);
     const pairs=[];
     if (point.phase!=='纯D') pairs.push([point.ttft90,t?.ttft]);
@@ -212,7 +218,9 @@ const PerformanceAnalysis = (() => {
     return {state:pairs.length && pairs.every(([v,limit])=>Number.isFinite(v)&&Number.isFinite(limit) && limit>0)?'达标':'待核',t};
   }
   function analyze(group,axis,representatives,rules,slo) {
-    const levels=[...group.buckets.entries()].sort(([a],[b])=>a-b).map(([x,points])=>{
+    // Retain the original group and bucket for drill-down, never a capacity sample.
+    const invalidLoad=group.points.some(p=>shortLoad(p.n,p.c));
+    const levels=(invalidLoad?[]:[...group.buckets.entries()]).sort(([a],[b])=>a-b).map(([x,points])=>{
       const key=JSON.stringify([group.key,x]), chosen=representatives.get(key);
       const rep=points.length===1?points[0]:points.find(p=>p.id===chosen);
       return {key,x,points,rep,state:rep?reference(rep,slo).state:'待核'};
@@ -225,7 +233,8 @@ const PerformanceAnalysis = (() => {
     let boundary='证据不足';
     const goals=levels.map(l=>l.rep && target(l.rep,slo));
     const shared=goals.length>0 && goals.every(Boolean) && new Set(goals.map(t=>JSON.stringify([t?.id,t?.version,t?.ttft,t?.tpot]))).size===1;
-    if (slo.mode==='off') boundary='关闭';
+    if (invalidLoad) boundary=shortLoadReason;
+    else if (slo.mode==='off') boundary='关闭';
     else if (!pressure.has(axis)) boundary='非容量轴';
     else if (group.variedPrefix) boundary='前缀数量变化，仅观察趋势';
     else if (!shared) boundary='参考目标不同或证据不足';
@@ -279,6 +288,6 @@ const PerformanceAnalysis = (() => {
       add(Math.ceil(last.x*1.35/16)*16,'上界探索，需独立复测',last.rep);
     return plans;
   }
-  return {algorithm,nc,approved,planIssue,axes,metrics,pressure,num,unknown,compatibleMetric,interval,groups,analyze,target,reference,suggestions};
+  return {algorithm,nc,shortLoad,shortLoadReason,approved,planIssue,axes,metrics,pressure,num,unknown,compatibleMetric,interval,groups,analyze,target,reference,suggestions};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=PerformanceAnalysis;

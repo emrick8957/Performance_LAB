@@ -16,6 +16,7 @@ import unicodedata
 from uuid import uuid4
 
 import baseline_governance as governance
+from baseline_key import normalize_number
 from config_catalog import (edit_catalog, merge_bindings, project_catalog,
                             validate_catalog, validate_saved_bindings)
 
@@ -678,6 +679,20 @@ def scene_matches(context, c, g):
         or (context == "quarter" and g * 4 == c) or (context == "solo" and g == c)))
 
 
+def scene_topology_valid(profile):
+    """Check a frozen deployment for selection only. Never repair or re-key historical evidence."""
+    def count(field):
+        return int(normalize_number(profile.get(field), integer=True, minimum=1) or 0)
+
+    cards = count("cards")
+    if not cards or profile.get("deploy") not in ("PD混部", "PD分离"):
+        return False
+    if profile["deploy"] == "PD混部":
+        return True
+    p, d, pc, dc = map(count, ("p", "d", "pcards", "dcards"))
+    return (all((p, d, pc, dc)) and pc + dc == cards and pc % p == 0 and dc % d == 0)
+
+
 def scene_samples(state):
     """Index public default series as in scene_rules.js scope(), before latency gates."""
     from dual_path_projection import number, reported
@@ -698,6 +713,8 @@ def scene_samples(state):
         except governance.KeyErrorDetail:
             continue
         profile = suite["profile"]
+        if not scene_topology_valid(profile):
+            continue
         resource = (tuple(env), path, str(profile.get("product_combination") or "").strip(),
                     str(profile.get("parallel") or "").strip())
         n, c, rate = int(work[5]), int(work[6]), Decimal(work[7])
@@ -966,6 +983,8 @@ def check_report_columns(raw):
 
 def check_new_reports(previous, submitted):
     existing = records(previous, "results")
+    suites = records(submitted, "suites")
+    by_name = {}
     # A restored historical run may predate alias validation.
     archived = {}
     for entry in previous.get("trash", []):
@@ -977,7 +996,18 @@ def check_new_reports(previous, submitted):
         original = existing.get(run["id"]) or archived.get(run["id"])
         if original is not None and original.get("raw") == run.get("raw"):
             continue
-        check_report_columns(run.get("raw"))
+        raw = run.get("raw")
+        check_report_columns(raw)
+        suite = suites.get(run.get("suiteId"))
+        if not suite or not isinstance(raw, dict) or not raw:
+            continue
+        if suite["id"] not in by_name:
+            by_name[suite["id"]] = {r.get("name"): r for r in suite["rows"]}
+        row = by_name[suite["id"]].get(run.get("name"), {})
+        conflicts = governance.frozen_report_conflicts(
+            suite["profile"], row, raw, run.get("publicationKind"))
+        if conflicts:
+            raise InvalidWorkspace("回填与冻结不符：" + "、".join(conflicts))
 
 
 def check_editor_imports(before, after):
@@ -1468,7 +1498,7 @@ class WorkspaceStore:
             if not point:
                 if item in unchanged:
                     continue
-                raise WorkspaceConflict("对应基线已失效")
+                raise WorkspaceConflict("对应基线已失效或部署卡数待核")
             run, row, load, resource, sample, measured_c, measured_g = point
             slot = (item["scene"], item["goal"], item["context"], resource)
             if slot in seen:

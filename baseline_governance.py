@@ -141,35 +141,57 @@ def external_strategy(row, run):
     return {"axis": axis if axis != "" else None, "nonAxis": field, "value": value}
 
 
-def check_report(suite, row, run, prefix, kind):
-    raw = run.get("raw", {})
-    aliases = {
-        "input_len": ("目标输入(Token)", "planned_input"), "output_len": ("目标输出(Token)", "planned_output"),
-        "data_num": ("计划总请求数(个)", "planned_total_req"),
+# Normalize header spelling only. Measured loads never replace planned values.
+# Check each occurrence so a second, contradictory alias cannot be ignored.
+FROZEN_REPORT_FIELDS = {
+    alias: field
+    for field, aliases in {
+        "cards": ("总卡数(张)", "总卡数", "卡数(张)", "卡数", "cards", "card_count", "total_cards"),
+        "pcards": ("p卡数(张)", "p卡数", "p卡", "pcards", "p_cards"),
+        "dcards": ("d卡数(张)", "d卡数", "d卡", "dcards", "d_cards"),
+        "input_len": ("目标输入(token)", "planned_input"),
+        "output_len": ("目标输出(token)", "planned_output"),
+        "data_num": ("计划总请求数(个)", "planned_total_req", "planned_requests"),
         "concurrency": ("计划最大并发数(个)", "planned_concurrency"),
-        "request_rate": ("计划请求速率(req/s)", "planned_request_rate"),
-    }
-    if kind != "fixed":
-        aliases = {field: aliases[field] for field in ("input_len", "output_len")}
+        "request_rate": ("计划请求速率(req/s)", "planned_request_rate", "planned_rate"),
+        "deploy": ("部署形态", "deploy"),
+        "phase": ("测试方式", "phase"),
+        "model": ("模型",), "quant": ("数据格式",), "device": ("设备",), "version": ("引擎版本",),
+    }.items()
+    for alias in aliases
+}
+
+
+def frozen_report_conflicts(profile, row, raw, kind):
     conflicts = []
-    for field, columns in aliases.items():
-        for column in columns:
-            declared = raw.get(column)
-            if declared is not None and declared != "" and row.get(field) is not None:
-                if normalize_number(declared) != normalize_number(row[field]):
-                    conflicts.append(column)
-    environment = {"模型": "model", "数据格式": "quant", "设备": "device", "引擎版本": "version",
-                   "部署形态": "deploy", "总卡数(张)": "cards", "P卡数(张)": "pcards", "D卡数(张)": "dcards"}
-    for label, field in environment.items():
-        if field in {"pcards", "dcards"} and suite["profile"].get("deploy") != "PD分离":
+    for label, actual in raw.items():
+        field = FROZEN_REPORT_FIELDS.get("".join(label.split()).replace("（", "(").replace("）", ")").lower())
+        if not field or actual is None or not str(actual).strip():
             continue
-        actual, expected = raw.get(label), suite["profile"].get(field)
-        if actual is None or actual == "" or expected is None:
+        if field in {"pcards", "dcards"} and profile.get("deploy") != "PD分离":
+            continue  # Mixed deployments have no independent role denominators.
+        if field in {"data_num", "concurrency", "request_rate"} and kind == "existing":
+            continue  # External baselines are not frozen scan levels.
+        source = row if field in {"input_len", "output_len", "data_num", "concurrency",
+                                  "request_rate", "phase"} else profile
+        expected = source.get(field)
+        if expected is None:
             continue
-        equal = (normalize_number(actual) == normalize_number(expected)) if field.endswith("cards") else (
-            str(actual).strip() == str(expected).strip())
+        if field in {"model", "quant", "device", "version", "deploy", "phase"}:
+            equal = str(actual).strip() == str(expected).strip()
+        else:
+            value = normalize_number(actual, integer=field != "request_rate")
+            equal = value is not None and value == normalize_number(expected)
         if not equal:
+            if field in {"cards", "pcards", "dcards"}:
+                shown = value if value is not None else "格式无效"
+                label = f"{label}（文件 {shown}，测试套 {expected}）"
             conflicts.append(label)
+    return conflicts
+
+
+def check_report(suite, row, run, prefix, kind):
+    conflicts = frozen_report_conflicts(suite["profile"], row, run.get("raw", {}), kind)
     if row.get("phase") != "纯D" and is_number(row.get("prefix_ratio")) and prefix != row["prefix_ratio"]:
         conflicts.append("公共前缀比例")
     if conflicts:

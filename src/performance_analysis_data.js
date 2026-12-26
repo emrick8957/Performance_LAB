@@ -123,6 +123,7 @@ function paCollect(source) {
         JSON.stringify([row.maxSequence.effectiveContext,row.maxSequence.outputBudget,row.maxSequence.reserve,row.maxSequence.purpose]):null):undefined,
       scopes:{},raw:{}};
     point.ncConflict=paActualConflict(run,'total_req',fact?.n)||paActualConflict(run,'max_concurrency',fact?.c);
+    if(pa.shortLoad(point.n,point.c)) issues.push(pa.shortLoadReason);
     const frozen=[num(row.data_num),num(row.concurrency)];
     if(paCapabilities().export)point.frozenLoad=frozen;
     point.templateIssue=!cfg.row||!frozen.every(v=>Number.isSafeInteger(v)&&v>0)?'冻结请求数或并发待核':

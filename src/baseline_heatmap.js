@@ -2,7 +2,7 @@
 // Selection, output overrides and display preferences are view-local, never workspace data.
 const baselineHeatmap = (() => {
   'use strict';
-  let selection = null, remembered = null;
+  let selection = null, remembered = null, shortLoads = 0;
   let origin = 'compare',
     editing = null,
     returnPosition;
@@ -69,6 +69,7 @@ const baselineHeatmap = (() => {
     return (
       ['model', 'version', 'phase', 'path', 'device', ...workKeys].every((k) => nonempty(r[k])) &&
       ['input', 'output', 'n', 'c'].every((k) => Number.isSafeInteger(+r[k]) && +r[k] > 0) &&
+      !PerformanceAnalysis.shortLoad(+r.n, +r.c) &&
       +r.rate >= 0 &&
       +r.prefixRatio >= 0 &&
       +r.prefixRatio <= 1
@@ -237,11 +238,13 @@ const baselineHeatmap = (() => {
   const workKeys = ['phase', 'input', 'output', 'prefixRatio', 'n', 'c', 'rate'];
   const loadKey = (r) => JSON.stringify(workKeys.map((k) => r[k]));
   function prepare() {
-    usable = v7rows()
+    const candidates = v7rows()
       .filter(r => !selection || selection.has(r.key))
       .filter(fixedRecord)
       .map(project)
-      .filter((r) => AXIS.includes(+r.input) && eligible(r));
+      .filter((r) => AXIS.includes(+r.input));
+    shortLoads = candidates.filter(r => r.n !== '' && PerformanceAnalysis.shortLoad(+r.n, +r.c)).length;
+    usable = candidates.filter(eligible);
     profiles = groupBy(usable, pKey).map((rs) => ({
       r: rs[0],
       rs,
@@ -1254,8 +1257,9 @@ const baselineHeatmap = (() => {
       ${view.cells ? '<div class="hm-scope"><button class="hm-link" data-hm="fold" aria-expanded="true">收起筛选 ︿</button></div>' : ''}
     </div>`;
     $('crumb').innerHTML = '模型性能基线　/　' + home + '　/　<strong>热力图</strong>';
+    const excluded = shortLoads ? note(`已排除 ${shortLoads} 条总请求数 N 小于最大并发数 C 的记录，可在基线查询核对原值。`, true) : '';
     $('bh-body').innerHTML =
-      `<div class="heatwork ${short ? 'collapsed' : ''}" id="bh-view">${title}${short ? view.warning || '' : `<section class="b7card">${sceneBar()}${tabs}${view.html}${view.warning || ''}</section>`}${view.cells ? mapContent() : ''}</div>`;
+      `<div class="heatwork ${short ? 'collapsed' : ''}" id="bh-view">${title}${excluded}${short ? view.warning || '' : `<section class="b7card">${sceneBar()}${tabs}${view.html}${view.warning || ''}</section>`}${view.cells ? mapContent() : ''}</div>`;
     const sh = $('pick-sheet');
     if (sh) {
       frozenOffset();

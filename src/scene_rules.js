@@ -24,6 +24,8 @@ function createSceneRules(fixed) {
     if (!pos(r.cards)) return '总卡数待核';
     if (r.deploy === 'PD分离' && (![r.pi, r.di, r.pc, r.dc].every(pos) || r.pc + r.dc !== r.cards))
       return 'P/D 卡数或实例待核';
+    if (r.deploy === 'PD分离' && (r.pc % r.pi || r.dc % r.di))
+      return 'P/D 卡数无法按各自实例数整除，需核实配置';
     if (r.configConflict) return '冻结配置待核';
     if (r.o === 1) return 'TPOT 不适用';
     if ([r.f, r.t, r.out].some((n) => !Number.isFinite(n) || n < 0)) return '指标待核';
@@ -205,6 +207,14 @@ function createSceneRules(fixed) {
     if (!t.first) return 'clear';
     return c >= t.first.y ? 'risk' : 'before';
   }
+  // A stored choice is not proof that a level is still safe under the current trial.
+  function strictKneeReason(a, r) {
+    if (!a.scan?.strict) return '';
+    if (a.problem) return '低档超限后又达标，需复测';
+    const state = kState(a.scan, r.c);
+    if (state === 'unknown') return '拐点待核';
+    return state === 'risk' ? '触及或超过拐点' : '';
+  }
   function kStatus(t, c) {
     if (t?.reason) return t.reason;
     return {
@@ -365,6 +375,7 @@ function createSceneRules(fixed) {
     const gs = uniq(rows.map((r) => r.g)).sort(numSort);
     const t = {
       rows,
+      strict: s.kMode === 'strict',
       spans: [],
       first: null,
       reason: '',
@@ -1079,6 +1090,7 @@ function createSceneRules(fixed) {
     validLock,
     kPercent,
     kState,
+    strictKneeReason,
     kSpan,
     failReason,
     kBoundary,

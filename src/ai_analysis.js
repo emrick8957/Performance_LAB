@@ -122,7 +122,8 @@ window.labAI = (() => {
       ids=groups.flat(1).flatMap(l=>l.ids);
       const skipped=paActive.reduce((n,a)=>n+a.group.points.length,0)-ids.length;
       if(skipped && !blocked) {
-        const reason=paState.axis==='rate'?'请求速率为 0 或无效':'当前轴无有效档位';
+        const short=paActive.some(a=>a.group.blockers.includes(PerformanceAnalysis.shortLoadReason));
+        const reason=short?'总请求数小于最大并发数或当前轴无有效档位':paState.axis==='rate'?'请求速率为 0 或无效':'当前轴无有效档位';
         excluded=' · 已排除 '+skipped+' 条（'+reason+'）';
         if(!ids.length) blocked='所选 '+skipped+' 条记录均无可分析档位（'+reason+'），请切换分析维度或重新选择。';
       }

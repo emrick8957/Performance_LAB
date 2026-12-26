@@ -28,7 +28,7 @@ function paLevelDetails(button){
   const rows=[...group.points].sort((a,b)=>a[axis]-b[axis]||a.id.localeCompare(b.id)).map(p=>{
     const bucket=group.buckets.get(p[axis]);
     const rep=paState.reps.get(JSON.stringify([group.key,p[axis]]));
-    const state=!bucket?'档位待核':bucket.length===1?'单条':!rep?'待选代表':p.id===rep?'代表':'同档记录';
+    const state=PA.shortLoad(p.n,p.c)?PA.shortLoadReason:!bucket?'档位待核':bucket.length===1?'单条':!rep?'待选代表':p.id===rep?'代表':'同档记录';
     const g=p.load?.prefixCount?.status==='conflict'?'冲突':p.g??'待核';
     return [paPointButton(p),...(axis==='c'?[]:[paAxisValue(p[axis])]),esc(g),paFmt(p.n),paFmt(p.c),
       (PA.nc(p)||'待核').replace(/\/1$/,''),state];
@@ -82,7 +82,7 @@ function paExport(kind) {
   if(kind==='raw') data=rows.map(p=>({...p.raw,分析前缀数量:p.g??'待核',分析来源:p.source,Run:p.runId,发布身份:p.releaseId,冻结配置版本:p.versionId,代表身份:roles.get(p.id)}));
   if(kind==='summary')data=paActive.map(a=>({工况:paGroupName(a.group),组键:a.group.key,代表Run:a.levels.map(l=>l.rep?.runId??'待选').join('|'),
     档数:a.levels.length,收益递减:paOutcome(a,'yieldAt'),时延劣化:paOutcome(a,'delayAt'),最高QPS:a.peaks[0]?.rep.qps,峰值档位:a.peaks.map(l=>l.x).join('|'),
-    首次回落:paOutcome(a,'drop'),参考目标:paRefLabel(a.sharedTarget),可比性:a.group.grade,参考边界:a.boundary,最高达标档:a.lastPass?.x,限制:a.group.variedPrefix?'前缀数量变化，仅供观察趋势':'已测范围内的候选，须复测'}));
+    首次回落:paOutcome(a,'drop'),参考目标:paRefLabel(a.sharedTarget),可比性:a.group.grade,参考边界:a.boundary,最高达标档:a.lastPass?.x,限制:a.group.blockers.includes(PA.shortLoadReason)?PA.shortLoadReason:a.group.variedPrefix?'前缀数量变化，仅供观察趋势':'已测范围内的候选，须复测'}));
   if(kind==='intervals')data=paActive.flatMap(a=>a.intervals.map(z=>({工况:paGroupName(a.group),左档:z.x,右档:z.y,左Run:z.a?.runId,右Run:z.b?.runId,左前缀数量:z.a?.g,右前缀数量:z.b?.g,
     状态:z.status,左TTFT毫秒:z.a?.ttft90,右TTFT毫秒:z.b?.ttft90,左TPOT毫秒:z.a?.tpot90,右TPOT毫秒:z.b?.tpot90,左发布:z.a?.releaseId,右发布:z.b?.releaseId,左QPS:z.a?.qps,右QPS:z.b?.qps,压力增幅百分比:z.dx,QPS增幅百分比:z.q,整体效率百分比:z.overall,
     新增效率百分比:z.gain,TTFT增幅百分比:z.delay,TPOT增幅百分比:z.tpot,TTFT毫秒每单位:z.slope,收益候选:z.yieldFlag,时延候选:z.delayFlag,说明:z.issue})));

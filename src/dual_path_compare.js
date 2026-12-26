@@ -188,6 +188,15 @@ function dualOfflineLoad(suite,row,run,binding,work,original,problem) {
   }));
 }
 
+function dualShortLoad(load, observed) {
+  const count = value => {
+    const item=dualCell(value, 'metric', '');
+    return item.status==='known'?Number(item.value):null;
+  };
+  return PerformanceAnalysis.shortLoad(count(observed?.total_req),count(observed?.max_concurrency)) ||
+    PerformanceAnalysis.shortLoad(count(load?.data_num?.value),count(load?.concurrency?.value));
+}
+
 function dualOfflineProjection() {
   const authority=DB.baselineGovernance;
   if (authority?.version!==BASELINE_KEY.VERSION) return {state:'ungoverned',records:[]};
@@ -217,8 +226,10 @@ function dualOfflineProjection() {
     catch (_) {resolved={problem:'冻结配置证据无效'};}
     const {frozen,row,original,problem}=resolved;
     if (!row) return {...record,issues:[problem]};
-    return {...record,load:dualOfflineLoad(frozen,row,run,binding,work,original,problem),issues:[],version:dualSafe(frozen.version),
-      observed:Object.fromEntries(DUAL_OBSERVED.map(([k])=>[k,dualSafe(run.values?.[k])])),
+    const load=dualOfflineLoad(frozen,row,run,binding,work,original,problem);
+    const observed=Object.fromEntries(DUAL_OBSERVED.map(([k])=>[k,dualSafe(run.values?.[k])]));
+    const issues=dualShortLoad(load,observed)?['负载无效：'+PerformanceAnalysis.shortLoadReason]:[];
+    return {...record,load,observed,issues,version:dualSafe(frozen.version),
       optional:Object.fromEntries(DUAL_OPTIONAL.map(([k])=>[k,dualSafe(frozen.profile[k])])),
       targets:Object.fromEntries(['ttft','tpot'].map(k=>[k,dualSafe(row[k]??row['ref_'+k])]))};
   });
@@ -245,6 +256,9 @@ function dualGroups(projection) {
     const run=runs.get(record.runId), active=authority.get(record.runId);
     const side=Object.keys(DUAL_PATHS).find(k=>DUAL_PATHS[k]===record.path);
     const issues=[...(record.issues||[])];
+    // Older comparison projections may predate the N/C guard.
+    if (!issues.length && dualShortLoad(record.load,record.observed||run?.values))
+      issues.push('负载无效：'+PerformanceAnalysis.shortLoadReason);
     if (!record.load&&!issues.length) issues.push('缺少执行配置');
     for (const [k,label] of DUAL_LOAD) {
       const item=record.load?.[k];

@@ -130,6 +130,8 @@ function baselineOfflineCandidate(run, operation, request) {
   const legacy = operation === 'migrate', classification = operation === 'classify';
   if (legacy && !run.published) throw Error('当前不是旧发布记录');
   let kind = classification ? 'existing' : baselineType103(run);
+  const conflicts = frozenReportErrors(suite.profile, row, run.raw, kind === 'existing');
+  if (conflicts.length) throw Error(conflicts[0]);
   let certificate = null, binding = null;
   const prefix = resultPrefixRatio(suite, run);
   if (classification) {

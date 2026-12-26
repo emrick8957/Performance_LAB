@@ -257,6 +257,7 @@ const scenarioSelection = (() => {
       validLock,
       kPercent,
       kState,
+      strictKneeReason,
       kSpan,
       failReason,
       kBoundary,
@@ -282,22 +283,27 @@ const scenarioSelection = (() => {
         const key = manualKey(s, c, a.goal);
         const choice =
           s === st() && currentScene && manualDraft.has(key) ? manualDraft.get(key) : manualSaved.get(key);
+        if (!choice && c.current !== c.series[0]) continue;
+        const record = choice || advice?.entries.find((e) => e.scene === s.sceneId && e.goal === a.goal &&
+          e.context === (s.contextMode || 'auto') && c.rows.includes(byAdviceRef.get(e.releaseId)));
+        const r = record && c.rows.find((x) => (choice || x.adviceRef === record.releaseId) &&
+          x.c === record.c && x.g === record.g && !c.check.issues.has(x));
+        if (!r) continue;
+        const restriction = strictKneeReason(a, r);
+        if (restriction) {
+          // Preserve the independently calculated safe level (or no suggestion), and the original preference.
+          a.deferred = (choice ? manualLabel : '已发布建议') + ' ' + r.c + ' 并发' + restriction + '，严格模式未采用';
+          a.info += ' · ' + a.deferred;
+          continue;
+        }
         if (!choice) {
-          if (c.current !== c.series[0]) continue;
-          const record = advice?.entries.find((e) => e.scene === s.sceneId && e.goal === a.goal &&
-            e.context === (s.contextMode || 'auto') && c.rows.includes(byAdviceRef.get(e.releaseId)));
-          const r = record && c.rows.find((x) => x.adviceRef === record.releaseId &&
-            x.c === record.c && x.g === record.g && !c.check.issues.has(x));
-          if (r && !manualRisk(r, a)) {
+          if (!manualRisk(r, a)) {
             a.publishedChoice = true;
             a.suggested = r;
             a.info = a.trendOnly || a.invalid || a.problem ? '仅供趋势参考' : '通过门限';
           }
           continue;
         }
-        // Re-resolve against the active slice. Never persist evidence, verdicts or Run identifiers.
-        const r = c.rows.find((x) => x.c === choice.c && x.g === choice.g && !c.check.issues.has(x));
-        if (!r) continue;
         a.automatic = a.suggested;
         a.manual = true;
         a.suggested = r;
@@ -326,6 +332,9 @@ const scenarioSelection = (() => {
     function manualButton(r, a, c, detail = false) {
       if (c.check.issues.has(r))
         return '<span class="manualPending" title="' + esc(c.check.issues.get(r)) + '">待核</span>';
+      const restriction = strictKneeReason(a, r);
+      if (restriction)
+        return '<span class="manualPending" title="' + esc(restriction) + '">严格模式暂缓</span>';
       const selected = a.manual && a.suggested === r;
       const label = selected ? '已指定' : '设为建议并发';
       if (selected) return '<span class="manualChosen" aria-current="true">✓ ' + label + '</span>';
@@ -413,7 +422,7 @@ const scenarioSelection = (() => {
       if (!ctx || s.mode !== 'supply' || !currentScene || summaryOnly || !isLive() || !lcFresh()) return;
       const a = ctx.chosen,
         r = value == null ? null : ctx.rows.find((x) => String(x.row) === String(value));
-      if (value != null && (!r || ctx.check.issues.has(r))) return;
+      if (value != null && (!r || ctx.check.issues.has(r) || strictKneeReason(a, r))) return;
       if (r && !confirmed && manualRisk(r, a)) {
         openD(
           '核对建议并发',
@@ -2973,19 +2982,22 @@ const scenarioSelection = (() => {
         const conf = configs.findIndex((r) => setup(r) === resource);
         const standard = scene === initialScenario.id ? initialScenario : originalTasks.find((x) => x.id === scene);
         if (!d || !standard || conf < 0 || i !== standard.i || o !== standard.o || p !== standard.p) continue;
-        // Recreate the public default series with the published limits, not private trial settings.
+        // Recheck public defaults. Local strict mode may veto a draft, but never changes public settings.
         const s = { ...base('supply'), ...baseFilters(), sceneId: scene, goal, chartGoal: goal,
           conf, i, o, p, contextMode: context };
+        if (book.policy.kMode === 'strict') applyKeys(s, book.policy, Object.keys(kneeDefaults()));
         const c = automaticResult(s);
         const r = c.rows.find((t) => t.c === choice.c && t.g === choice.g && !c.check.issues.has(t));
         const before = advice.entries.find((e) => e.scene === scene && e.goal === goal &&
           e.context === context && byAdviceRef.has(e.releaseId) && setup(byAdviceRef.get(e.releaseId)) === resource);
-        const ok = r?.adviceRef && manualKey(s, c, goal) === key && !manualRisk(r, c.chosen);
+        const restriction = r && strictKneeReason(c.chosen, r);
+        const ok = r?.adviceRef && manualKey(s, c, goal) === key && !manualRisk(r, c.chosen) && !restriction;
         if (ok && before?.releaseId === r.adviceRef && before.c === r.c && before.g === r.g) continue;
         if (ok && before) included.add(before);
         proposals.push({ before, label: describe(d.name, goal, context, configs[conf]),
           after: ok ? { scene, goal, context, releaseId: r.adviceRef, c: r.c, g: r.g } : null,
           hint: ok ? (before?.c ?? '自动') + ' → ' + r.c + ' 并发，G=' + r.g :
+            restriction ? choice.c + ' 并发' + restriction + '，严格模式暂缓' :
             choice.c + ' 并发不符合公网门限、默认采样或当前基线', disabled: !ok });
       }
       for (const before of advice.entries) {
@@ -3467,6 +3479,7 @@ const scenarioSelection = (() => {
         s.contextMode !== 'auto' && c.env.some((r) => cmpLoad(s, r) && (!ask || r.c === c.target))
           ? '缺对应 G' : '无同档实测';
       const note = x.state === 'gap' ? miss : ask ? '' :
+        c.chosen.deferred ? c.chosen.deferred :
         x.state === 'fail' && measured ? status(measured, c.L).reasons.join('、') :
         c.chosen.manual && c.chosen.risk ? '请复核' : c.chosen.differentImports ? '跨导入批次' :
           capacityNote(c) || (c.chosen.trendOnly && c.rows.length === 1 ? '仅测一档' :
