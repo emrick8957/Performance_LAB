@@ -185,7 +185,7 @@ function paOutcome(a,kind) {
   const field={yieldAt:'gain',delayAt:'delay',drop:'q'}[kind];
   return a.intervals.every(z=>Number.isFinite(z[field]))?'未触发':'区间数据不足，无法判断';
 }
-function paRenderResults(rulesOnly=false) {
+function paRenderResults() {
   if (!paCurrentView() || !$('pa-summary')) return;
   const axis=paState.axis, pressure=PA.pressure.has(axis), ref=paState.slo.mode!=='off';
   paRenderRules(axis,pressure);
@@ -210,20 +210,56 @@ function paRenderResults(rulesOnly=false) {
     return row;
   }));
   paRenderIntervals();
-  const rows=paRows(),roles=paIdentities();
-  if(!rulesOnly){
-    $('pa-raw-title').textContent='05　原始测试结果（'+rows.length+'）';
-    const local=paCapabilities().export;
-    $('pa-raw').innerHTML=paPage(rows,'rawPage',['记录 / Run','分析选择','数据性质 / 发布','标准 Case','输入 / 输出 / 前缀','请求数 / 并发','速率 / 前缀数量','QPS','TTFT P90 (s)','TPOT P90 (ms)','原始验收',...(local?['来源']:[]),'冻结版本','证据'],p=>
-      [paPointButton(p),esc((roles.get(p.id)||'待核')+(p.certificate?' · 已确认最终基线':'')),esc(p.sourceKind||p.status),esc(p.caseId??'—'),
-      esc([p.input,p.output,showPrefixRatio(p.prefix,p.phase)].join(' / ')),paFmt(p.n)+' / '+paFmt(p.c),paFmt(p.rate)+' / '+esc(p.g??'—'),
-      paFmt(p.qps,4),paFmt(paDisplay('ttft90',p.ttft90),4),paFmt(p.tpot90),esc(p.raw['数据性质 / 验收']??'—'),...(local?[esc(p.file??'—')]:[]),esc(p.versionId??'待核'),esc(p.issues.join('；')||'已关联')]);
-  }
+  const rows=selectedRows,roles=paIdentities();
+  $('pa-raw-title').textContent='05　原始测试结果（'+rows.length+'）';
+  const local=paCapabilities().export;
+  $('pa-raw').innerHTML=paPage(rows,'rawPage',['记录 / Run','分析选择','数据性质 / 发布','标准 Case','输入 / 输出 / 前缀','请求数 / 并发','速率 / 前缀数量','QPS','TTFT P90 (s)','TPOT P90 (ms)','原始验收',...(local?['来源']:[]),'冻结版本','证据'],p=>
+    [paPointButton(p),esc((roles.get(p.id)||'待核')+(p.certificate?' · 已确认最终基线':'')),esc(p.sourceKind||p.status),esc(p.caseId??'—'),
+    esc([p.input,p.output,showPrefixRatio(p.prefix,p.phase)].join(' / ')),paFmt(p.n)+' / '+paFmt(p.c),paFmt(p.rate)+' / '+esc(p.g??'—'),
+    paFmt(p.qps,4),paFmt(paDisplay('ttft90',p.ttft90),4),paFmt(p.tpot90),esc(p.raw['数据性质 / 验收']??'—'),...(local?[esc(p.file??'—')]:[]),esc(p.versionId??'待核'),esc(p.issues.join('；')||'已关联')]);
+  paRenderPlans();
+  paRenderCharts();
+}
+function paRenderPlans(){
+  const axis=paState.axis;
   const plan=$('pa-plans');
   if(plan){const btn=plan.parentElement.querySelector('[data-pa-export=plans]');if(btn)btn.disabled=!paState.checks.size;}
   if(plan)plan.innerHTML=paPlans.length?paTable(['选择','工况','建议最大并发 / 请求数 / 请求速率 / 前缀数量','来源 Run','目的'],paPlans.map((p,i)=>[
     `<input data-pa-plan="${i}" type="checkbox"${p.issue?` disabled aria-label="待核 · ${paAttr(p.issue)}"`:paOn(paState.checks.has(p.key))}>`,esc(paGroupName(p.group)),[p.c,p.n??'待核',p.ref.rate??'待核',p.ref.g??'待核'].map(esc).join(' / '),paPointButton(p.ref),p.issue?esc(p.why+" · 待核："+p.issue):p.why])):(!paActive.length?'请选择分析工况。':paActive.every(a=>a.group.variedPrefix)?'前缀数量变化，请核对各档缓存条件后手动制定补测配置。':axis==='c'?'缺少可比档位或原始配置，暂不能定位拐点。':'当前维度请手动确定补测档位。');
-  if(rulesOnly)paPlots.redraw();else paRenderCharts();
+}
+// Both threshold changes and exports recheck approvals. Never leave a stale
+// checkbox pointing at a different plan after a plan expires or is withdrawn.
+function paRecheckAnalysis(){
+  const plans=paPlans,checks=paState.checks;
+  paRegroup(false);
+  if(plans.length!==paPlans.length||checks.size!==paState.checks.size||plans.some((p,i)=>{
+    const q=paPlans[i];
+    return p.key!==q.key||p.group!==q.group||p.ref!==q.ref||p.n!==q.n||p.issue!==q.issue||p.why!==q.why||
+      checks.has(p.key)!==paState.checks.has(q.key);
+  }))paRenderPlans();
+}
+// The threshold cannot change levels, representative runs, scales or reference targets.
+// Keep the original analysis as the source of truth, update only dependent fields.
+function paUpdateRule(rule) {
+  const previous=paActive,axis=paState.axis;
+  paRecheckAnalysis();
+  const rows=$('pa-summary').querySelector('tbody')?.rows;
+  if(rows?.length!==paActive.length||previous.length!==paActive.length||
+     previous.some((a,i)=>a.group!==paActive[i].group)){
+    paRenderResults();
+    return;
+  }
+  paRenderRules(axis,PA.pressure.has(axis));
+  const gain=rule==='gain',field=gain?'yieldAt':'delayAt';
+  let moved=false;
+  for(const [i,a] of paActive.entries()){
+    const before=previous[i][field],after=a[field];
+    if(before?.x===after?.x&&before?.y===after?.y)continue;
+    rows[i].cells[gain?2:3].textContent=paOutcome(a,field);
+    moved=true;
+  }
+  if(moved&&paState.chart&&paState.marks)paPlots.redraw(null,rule);
+  paUpdateIntervals(rule);
 }
 function paRepresentatives() {
   const rows=[];

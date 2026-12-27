@@ -34,6 +34,23 @@ const LAB_SHARED = (() => {
   if(memberLight(path) && typeof tag === 'string' && /^[0-9a-f]{64}$/.test(tag)) memberTags.set(value,tag);
   return value;
  }
+ // A same-revision lock or owner change invalidates the light projection too.
+ // Only an exact 204 permits reuse. A changed or missing tag requires a fresh boot.
+ async function confirmMemberSnapshot(){
+   const snapshot=server, known=memberTags.get(snapshot);
+   if(!known || !canValidateMemberSnapshot())return false;
+   const controller=new AbortController(), timeout=setTimeout(()=>controller.abort(),30000);
+   try{
+     const response=await fetch(api+'/api/workspace?projection=light',{
+       credentials:'same-origin',cache:'no-store',redirect:'error',
+       headers:{[tagHeader]:known},signal:controller.signal
+     });
+     return snapshot===server && response.status===204 && response.headers.get(tagHeader)===known;
+   }finally{
+     clearTimeout(timeout);
+     controller.abort(); // Do not download or install a replacement JSON on mismatch.
+   }
+ }
  function request(method,payload,path='/api/workspace',previous=null){
   if(guest&&method!=='GET'&&!(named&&path.startsWith('/api/work/')))throw Error('游客账号仅可浏览');
   const xhr=new XMLHttpRequest();
@@ -235,7 +252,7 @@ const LAB_SHARED = (() => {
   if(change&&mode!=='local')throw Error('仅授权发布工作台可以更新公网门限。');
   return request(change?'POST':'GET',change,'/api/scene-limits');
  }
- return {mode,publicEntry,guest,named,command,reconcile,snapshotToken,canValidateMemberSnapshot,
+ return {mode,publicEntry,guest,named,command,reconcile,snapshotToken,canValidateMemberSnapshot,confirmMemberSnapshot,
   actors:id=>server?.workActors?.[id]||{},fingerprint:id=>server?.workFingerprints?.[id],get sceneSummaryOnly(){return sceneSummaryOnly;},load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,sceneLimits,sceneAdvice,
   sceneReference:id=>server?.sceneRefs?.[id],
   loadAsync, sceneLimitsAsync:signal=>readAsync('/api/scene-limits',signal),sceneAdviceAsync:signal=>readAsync('/api/scene-advice',signal),

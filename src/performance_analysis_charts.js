@@ -244,8 +244,8 @@ const paPlots=(()=>{
     const labels=Array.from({length:5},(_,i)=>paFmt(paDisplay(metric,top*i/4),2));
     return {metric,refs,top,labels,empty:max===null};
   }
-  function annotations(scale,X,Y,height,width){
-    const {metric,refs}=scale,labels=[],bands=[],guides=[];
+  function annotations(scale,Y,width){
+    const {metric,refs}=scale,labels=[],guides=[];
     for(const [v,groups] of refs){
       const common=groups.length===paActive.length;
       const stroke=common?'#577890':color(groups[0]);
@@ -254,17 +254,56 @@ const paPlots=(()=>{
       guides.push('<path d="M0 '+Y(v)+'H'+width+'" stroke="'+stroke+'" stroke-dasharray="5 3"><title>'+esc(title+' · '+label)+'</title></path>');
       labels.push('<span title="'+paAttr(title)+'" style="color:'+stroke+'">┄ '+esc(label)+'</span>');
     }
-    if(paState.marks)for(const [i,a] of paActive.entries()){
-      const z=metric==='qps'?a.yieldAt:metric==='ttft90'?a.delayAt:null;
-      if(!z)continue;
+    if(paState.labels&&metric==='qps'&&paActive.some(a=>a.peaks.length))labels.push('<span data-pa-peak>◎ 组内峰值</span>');
+    return {guides:guides.join(''),labels:labels.join('')};
+  }
+  // Only the first candidate per group depends on the two thresholds.
+  // Match by curve so a new band does not disturb its neighbours or the series.
+  function updateBands(panel,metric,X,height){
+    if(!paState.marks||!['qps','ttft90'].includes(metric))return;
+    const layer=panel.querySelector('[data-bands]'),caps=panel.querySelector('.pa-captions');
+    const indexed=root=>new Map([...root.querySelectorAll('[data-curve]')].map(el=>[+el.dataset.curve,el]));
+    const bands=indexed(layer),labels=indexed(caps),locked=selected();
+    let nextBand=null,nextLabel=caps.querySelector('[data-pa-peak]');
+    for(let i=paActive.length-1;i>=0;i--){
+      const a=paActive[i],z=metric==='qps'?a.yieldAt:a.delayAt;
+      let rect=bands.get(i),label=labels.get(i);
+      if(!z){rect?.remove();label?.remove();continue;}
       const text=(metric==='qps'?'收益递减':'时延劣化')+'候选 '+paRange(z);
       const title=number(i)+' · '+paGroupName(a.group)+' · '+text;
-      bands.push('<rect data-curve="'+i+'" data-pa-band="'+metric+'" x="'+X(z.x)+'" y="14" width="'+
-        (X(z.y)-X(z.x))+'" height="'+height+'" fill="'+color(i)+'" opacity=".1"><title>'+esc(title)+'</title></rect>');
-      if(paState.labels)labels.push('<span data-curve="'+i+'" title="'+paAttr(title)+'" style="color:'+color(i)+'">'+key(i)+number(i)+' · '+esc(text)+'</span>');
+      if(!rect){
+        rect=document.createElementNS(layer.namespaceURI,'rect');
+        rect.dataset.curve=i;
+        rect.dataset.paBand=metric;
+        rect.setAttribute('y','14');
+        rect.setAttribute('height',height);
+        rect.setAttribute('fill',color(i));
+        rect.setAttribute('opacity','.1');
+        rect.classList.toggle('pa-muted',locked>=0&&locked!==i);
+        rect.append(document.createElementNS(layer.namespaceURI,'title'));
+        layer.insertBefore(rect,nextBand);
+      }
+      const left=X(z.x),width=X(z.y)-left;
+      if(rect.getAttribute('x')!==String(left))rect.setAttribute('x',left);
+      if(rect.getAttribute('width')!==String(width))rect.setAttribute('width',width);
+      if(rect.firstChild.textContent!==title)rect.firstChild.textContent=title;
+      nextBand=rect;
+      if(!paState.labels)continue;
+      if(!label){
+        label=document.createElement('span');
+        label.dataset.curve=i;
+        label.style.color=color(i);
+        label.classList.toggle('pa-muted',locked>=0&&locked!==i);
+        label.innerHTML=key(i);
+        label.append(document.createTextNode(''));
+        caps.insertBefore(label,nextLabel);
+      }
+      if(label.title!==title){
+        label.title=title;
+        label.lastChild.data=number(i)+' · '+text;
+      }
+      nextLabel=label;
     }
-    if(paState.labels&&metric==='qps'&&paActive.some(a=>a.peaks.length))labels.push('<span>◎ 组内峰值</span>');
-    return {guides:guides.join(''),bands:bands.join(''),labels:labels.join('')};
   }
   function pointLabels(points,width,bottom){
     const used=[],texts=[],locked=selected(),values=paState.labels;
@@ -329,19 +368,23 @@ const paPlots=(()=>{
     }
     return lines.join('')+dots.join('')+pointLabels(points,width,bottom);
   }
-  function paint(panel,xs,scale,gutter,margin){
+  function paint(panel,xs,scale,gutter,margin,rule){
     const i=+panel.dataset.paPanel,view=state().views[i],box=panel.querySelector('.pa-canvas');
     const available=box.clientWidth;
     if(available<100)return;
     const {metric,labels,top}=scale;
-    if(scale.empty){box.innerHTML='<p>所选分析记录没有可用的指标值</p>';return;}
+    if(scale.empty){if(rule)return;box.innerHTML='<p>所选分析记录没有可用的指标值</p>';return;}
     const large=!!panel.closest('dialog');
     const base=large?Math.min(320,Math.max(165,(innerHeight*.92-260)/1.8)):Math.min(235,Math.max(146,available*.34));
     const height=Math.round(base*view.y/100),bottom=14+height;
     const span=Math.max(1,Math.round((available-gutter-2*margin)*view.x/100)),width=span+2*margin;
     const lo=xs[0],hi=xs.at(-1),X=x=>margin+(lo===hi?span/2:span*(x-lo)/(hi-lo)),Y=v=>bottom-height*v/top;
+    if(rule&&box.querySelector('[data-bands]')){
+      updateBands(panel,metric,X,height);
+      return;
+    }
     const ticks=placeTicks(xs,X),size=bottom+ticks.height;
-    const marks=annotations(scale,X,Y,height,width);
+    const marks=annotations(scale,Y,width);
     panel.querySelector('.pa-captions').innerHTML=marks.labels;
     let fixed='',grid='';
     labels.forEach((text,n)=>{
@@ -353,11 +396,12 @@ const paPlots=(()=>{
     box.innerHTML='<svg class="pa-y" width="'+gutter+'" height="'+size+'" aria-hidden="true">'+fixed+'</svg>'+
       '<div class="pa-pan" style="margin-left:'+gutter+'px" '+(view.x>100?'tabindex="0" role="region" aria-label="'+paAttr(name+'，横向滚动查看档位')+'"':'')+'>'+
       '<svg width="'+width+'" height="'+size+'" data-metric="'+metric+'" role="group" aria-label="'+paAttr(name+' · '+axis)+'">'+
-      grid+'<g data-bands>'+marks.bands+'</g>'+marks.guides+'<g transform="translate(0 '+bottom+')">'+ticks.html+'</g>'+
+      grid+'<g data-bands></g>'+marks.guides+'<g transform="translate(0 '+bottom+')">'+ticks.html+'</g>'+
       series(metric,X,Y,width,bottom)+'</svg></div><div class="pa-x">'+esc(axis)+'</div>';
+    updateBands(panel,metric,X,height);
     bindPan(box.querySelector('.pa-pan'),i);
   }
-  function redraw(only=null){
+  function redraw(only=null,rule=null){
     const charts=panels();
     if(!charts.length||!paActive.length)return;
     paHideTip();
@@ -369,15 +413,16 @@ const paPlots=(()=>{
     for(const panel of charts){
       const i=+panel.dataset.paPanel;
       if(only!==null&&only!==i)continue;
-      for(const slider of panel.querySelectorAll('[data-pa-zoom]')){
+      if(rule&&paState.metrics[i]!== (rule==='gain'?'qps':'ttft90'))continue;
+      if(!rule)for(const slider of panel.querySelectorAll('[data-pa-zoom]')){
         const axis=slider.dataset.paZoom,value=state().views[i][axis];
         slider.value=axis==='x'?scales.indexOf(value):value;
         slider.setAttribute('aria-valuetext',value+'%');
         slider.nextElementSibling.textContent=value+'%';
       }
-      paint(panel,xs,scalesY[i],gutter,margin);
+      paint(panel,xs,scalesY[i],gutter,margin,rule);
     }
-    emphasize();
+    if(!rule)emphasize();
   }
 
   function clear(){

@@ -313,6 +313,67 @@ def check_paging(page, origin, role, member_account):
             expect(page.locator('[data-ai-id],[data-ai-page]')).to_have_count(0)
 
 
+def check_member_navigation(page, origin, store):
+    """Continue from compare with a picked row, then set a history sort."""
+    base = origin + "/member"
+    stamp = page.evaluate("performance.timeOrigin")
+    revision = page.evaluate("LAB_SHARED.revision()")
+    selected = page.evaluate("Array.from(B7.picked)")
+    assert len(selected) == 1
+
+    def move(view, travel=None):
+        with (
+            page.expect_response(base + "/api/account/view") as account,
+            page.expect_response(lambda r: r.url == base + "/api/workspace?projection=light"
+                                 and r.request.resource_type == "fetch") as light,
+        ):
+            if travel:
+                travel()
+            else:
+                page.locator(f'.side button[data-view="{view}"]').click()
+        assert account.value.status == 200
+        response = light.value
+        assert response.status == 204
+        tag = response.request.headers["x-lab-workspace-tag"]
+        assert tag and response.headers["x-lab-workspace-tag"] == tag
+        page.wait_for_function("view => S.view === view", arg=view)
+        assert page.evaluate("performance.timeOrigin") == stamp
+        expect(page).to_have_url(base + "/index.html?view=" + view)
+        expect(page.locator(f'.side [data-view="{view}"]')).to_have_attribute("aria-current", "page")
+
+    move("performanceAnalysis")
+    move("history")
+    page.locator('.b7table [data-b7="sort"][data-k="qps"]').click()
+    move("performanceAnalysis", page.go_back)
+    move("history", page.go_forward)
+    assert page.evaluate("B7.sort") == "qps"
+    move("performanceAnalysis")
+    # Two synchronous gestures, real gateway responses in arbitrary order.
+    page.evaluate("Promise.all([go('history'), go('compare')])")
+    assert page.evaluate("S.view") == "compare"
+    assert page.evaluate("Array.from(B7.picked)") == selected
+    move("scenarioSelection")
+    move("compare")
+
+    # A lock change without a new revision invalidates the light snapshot.
+    key = "qa-" + uuid4().hex
+    with store.named_command() as db:
+        db.execute("INSERT INTO work_frozen VALUES('lock',?,?)", (key, "test"))
+    try:
+        with page.expect_response(lambda r: r.request.resource_type == "document"
+                                  and r.url == base + "/index.html?view=performanceAnalysis"):
+            page.locator('.side button[data-view="performanceAnalysis"]').click()
+        page.wait_for_function(
+            "old => performance.timeOrigin !== old && window.labReady && S.view === 'performanceAnalysis'",
+            arg=stamp,
+        )
+        assert page.evaluate("LAB_SHARED.revision()") == revision
+    finally:
+        with store.named_command() as db:
+            db.execute("DELETE FROM work_frozen WHERE kind='lock' AND obj=?", (key,))
+    print("PASS validated member table navigation, selection, race, history and lock invalidation")
+
+
 def test_paging_roles():
     errors = []
     with site(Wire(), paging=True) as (origin, browser, store, _, _):
@@ -322,6 +383,8 @@ def test_paging_roles():
             login = "qa-" + role
             page, _ = member(browser, origin, errors, login, create(admin, login, role))
             check_paging(page, origin, role, True)
+            if role in ("analyst", "engineer"):
+                check_member_navigation(page, origin, store)
             page.close()
         for login, role in (("lab", "shared"), ("guest", "visitor")):
             page = tab(browser, errors, login)

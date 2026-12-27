@@ -380,6 +380,59 @@ class TeamCases(unittest.TestCase):
             )
         print("PASS team DPAPI fresh process model, history, actor isolation, deletion and usage", flush=True)
 
+    def test_empty_history_skips_projection_but_checks_inputs_and_authorization(self):
+        with (
+            patch.object(team_ai, "ScopeIndex", wraps=team_ai.ScopeIndex) as index,
+            patch.object(self.ai, "_preferences", wraps=self.ai._preferences) as prefs,
+        ):
+            self.assertEqual(self.op("history"), {"items": [], "total": 0})
+            prefs.assert_not_called()
+            with self.assertRaises(AIError):
+                self.op("history", {"query": "x" * 201})
+            with self.assertRaises(AIError):
+                self.op("history", authorized=lambda: False)
+            index.assert_not_called()
+
+    def test_empty_history_health_check_does_not_block_the_team(self):
+        acquired = threading.Event()
+
+        def other_request():
+            with self.state.lock:
+                acquired.set()
+
+        def probe():
+            worker = threading.Thread(target=other_request)
+            worker.start()
+            self.addCleanup(worker.join, 5)
+            self.assertTrue(acquired.wait(3))
+
+        with patch.object(self.ai, "_check_empty_history", side_effect=probe) as check:
+            self.assertEqual(self.op("history"), {"items": [], "total": 0})
+            check.assert_called_once_with()
+
+    def test_empty_history_still_rejects_corrupt_business_records(self):
+        self.assertEqual(self.op("history")["total"], 0)
+        with closing(self.store.connect()) as db, db:
+            missing = json.loads(db.execute("SELECT payload FROM runs WHERE position=1").fetchone()[0])
+            del missing["id"]
+            db.execute("UPDATE runs SET payload=? WHERE position=1", (compact(missing),))
+        with self.assertRaises(AIError):
+            self.op("history")
+        with closing(self.store.connect()) as db, db:
+            # Distinct SQL keys but a duplicate embedded Run identity.
+            db.execute("UPDATE runs SET payload=(SELECT payload FROM runs WHERE position=0) WHERE position=1")
+        with self.assertRaises(AIError) as error:
+            self.op("history")
+        self.assertEqual(error.exception.status, 409)
+        with closing(self.store.connect()) as db, db:
+            db.execute("UPDATE runs SET payload='{' WHERE position=1")
+        with self.assertRaises(AIError):
+            self.op("history")
+        with closing(self.store.connect()) as db, db:
+            db.execute("DELETE FROM workspace_meta")
+        with self.assertRaises(AIError):
+            self.op("history")
+
     def test_persistent_history_and_isolation(self):
         self.activate()
         b = self.create("qa-bob")
@@ -393,7 +446,9 @@ class TeamCases(unittest.TestCase):
         self.assertNotIn("QA_PRIVATE", compact(self.manage("state")))
         self.assertNotIn("QA_PRIVATE", compact(self.op("usage")))
         for p in (b, dict(ADMIN, control=False)):
-            self.assertEqual(self.op("history", p=p)["total"], 0)
+            with patch.object(team_ai, "ScopeIndex", wraps=team_ai.ScopeIndex) as index:
+                self.assertEqual(self.op("history", p=p)["total"], 0)
+                index.assert_not_called()
             for op, fields in (
                 ("read", {"session": tid}),
                 ("delete-preview", {"sessions": [tid]}),
@@ -456,6 +511,9 @@ class TeamCases(unittest.TestCase):
     def test_request_identity_and_material_changes(self):
         self.activate()
         first, second = self.history(), self.history()
+        with patch.object(team_ai, "ScopeIndex", wraps=team_ai.ScopeIndex) as index:
+            self.assertEqual(self.op("history", {"query": "qa_private"})["total"], 2)
+            index.assert_called_once_with(self.store)
         prepared = self.preview(self.form(h=first))
         count = len(self.wire.sent)
         for fields in (
@@ -677,7 +735,9 @@ class TeamCases(unittest.TestCase):
             self.assertEqual(self.op("history")["total"], 1)
         with patch.object(team_ai, "now", return_value=h["expires"]):
             self.ai.cleanup()
-            self.assertEqual(self.op("history")["total"], 0)
+            with patch.object(team_ai, "ScopeIndex", wraps=team_ai.ScopeIndex) as index:
+                self.assertEqual(self.op("history")["total"], 0)
+                index.assert_not_called()
         self.assertEqual(self.op("history")["total"], 0)
         self.assertEqual(self.op("usage")["totals"]["requests"], 4)
 

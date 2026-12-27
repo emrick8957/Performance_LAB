@@ -5,7 +5,16 @@ function url107(admin,view,extra={}){const q=new URLSearchParams({view,...extra}
 function normalEntry107(){return document.body.dataset.normalUrl || 'index.html';}
 function navigate107(admin,view,extra={}){location.assign(url107(admin,view,extra));}
 const go107Before=go;
-const memberViews107=['overview','performanceAnalysis','scenarioSelection'];
+const analysisViews107=['performanceAnalysis','scenarioSelection'];
+const baselineTables107=['history','compare'];
+const memberViews107=['overview',...analysisViews107];
+function memberRoute107(from,to,back=false){
+ if(memberViews107.includes(from)&&memberViews107.includes(to))return true;
+ // Keep existing synchronous jumps (overview shortcuts, compare drill-downs).
+ if(!back&&!analysisViews107.includes(from)&&!analysisViews107.includes(to))return false;
+ const eligible=view=>memberViews107.includes(view)||baselineTables107.includes(view);
+ return eligible(from)&&eligible(to)&&LAB_SHARED.canValidateMemberSnapshot();
+}
 let routeSerial107=0;
 function memberContext107(state) {
  return state != null && state.id === LAB_TEAM.id && state.role === LAB_TEAM.role &&
@@ -17,9 +26,15 @@ async function memberView107(view,back,serial){
  const from=S.view, target=new URL(location.href);
  target.searchParams.set('view',view);
  try{
-  const state=await LAB_TEAM.post('/api/account/view');
+  const checkTable=baselineTables107.includes(from)||baselineTables107.includes(view);
+  const snapshot=LAB_SHARED.snapshotToken();
+  const [state,valid]=await Promise.all([
+   LAB_TEAM.post('/api/account/view'),
+   checkTable ? LAB_SHARED.confirmMemberSnapshot() : true
+  ]);
   if(serial!==routeSerial107||S.view!==from)return;
-  if(!memberContext107(state) || state.revision !== LAB_SHARED.revision()){
+  if(!memberContext107(state) || state.revision !== LAB_SHARED.revision() ||
+     !valid || (checkTable && snapshot!==LAB_SHARED.snapshotToken())){
    document.body.replaceChildren();
    location.replace(target);return;
   }
@@ -41,7 +56,7 @@ if(window.LAB_TEAM?.member){
  window.addEventListener('pagehide',()=>{routeSerial107++;});
  window.addEventListener('popstate',()=>{
   const next=new URL(location.href).searchParams.get('view')||'overview';
-  if(memberViews107.includes(next)&&memberViews107.includes(S.view))
+  if(memberRoute107(S.view,next,true))
    return memberView107(next,true,++routeSerial107);
   routeSerial107++;
   location.reload();
@@ -51,7 +66,7 @@ function baselineView107(v){return v==='hardware'?'versions':v;}
 go=function(v){
  v=baselineView107(v);
  const serial=++routeSerial107;
- if(window.LAB_TEAM?.member&&v!==S.view&&memberViews107.includes(v)&&memberViews107.includes(S.view))
+ if(window.LAB_TEAM?.member&&v!==S.view&&memberRoute107(S.view,v))
   return memberView107(v,false,serial);
  if(['multimodal','prediction'].includes(v))v='overview';
  if(isManaged107(v)){
@@ -61,10 +76,10 @@ go=function(v){
  }
  if(LC_ADMIN){navigate107(false,['overview','scenarioSelection','cases','design','suites','results','history','compare','performanceAnalysis','versions','features','caseCompare','heatmap'].includes(v)?v:'overview',v==='caseCompare'?{model:S.compareModel,case:S.compareCase}:{});return;}
  if(v==='design'&&!DB.draft&&!edit105)saveDraft();
- if (v!==S.view && (['performanceAnalysis','scenarioSelection'].includes(v) || ['performanceAnalysis','scenarioSelection'].includes(S.view))) {
+ if (v!==S.view && (analysisViews107.includes(v) || analysisViews107.includes(S.view))) {
   const target=new URL(location.href);
   target.searchParams.set('view',v);
-  if (!['performanceAnalysis','scenarioSelection'].includes(S.view)) {
+  if (!analysisViews107.includes(S.view)) {
    const current=new URL(location.href);current.searchParams.set('view',S.view);
    history.replaceState(history.state,'',current);
   }

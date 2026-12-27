@@ -1212,10 +1212,39 @@ class TeamAI:
             item.update(intent=intent, scope=frozen, turns=turns)
         return item
 
+    def _check_empty_history(self):
+        # No evidence to project. Check JSON and the unique storage keys in one
+        # snapshot. Defer suspect or legacy inputs to the original ScopeIndex.
+        with closing(self.team.store.connect()) as c:
+            try:
+                suspect = c.execute("""
+                    SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM workspace_meta WHERE singleton=1)
+                    UNION ALL SELECT 1 FROM workspace_meta WHERE NOT json_valid(payload)
+                        OR json_type(payload,'$.baselineGovernance') IS NOT 'object'
+                    UNION ALL SELECT 1 FROM test_suites WHERE id IS NULL OR NOT json_valid(payload)
+                        OR json_extract(payload,'$.id') IS NOT id OR json_type(payload,'$.rows') IS NOT 'array'
+                    UNION ALL SELECT 1 FROM runs WHERE id IS NULL OR NOT json_valid(payload)
+                        OR json_extract(payload,'$.id','$.suiteId') <> json_array(id,suite_id)
+                    UNION ALL SELECT 1 FROM import_batches WHERE id IS NULL OR NOT json_valid(payload)
+                        OR json_extract(payload,'$.id') IS NOT id
+                    UNION ALL SELECT 1 FROM baseline_active WHERE NOT json_valid(payload)
+                        OR json_extract(payload,'$.runId') IS NOT run_id
+                        OR NOT EXISTS (SELECT 1 FROM runs WHERE id=run_id)
+                        OR json_type(payload,'$.kind') IS NOT 'text' OR json_type(payload,'$.releaseId') IS NOT 'text'
+                    LIMIT 1
+                """).fetchone()
+            except sqlite3.OperationalError as exc:
+                if not str(exc).startswith("no such function: json_"):
+                    raise
+                suspect = True
+        if suspect:
+            with self.lock:
+                ScopeIndex(self.team.store)
+
     def _history(self, db, p, op, data):
-        prefs = self._preferences(db, p)
-        index = ScopeIndex(self.team.store)
         if op == "read":
+            prefs = self._preferences(db, p)
+            index = ScopeIndex(self.team.store)
             only(data, "session")
             row = self._thread(db, p, data["session"])
             return self._history_item(db, p, row, index, prefs, True)
@@ -1223,11 +1252,15 @@ class TeamAI:
         query, entry = (data.get("query") or "").strip().casefold(), data.get("entry")
         require(len(query) <= 200)
         items = []
+        index = None
         for row in db.execute(
             "SELECT * FROM ai_thread WHERE wid=? AND owner=? AND expires>? "
             "ORDER BY pinned DESC, updated DESC, rowid DESC",
             (self.wid, p["id"], now()),
         ):
+            if index is None:
+                prefs = self._preferences(db, p)
+                index = ScopeIndex(self.team.store)
             item = self._history_item(db, p, row, index, prefs, bool(query))
             if entry and item.get("entry") != entry:
                 continue
@@ -1243,6 +1276,8 @@ class TeamAI:
                 if not any(query in v.casefold() for v in fields):
                     continue
             items.append(item)
+        if index is None:
+            return None  # No visible thread. Only a business-store health check remains.
         return {"items": items, "total": len(items)}
 
     def _edit(self, db, p, data):
@@ -1718,11 +1753,18 @@ class TeamAI:
                 elif op in ("poll", "cancel", "clear"):
                     return self._jobs(db, p, op, data)
                 elif op in ("history", "read"):
-                    return self._history(db, p, op, data)
+                    result = self._history(db, p, op, data)
+                    if result is not None:
+                        return result
                 elif op == "edit":
                     return self._edit(db, p, data)
                 elif op in ("delete-preview", "delete-history"):
                     return self._delete(db, p, op, data)
+        if op == "history":
+            # Authorization, expiry and the empty result were decided atomically.
+            # This independent read exposes no workspace data and takes no team lock.
+            self._check_empty_history()
+            return {"items": [], "total": 0}
         if op == "admin/catalog":
             return self._catalog(p, data, authorized)
         if op == "admin/test":

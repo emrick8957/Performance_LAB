@@ -27,6 +27,57 @@ def fixture():
         data['suites'].append(suite);data['results'].append(run)
     return data
 
+def check_rule_updates(page):
+    # Same axes, second interval page, two QPS panels. A threshold moves a
+    # candidate in all 90 groups without replacing series or measured dots.
+    result = page.evaluate("""() => {
+        const seed=paSnapshot().points[0];
+        paCache.points=Array.from({length:360},(_,i)=>{
+          const j=i%4, c=10*(j+1);
+          return {...seed,id:'rule-'+i,runId:'rule-'+i,model:'QA-'+Math.floor(i/4),c,n:c*10,
+            qps:[1,1.55,1.8,1.88][j],ttft90:[100,151,180,270][j],tpot90:2};
+        });
+        paState=paInitial();
+        paState.metrics[3]='qps';
+        paRefreshGroups();
+        paGrid.batch('multiOnly');
+        paState.intervalPage=1;
+        paState.plots.highlight=paActive[1].group.key;
+        paState.plots.views.forEach(view=>Object.assign(view,{x:200,offset:.4}));
+        paRenderResults();
+        const all=s=>Array.from(document.querySelectorAll(s));
+        const retained=all('#pa-plots svg,[data-pa-dot],[data-pa-series="qps"],#pa-summary tr,#pa-intervals tr');
+        const pan=all('.pa-pan').map(el=>el.scrollLeft);
+        const observer=new MutationObserver(()=>{});
+        observer.observe($('content'),{childList:true,subtree:true});
+        function setRule(k,v){
+          const input=document.querySelector('[data-pa="'+k+'"]');
+          input.focus();
+          input.value=v;
+          input.dispatchEvent(new Event('input',{bubbles:true}));
+          if(document.activeElement!==input)throw Error('rule focus lost');
+        }
+        setRule('gain',50);
+        setRule('delay',51);
+        const added=observer.takeRecords().flatMap(r=>[...r.addedNodes])
+          .reduce((n,el)=>n+(el.nodeType===1?1+el.querySelectorAll('*').length:0),0);
+        observer.disconnect();
+        const output=()=>['pa-summary','pa-rule-summary','pa-insights','pa-intervals','pa-plans','pa-plots']
+          .map(id=>$(id)?.innerHTML);
+        const current=output(), bands=all('[data-pa-band]');
+        const kept=retained.every(e=>e.isConnected)&&all('.pa-pan').every((e,i)=>e.scrollLeft===pan[i]);
+        const moved=bands.length===180 && bands.every(el=>el.dataset.paBand==='qps'&&el.textContent.includes('20～30'));
+        $('pa-insights').replaceChildren();
+        paRegroup(false);
+        paRenderResults();
+        const fresh=output();
+        return {groups:paActive.length,kept,moved,added,different:current.map((s,i)=>s===fresh[i]?null:i).filter(i=>i!==null)};
+    }""")
+    assert result['groups']==90 and result['kept'] and result['moved'], result
+    assert result['added']<=77 and not result['different'], result
+    print('PASS threshold updates match a fresh render',result,flush=True)
+
+
 def main():
     with running(ThreadingHTTPServer(('127.0.0.1',0),partial(QuietFiles,directory=str(ROOT/'dist')))) as base, sync_playwright() as pw:
         br=pw.chromium.launch(executable_path=os.environ.get('PLAYWRIGHT_CHROMIUM_EXECUTABLE'))
@@ -73,7 +124,14 @@ def main():
         p.set_viewport_size({'width':1440,'height':900})
         for name in ('summary','intervals','raw','plans'):
             if name=='raw':p.locator('#pa-raw-title').click()
-            if name=='plans':p.locator('[data-pa-plan]:enabled').first.check()
+            if name=='plans':
+                plan=p.locator('[data-pa-plan]:enabled').first
+                plan.check()
+                chosen=p.evaluate('[...paState.checks]')
+                for value in ('50','60'):
+                    gain.fill(value)
+                    assert plan.is_checked() and p.evaluate('[...paState.checks]')==chosen
+                    assert p.locator('[data-pa-export=plans]').is_enabled()
             with p.expect_download() as dl:p.locator('[data-pa-export='+name+']').click()
             raw=dl.value.path().read_bytes();assert raw.startswith(b'\xef\xbb\xbf')
             rows=list(csv.DictReader(io.StringIO(raw.decode('utf-8-sig'))))
@@ -101,6 +159,7 @@ def main():
             timings.append(round(1000*(perf_counter()-start)))
         assert len(timings)==20 and ms['count']==360
         print('PA browser benchmark',ms,'input-to-frame wall ms',timings,flush=True)
+        check_rule_updates(p)
         assert not errors,errors
         ctx.close();br.close()
 

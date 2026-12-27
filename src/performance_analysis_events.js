@@ -69,7 +69,7 @@ function paRefreshGroups() {
 }
 function paExport(kind) {
   if(!paCurrentView()||!paCapabilities().export||!lcFresh()||!paCurrentView())return;
-  paRegroup(false);
+  paRecheckAnalysis();
   const roles=paIdentities(),rows=paRows(), axis=paState.axis, meta={算法:PA.algorithm(axis),快照:paCache.stamp,来源:paState.source,分析轴:PA.axes[axis],
     收益阈值:paState.rules.gain,时延阈值:paState.rules.delay,参考模式:paState.slo.mode,参考用例:paState.slo.target,
     自定义TTFT毫秒:paState.slo.mode==='custom'?paState.slo.ttft:'',自定义TPOT毫秒:paState.slo.mode==='custom'?paState.slo.tpot:'',
@@ -103,7 +103,7 @@ function paRule(el,normalize) {
   // On blur the input event already updated the page. Replacing a pressed button here loses its click.
   if(next===paState.rules[k])return;
   paState.rules[k]=next;
-  paRegroup(false);paRenderResults(true);
+  paUpdateRule(k);
 }
 document.addEventListener('input',event=>{
   if(S.view==='performanceAnalysis' && ['gain','delay'].includes(event.target.dataset.pa))paRule(event.target,false);

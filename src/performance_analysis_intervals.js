@@ -54,13 +54,39 @@ function paInsight(a,axis) {
   const simulated=a.group.points.some(p=>p.simulation);
   const earliest=a.intervals.find(z=>z.yieldFlag||z.delayFlag);
   const note=simulated?'模拟数据，仅供演示。':`建议优先复测${label} ${paRange(earliest)} 区间。`;
-  return `<div class="pa-insight"><b>${esc(paGroupName(a.group))} · ${esc(a.group.grade)}级</b>${esc(messages.join('')+note)}</div>`;
+  return {title:paGroupName(a.group)+' · '+a.group.grade+'级',text:messages.join('')+note};
+}
+function paRenderInsights(axis,pressure) {
+  const root=$('pa-insights'),notes=pressure?paActive.map(a=>paInsight(a,axis)).filter(Boolean):[];
+  let list=root.querySelector('details');
+  if(notes.length>2){
+    if(!list){
+      list=document.createElement('details');
+      list.append(document.createElement('summary'),...root.children);
+      root.append(list);
+    }
+    list.firstChild.textContent=`查看 ${notes.length} 组候选区间及复测建议`;
+  }else{
+    if(list)list.replaceWith(...list.querySelectorAll('.pa-insight'));
+    list=root;
+  }
+  const items=list.querySelectorAll('.pa-insight');
+  notes.forEach(({title,text},i)=>{
+    let item=items[i];
+    if(!item){
+      item=document.createElement('div');
+      item.className='pa-insight';
+      item.append(document.createElement('b'),document.createTextNode(''));
+      list.append(item);
+    }
+    if(item.firstChild.textContent!==title)item.firstChild.textContent=title;
+    if(item.lastChild.data!==text)item.lastChild.data=text;
+  });
+  for(let i=notes.length;i<items.length;i++)items[i].remove();
 }
 function paRenderIntervals() {
   const axis=paState.axis, pressure=PA.pressure.has(axis), names=paIntervalNames(axis);
-  const notes=pressure?paActive.map(a=>paInsight(a,axis)).filter(Boolean):[];
-  $('pa-insights').innerHTML=notes.length>2?
-    `<details><summary>查看 ${notes.length} 组候选区间及复测建议</summary>${notes.join('')}</details>`:notes.join('');
+  paRenderInsights(axis,pressure);
   const any=paActive.some(a=>a.intervals.length);
   $('pa-interval-tools').innerHTML=any?
     `<span>点击数值查看计算过程，点击档位查看两次测试。</span>${pressure?paCheck('showOverall','显示'+names.overall+'（整体效率）',paState.showOverall):''}`:'';
@@ -81,11 +107,30 @@ function paIntervalPercent(z,metric,digits=1) {
   }
   return text;
 }
+function paMetricLabel(name,text){return name+' '+text+'，查看计算过程';}
 function paMetricButton(z,metric,name,where) {
   if(!Number.isFinite(z[metric]))return '<span class="pa-empty">—</span>';
   const warn=(metric==='gain' && z.yieldFlag)||(metric==='delay' && z.delayFlag);
   const text=paIntervalPercent(z,metric);
-  return `<button type="button" class="pa-number${warn?' pa-warning':''}" ${paRead} ${where} data-pa-calc="${metric}" aria-label="${paAttr(name+' '+text+'，查看计算过程')}">${esc(text)}</button>`;
+  return `<button type="button" class="pa-number${warn?' pa-warning':''}" ${paRead} ${where} data-pa-calc="${metric}" aria-label="${paAttr(paMetricLabel(name,text))}">${esc(text)}</button>`;
+}
+function paUpdateIntervals(rule) {
+  const axis=paState.axis,names=paIntervalNames(axis);
+  paRenderInsights(axis,PA.pressure.has(axis));
+  // Only displayed, numeric cells have buttons. Use exact flags and the same
+  // cutoff-aware text as a fresh render, including changes near a rounding boundary.
+  for(const button of $('pa-intervals').querySelectorAll('[data-pa-calc="'+rule+'"]')){
+    const {paSeries,paPair}=button.dataset,z=paActive[paSeries].intervals[paPair];
+    const text=paIntervalPercent(z,rule);
+    button.classList.toggle('pa-warning',rule==='gain'?z.yieldFlag:z.delayFlag);
+    if(button.textContent!==text){
+      button.textContent=text;
+      button.setAttribute('aria-label',paMetricLabel(names[rule],text));
+    }
+    const status=button.closest('tr').querySelector('[data-pa-status]');
+    status.classList.toggle('pa-warning',z.yieldFlag||z.delayFlag);
+    if(status.textContent!==z.status)status.textContent=z.status;
+  }
 }
 function paRenderIntervalTable() {
   const axis=paState.axis, pressure=PA.pressure.has(axis), names=paIntervalNames(axis);
@@ -96,7 +141,7 @@ function paRenderIntervalTable() {
   $('pa-intervals').innerHTML=items.length?paPage(items,'intervalPage',heads,({a,z,group,index})=>{
     const where=`data-pa-series="${group}" data-pa-pair="${index}"`;
     const range=paIntervalRange(z,axis);
-    const status=`<span class="${z.yieldFlag||z.delayFlag?'pa-warning':''}">${esc(z.status)}</span>`;
+    const status=`<span data-pa-status class="${z.yieldFlag||z.delayFlag?'pa-warning':''}">${esc(z.status)}</span>`;
     return [...(multiple?[`<span class="pa-group-name">${esc(paGroupName(a.group))}</span>`]:[]),
       `<button type="button" class="pa-number" ${paRead} ${where} data-pa-calc="runs" aria-label="${paAttr(range+'，查看档位明细')}">${esc(range)}</button>`,
       ...keys.map(k=>paMetricButton(z,k,names[k],where)),
