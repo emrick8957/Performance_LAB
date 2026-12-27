@@ -371,6 +371,36 @@ def check_member_navigation(page, origin, store):
     finally:
         with store.named_command() as db:
             db.execute("DELETE FROM work_frozen WHERE kind='lock' AND obj=?", (key,))
+    # The previous page had a lock. Start from a new, validated light read.
+    page.goto(base + "/index.html?view=compare")
+    page.wait_for_function("window.labReady && S.view==='compare'")
+    assert page.evaluate("!!document.body.dataset.labCore && !window.katex")
+    calls = []
+
+    def record(response):
+        if response.url.startswith(base + "/api/workspace"):
+            calls.append(response)
+
+    page.on("response", record)
+    try:
+        page.locator('[data-b7="case-compare"]').first.click()
+        page.wait_for_function("S.view==='caseCompare' && !!LAB_SHARED.comparison()")
+    finally:
+        page.remove_listener("response", record)
+    assert len(calls) == 1
+    response = calls[0]
+    assert response.status == 200 and response.url == base + "/api/workspace?projection=dual"
+    assert response.request.headers["x-lab-workspace-tag"] == response.headers["x-lab-workspace-tag"]
+    assert set(response.json()) == {"revision", "dualPath"}
+    # Render a synthetic expression without sending an AI request.
+    page.evaluate(r"""() => {
+        const el = document.createElement('aside');
+        el.id = 'qa-math';
+        document.body.append(el);
+        el.innerHTML = labAnswerMarkup('\\(x^2+1\\)', {escape:esc});
+    }""")
+    page.wait_for_selector("#qa-math .katex", state="attached")
+    print("PASS member dual transfer and deferred formula rendering")
     print("PASS validated member table navigation, selection, race, history and lock invalidation")
 
 

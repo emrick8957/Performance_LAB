@@ -85,6 +85,70 @@ class PageDelivery(unittest.TestCase):
             self.assertIs(chunks[0], first[0])
             self.assertIs(chunks[-1], first[-1])
 
+    def test_member_fragments_keep_identity_and_data_inline(self):
+        path = self.dist / "index.html"
+        data = b'<script type="application/json" id="dataset">{"private":1}</script>'
+        core = b"<script>workbench()</script>"
+        scene = b'<template id="scene-template">scenario</template>'
+        scene_js = b'<script>scene()</script>'
+        math = b'<script>math()</script>'
+        parts = dict(core=core, scene=scene + scene_js, math=math)
+        keys = {k: sha256(v).hexdigest() for k, v in parts.items()}
+
+        def marked(name, block):
+            return b"<!--lab-part:" + name + b"-->" + block + b"<!--/lab-part-->"
+
+        raw = (marked(b"scene", scene) + data + marked(b"core", core)
+               + marked(b"scene", scene_js) + marked(b"math", math))
+        path.write_bytes(path.read_bytes().replace(b"static", raw))
+        self.write_manifest()
+        app = make_app(None, self.dist, gateway=MemberGateway())
+        user = principal("only-here", csrf="private-token")
+
+        def request(query="", actor=user, valid=True, method="GET"):
+            env = {"PATH_INFO": "/index.html", "HTTP_HOST": "localhost", "REQUEST_METHOD": method,
+                   "QUERY_STRING": query, "lab.member": actor, "lab.authorized": lambda: valid}
+            replies = []
+            body = b"".join(app(env, lambda status, headers: replies.append((status, dict(headers)))))
+            return *replies[0], body
+
+        for role in ("engineer", "analyst"):
+            actor = dict(user, role=role)
+            status, headers, body = request("view=scenarioSelection", actor)
+            self.assertEqual(status, "200 OK")
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertIn(data, body)
+            self.assertIn(b"private-token", body)
+            for name, value in parts.items():
+                self.assertNotIn(value, body)
+                self.assertIn(f'data-lab-{name}="{keys[name]}"'.encode(), body)
+                query = "asset=" + keys[name]
+                status, headers, part = request(query, actor)
+                self.assertEqual((status, part), ("200 OK", value))
+                self.assertEqual(int(headers["Content-Length"]), len(part))
+                self.assertEqual(headers["Content-Type"], "text/plain; charset=utf-8")
+                self.assertIn("private", headers["Cache-Control"])
+                self.assertIn("immutable", headers["Cache-Control"])
+                self.assertEqual(headers["Cross-Origin-Resource-Policy"], "same-origin")
+                self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+                self.assertEqual(request(query, actor, method="HEAD"), (status, headers, b""))
+        shared = dict(user, id="shared:lab")
+        self.assertIn(raw, request(actor=shared)[2])
+        query = "asset=" + keys["core"]
+        for response in (request(query, shared), request(query, valid=False), request("asset=unknown"),
+                         request(query + "&view=overview"), request(query + "&" + query)):
+            self.assertEqual(response[0], "404 Not Found")
+            self.assertEqual(response[1]["Cache-Control"], "no-store")
+        path.write_bytes(path.read_bytes().replace(core, b'<script>changed()</script>'))
+        self.write_manifest()
+        app = make_app(None, self.dist, gateway=MemberGateway())
+        self.assertEqual(request(query)[0], "404 Not Found")
+        for invalid in (marked(b"core", data), marked(b"scene", marked(b"core", core)), b""):
+            path.write_bytes(HEAD + b"<body>" + OPEN + TAIL + raw.replace(marked(b"core", core), invalid))
+            self.write_manifest()
+            with self.assertRaises(ValueError):
+                make_app(None, self.dist)
+
     def test_role_specific_pages(self):
         templates = {}
         public = make_app(None, self.dist, templates=templates)

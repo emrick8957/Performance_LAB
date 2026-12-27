@@ -121,6 +121,10 @@ class WorkspaceReads(unittest.TestCase):
             self.assertIsNone(value)
             return
         data = json.loads(body)
+        if query == "projection=dual" and value is not None:
+            self.assertEqual(value, tag)
+            self.assertEqual(set(data), {"revision", "dualPath"})
+            return value, data
         self.assertIn("workspace", data)
         if (prefix == "/member" and query == "projection=light"
                 and data["workCapabilities"]["role"] in ("engineer", "analyst")):
@@ -151,6 +155,27 @@ class WorkspaceReads(unittest.TestCase):
         for path in ("/super-admin", "/super-admin/manage"):
             _, response = self.read(tag, prefix=path, cookie=COOKIE + "=" + token)
             self.assertEqual(response["workCapabilities"]["role"], "admin")
+
+    def test_comparison_requires_the_same_member_snapshot(self):
+        tag, light = self.read()
+        query = "projection=dual"
+        _, full = self.read(query="")
+        self.assertEqual(self.read(tag, query=query),
+                         (tag, {"revision": light["revision"], "dualPath": full["dualPath"]}))
+        for stale in (None, "not-a-tag", "0" * 64):
+            self.assertEqual(self.read(stale, query=query), (None, full))
+        self.read(tag, query=query, method="HEAD")
+        visitor = self.activate("visitor-dual", "visitor")
+        self.assertEqual(self.read(tag, query=query, sid=visitor), self.read(query="", sid=visitor))
+        other = self.activate("reader-dual", "analyst")
+        self.assertEqual(self.read(tag, query=query, sid=other), self.read(query="", sid=other))
+        own, _ = self.read(sid=other)
+        self.assertEqual(self.read(own, query=query, sid=other)[0], own)
+        self.team.advance_restore()
+        self.read(own, query=query, sid=other, status=401)
+        new_sid, _ = self.team.authenticate(
+            "login", dict(login="reader-dual", password=self.password), "fixture")
+        self.assertEqual(self.read(own, query=query, sid=new_sid), self.read(query="", sid=new_sid))
 
     def test_role_change_and_revocation(self):
         tag, _ = self.read()
@@ -211,12 +236,14 @@ class WorkspaceReads(unittest.TestCase):
         # Exercise projection dependencies independent of workspace_meta.revision.
         with self.store.named_command() as db:
             db.execute("UPDATE work_owners SET name=? WHERE obj=?", ("QA-2", suite))
+        self.assertEqual(self.read(created, query="projection=dual"), self.read(query=""))
         renamed, updated = self.read(created)
         self.assertEqual(updated["revision"], data["revision"])
         self.assertEqual(updated["workActors"][suite]["create"]["name"], "QA-2")
         self.assertNotEqual(renamed, created)
         with self.store.named_command() as db:
             db.execute("INSERT INTO work_frozen VALUES('lock',?,?)", (suite, "test"))
+        self.assertEqual(self.read(renamed, query="projection=dual"), self.read(query=""))
         locked, latest = self.read(renamed)
         self.assertEqual(latest["revision"], data["revision"])
         self.assertIn(suite, latest["lockedSuites"])

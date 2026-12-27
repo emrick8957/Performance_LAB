@@ -55,7 +55,8 @@ const LAB_SHARED = (() => {
   if(guest&&method!=='GET'&&!(named&&path.startsWith('/api/work/')))throw Error('游客账号仅可浏览');
   const xhr=new XMLHttpRequest();
   xhr.open(method,api+path,false);
-  const known = method === 'GET' && memberLight(path) && previous && memberTags.get(previous);
+  const upgrade=path==='/api/workspace?projection=dual' && canValidateMemberSnapshot();
+  const known = method === 'GET' && (memberLight(path)||upgrade) && previous && memberTags.get(previous);
   if(known)xhr.setRequestHeader(tagHeader,known);
   if(csrf&&method!=='GET')xhr.setRequestHeader('X-LAB-CSRF',csrf);
   if(payload)xhr.setRequestHeader('Content-Type','application/json');
@@ -65,11 +66,19 @@ const LAB_SHARED = (() => {
   try{
    xhr.send(payload?JSON.stringify(payload):null);
    if(xhr.status===204){
-    if(known && xhr.getResponseHeader(tagHeader)===known && !xhr.responseText)return previous;
+    if(!upgrade && known && xhr.getResponseHeader(tagHeader)===known && !xhr.responseText)return previous;
     throw Error(unknown);
    }
    response=JSON.parse(xhr.responseText);
   }catch{throw Object.assign(Error(unknown),{code:reading?'VERIFY_UNAVAILABLE':'SAVE_UNKNOWN'});}
+  if(upgrade && xhr.status===200 && !response?.workspace){
+    // A partial comparison is valid only for the exact, authenticated light snapshot.
+    if(!known || previous!==server || xhr.getResponseHeader(tagHeader)!==known ||
+       response?.revision!==previous.revision || !Array.isArray(response?.dualPath?.records) ||
+       !['governed','ungoverned'].includes(response.dualPath.state))
+      throw Object.assign(Error(unknown),{code:'VERIFY_UNAVAILABLE'});
+    return {...previous,dualPath:response.dualPath};
+  }
   const value = validateResponse(xhr.status,response,payload,path,unknown,reading);
   return rememberTag(value,path,method==='GET' && xhr.getResponseHeader?.(tagHeader));
  }
@@ -128,8 +137,28 @@ const LAB_SHARED = (() => {
   const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
   return request('POST',{revision:server.revision,requestId,...data},'/api/work/'+op);
  }
- function reconcile(){
-  server=request('GET',null,workspacePath());
+ // Never install a locally edited workspace. Derive a candidate only from the
+ // last validated server response and the two fields of a committed note.
+ function saveNote(data){
+  const known=memberTags.get(server);
+  const sync=known && canValidateMemberSnapshot() && LAB_TEAM.role==='engineer' && memberLight(workspacePath());
+  const reply=command('suites/note',sync?{...data,syncNote:true}:data);
+  const patch=reply?.noteSync;
+  if(!sync || !patch || patch.before!==known || patch.id!==data.suiteId || patch.version!==data.version ||
+     typeof patch.remarkUpdatedAt!=='string' || !Number.isFinite(Date.parse(patch.remarkUpdatedAt)) ||
+     !Number.isSafeInteger(reply.revision) || reply.revision!==server.revision+1 ||
+     typeof patch.after!=='string' || !/^[0-9a-f]{64}$/.test(patch.after) || patch.after===known)return true;
+  const suites=server.workspace.suites.slice();
+  const i=suites.findIndex(s=>s.id===patch.id && s.version===patch.version);
+  if(i<0)return true;
+  suites[i]={...suites[i],remark:data.remark,remarkUpdatedAt:patch.remarkUpdatedAt};
+  const candidate={...server,revision:reply.revision,workspace:{...server.workspace,suites}};
+  return rememberTag(candidate,workspacePath(),patch.after);
+ }
+ function reconcile(candidate){
+  // The GET still authorizes the reader. A later edit, lock change or restore
+  // invalidates the candidate and the server sends its complete response.
+  server=request('GET',null,workspacePath(),candidate);
   const saved=migrate8(localCopy());
   Object.assign(DB,saved);
   DB.configCatalogBindings=saved.configCatalogBindings||{};
@@ -164,18 +193,20 @@ const LAB_SHARED = (() => {
   }
  }
  function refresh(comparison=false){
-  const next=request('GET',null,comparison?'/api/workspace':workspacePath(),server);
+  const upgrade=comparison==='dual' && canValidateMemberSnapshot() && memberTags.has(server);
+  const path=upgrade?'/api/workspace?projection=dual':comparison?'/api/workspace':workspacePath();
+  const next=request('GET',null,path,server);
   if(next.revision===server.revision){server=next;return null;}
   server=next;
   return localCopy();
  }
- function observe(state){prepared=copy(state);}
+ function observe(state){if(!guest)prepared=copy(state);}
  function save(state){
   if(guest)throw Error('游客账号仅可浏览');
   if(named){
    const saved=window.labTeamWork.save(state,prepared);
    saveDraft(state.draft);
-   if(saved)reconcile();
+   if(saved)reconcile(saved===true?null:saved);
    else observe(state);
    return;
   }
@@ -252,7 +283,7 @@ const LAB_SHARED = (() => {
   if(change&&mode!=='local')throw Error('仅授权发布工作台可以更新公网门限。');
   return request(change?'POST':'GET',change,'/api/scene-limits');
  }
- return {mode,publicEntry,guest,named,command,reconcile,snapshotToken,canValidateMemberSnapshot,confirmMemberSnapshot,
+ return {mode,publicEntry,guest,named,command,saveNote,reconcile,snapshotToken,canValidateMemberSnapshot,confirmMemberSnapshot,
   actors:id=>server?.workActors?.[id]||{},fingerprint:id=>server?.workFingerprints?.[id],get sceneSummaryOnly(){return sceneSummaryOnly;},load,refresh,observe,save,saveDraft,isLocked,changeCatalog,backup,restore,baseline,sceneLimits,sceneAdvice,
   sceneReference:id=>server?.sceneRefs?.[id],
   loadAsync, sceneLimitsAsync:signal=>readAsync('/api/scene-limits',signal),sceneAdviceAsync:signal=>readAsync('/api/scene-advice',signal),

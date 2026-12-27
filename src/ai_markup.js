@@ -20,6 +20,34 @@ window.labAnswerMarkup = (() => {
     }
   }
 
+  let waitingForMath = false;
+  function lazyMath(raw, escape) {
+    const code = escape(raw);
+    if (typeof labLoadFeature !== 'function' || !document.body?.dataset?.labMath) {
+      return '<code>'+code+'</code>';
+    }
+    if (!waitingForMath) {
+      waitingForMath = true;
+      labLoadFeature('math').then(() => {
+        // Work only on the current answer. A streaming update or closed drawer
+        // can replace the original nodes while the library is being loaded.
+        for (const el of document.querySelectorAll('code[data-lab-formula]')) {
+          const text = el.textContent;
+          const block = text.startsWith('$$') || text.startsWith('\\[');
+          const n = !block && text.startsWith('$') ? 1 : 2;
+          const html = formula(text.slice(n,-n),block);
+          if (html) el.outerHTML = html;
+          else el.removeAttribute('data-lab-formula');
+        }
+      }).catch(() => {
+        for (const el of document.querySelectorAll('code[data-lab-formula]')) {
+          el.title = '暂时无法排版公式，保留原文。请重新打开对话或刷新页面。';
+        }
+      }).finally(() => { waitingForMath = false; });
+    }
+    return '<code data-lab-formula>'+code+'</code>';
+  }
+
   function render(source, {escape, reference, table, plot, live = false}) {
     const output = [], slots = [], figures = new Set();
     // Reserve a separator that cannot be supplied by the answer.
@@ -94,7 +122,8 @@ window.labAnswerMarkup = (() => {
         }
         start = tokens.lastIndex = end + close.length;
         const html = formula(text.slice(from, end), block);
-        out += hold(html || '<code>'+escape(text.slice(match.index, start))+'</code>');
+        const raw = text.slice(match.index, start);
+        out += hold(html || (window.katex ? '<code>'+escape(raw)+'</code>' : lazyMath(raw, escape)));
       }
       return out + text.slice(start);
     }

@@ -83,8 +83,7 @@ if (LAB_SHARED.named) (() => {
       return true;
     }
     if(changed.length===1&&changed[0].remark!==byId.get(changed[0].id)?.remark){
-      cmd('suites/note',{...version(changed[0]),remark:changed[0].remark});
-      return true;
+      return LAB_SHARED.saveNote({...version(changed[0]),remark:changed[0].remark});
     }
     const prior=new Map(previous.results.map(r=>[r.id,r]));
     const runs=state.results.filter(r=>r.processSavedAt!==prior.get(r.id)?.processSavedAt);

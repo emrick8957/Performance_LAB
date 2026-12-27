@@ -11,6 +11,7 @@ import time
 from contextlib import closing
 from copy import deepcopy
 from datetime import datetime, timezone
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -395,7 +396,7 @@ EXTRA_RAW = {
 PUBLIC_REPORT_HEADERS = store.REPORT_HEADERS.keys() | EXTRA_RAW
 
 
-def public_run(run):
+def public_run(run, normalize=raw_key):
     item = {
         k: v
         for k, v in run.items()
@@ -438,7 +439,7 @@ def public_run(run):
     item["raw"] = {
         k: v
         for k, v in (run.get("raw") or {}).items()
-        if raw_key(k) in PUBLIC_REPORT_HEADERS
+        if normalize(k) in PUBLIC_REPORT_HEADERS
     }
     return item
 
@@ -449,27 +450,41 @@ def public_run(run):
 FINGERPRINT_LIMIT = 256
 
 
-def read_fingerprints(suites, previous, current):
+def read_fingerprints(suites, previous, current, *, digests=None, exact=None):
     result = {}
     for suite in suites:
         key = None
         if current is not None and len(current) < FINGERPRINT_LIMIT:
-            key = sha256(store.json_text(suite).encode("utf8")).digest()
+            key = digests[id(suite)] if digests is not None else sha256(store.json_text(suite).encode("utf8")).digest()
         value = previous.get(key) if key is not None else None
-        if value is None:
-            value = store.config_fingerprint(store.compatible_frozen(suite))
+        if value is None or exact is not None:
+            compatible = store.compatible_frozen(suite)
+            if value is None:
+                value = store.config_fingerprint(compatible)
+            # Only unchanged snapshots can reuse a browser fingerprint as
+            # original evidence. Historical versions are distinct objects.
+            if exact is not None and compatible == suite:
+                exact[id(suite)] = value
         if key is not None:
             current[key] = value
         result[suite["id"]] = value
     return result
 
 
-def projection(connection, revision, state, admin, comparison, *, previous=None, current=None):
-    result = store.snapshot(revision, state, admin)
+def projection(connection, revision, state, admin, comparison, *,
+               previous=None, current=None, digests=None, dual_only=False):
+    result = {"revision": revision} if dual_only else store.snapshot(revision, state, admin)
+    exact = {} if comparison else None
+    fingerprints = read_fingerprints(state["suites"], previous, current, digests=digests, exact=exact)
     if comparison:
         from dual_path_projection import projection as dual_path
 
-        result["dualPath"] = dual_path(state, store.config_fingerprint)
+        def original_fingerprint(suite):
+            return exact.get(id(suite)) or store.config_fingerprint(suite)
+
+        result["dualPath"] = dual_path(state, original_fingerprint)
+        if dual_only:
+            return result
     ws = result["workspace"]
     result["workActors"] = {}
     if "sceneRefs" not in result:
@@ -486,7 +501,7 @@ def projection(connection, revision, state, admin, comparison, *, previous=None,
             "name": name,
             "login": login,
         }
-    result["workFingerprints"] = read_fingerprints(state["suites"], previous, current)
+    result["workFingerprints"] = fingerprints
     locks = {
         row[0]
         for row in connection.execute("SELECT obj FROM work_frozen WHERE kind='lock'")
@@ -513,7 +528,10 @@ def projection(connection, revision, state, admin, comparison, *, previous=None,
             }
             for batch in state.get("imports", [])
         ]
-        ws["results"] = [public_run(r) for r in state["results"]]
+        # Column names recur across runs. Never cache the values or share the
+        # normalizer beyond this projection.
+        normalize = lru_cache(maxsize=256)(raw_key)
+        ws["results"] = [public_run(r, normalize) for r in state["results"]]
         ws["baselineReleases"] = []
         ws.pop("configCatalogBindings", None)
     return result
@@ -1955,6 +1973,11 @@ class Work:
         permit(p["id"].startswith("member:") and p["role"] in ("engineer", "analyst"))
         return self._read(p, False, False, False, known_tag=known_tag)
 
+    def member_dual(self, p, known_tag):
+        """Send only the comparison when this member's exact light view is current."""
+        permit(p["id"].startswith("member:") and p["role"] in ("engineer", "analyst"))
+        return self._read(p, False, False, True, known_tag=known_tag)
+
     def _read(self, p, admin, publisher, comparison, *, known_tag=None):
         permit(can_read(p))
         if admin or publisher:
@@ -1965,15 +1988,20 @@ class Work:
             tag = None
             if known_tag is not None:
                 tag = self._member_tag(c, p, capabilities)
-                if known_tag == tag:
+                if not comparison and known_tag == tag:
                     return None, tag
-            rev, state = self.store.read(c)
+            dual_only = comparison and tag is not None and known_tag == tag
+            digests = {}
+            rev, state = self.store.read(c, suite_digests=digests)
             current = {}
             result = projection(c, rev, state, admin or publisher, comparison,
-                                previous=self._fingerprints, current=current)
-            result["workCapabilities"] = capabilities
+                                previous=self._fingerprints, current=current, digests=digests,
+                                dual_only=dual_only)
             self._fingerprints = current
-            return result, tag
+            if dual_only:
+                return result, tag
+            result["workCapabilities"] = capabilities
+            return result, None if comparison else tag
 
     def _failure(self, p, op, data, exc):
         exc.request_id = p.get("request_id")
@@ -2209,13 +2237,19 @@ class Work:
             return reply
         rev, before = self.store.read(c)
         require(rev == expected, "工作区已经更新，请刷新后重新核对", 409)
-        state = deepcopy(before)
+        # A note changes only two top-level fields in a single suite. Share
+        # immutable rows with the transaction snapshot until it closes.
+        if op == "suites/note":
+            state = {**before, "suites": list(before["suites"])}
+        else:
+            state = deepcopy(before)
         c.execute("DELETE FROM work_tickets WHERE expires<=?", (time.time(),))
         c.execute("DELETE FROM work_receipts WHERE at<=?", (time.time() - 180 * 86400,))
         action = ACTIONS[op]
         links = related(before, p, data)
         details = {"before": f"工作区 {rev}"}
         result, bindings = {}, {}
+        pre_tag = None
         changed = True
         admin = op.startswith("govern/")
         if op == "imports/decode-failure":
@@ -2489,13 +2523,24 @@ class Work:
                     ),
                 )
         elif op == "suites/note":
+            # The optional flag is part of the replay signature above.
+            sync = "syncNote" in data
+            if sync:
+                require(data.pop("syncNote") is True)
             fields(data, "suiteId version remark")
-            suite = versioned(state, data)
+            original = versioned(before, data)
             require(
                 isinstance(data["remark"], str) and len(data["remark"]) <= 500,
                 "备注最多 500 字",
             )
-            suite.update(remark=data["remark"], remarkUpdatedAt=now())
+            suite = dict(original, remark=data["remark"], remarkUpdatedAt=now())
+            state["suites"][before["suites"].index(original)] = suite
+            if sync and p["role"] == "engineer" and p["id"].startswith("member:"):
+                pre_tag = self._member_tag(c, p, self._capabilities(p, False))
+                meta_sql = "SELECT CAST(payload AS BLOB) FROM workspace_meta WHERE singleton=1"
+                prior_meta = c.execute(meta_sql).fetchone()
+                prior_changes = c.total_changes
+                expected_suite = store.json_text(suite)
         elif op == "process/save":
             fields(data, "runIds")
             for rid in strings(data["runIds"]):
@@ -2546,8 +2591,20 @@ class Work:
                 admin=full,
                 bindings=bindings,
                 actor="管理员" if admin else None,
+                _command_snapshot=(c, before),
             )
             rev = response["revision"]
+            if pre_tag is not None:
+                # Send a two-field delta only when the sole writes were the
+                # exact requested suite and the revision. Otherwise reread.
+                if not (
+                    rev == expected + 1
+                    and c.total_changes == prior_changes + 2
+                    and c.execute(meta_sql).fetchone() == prior_meta
+                    and c.execute("SELECT payload FROM test_suites WHERE id=?", (suite["id"],)).fetchone()
+                    == (expected_suite,)
+                ):
+                    pre_tag = None
         result["revision"] = rev
         details.setdefault("after", f"工作区 {rev}")
         if admin:
@@ -2565,6 +2622,15 @@ class Work:
                 "INSERT INTO work_receipts VALUES(?,?,?,?,?,?,?)",
                 (*receipt, signature, store.json_text(result), time.time()),
             )
+        # Validators are process-local; never persist them in the receipt.
+        if pre_tag is not None:
+            result["noteSync"] = {
+                "before": pre_tag,
+                "after": self._member_tag(c, p, self._capabilities(p, False)),
+                "id": suite["id"],
+                "version": suite["version"],
+                "remarkUpdatedAt": suite["remarkUpdatedAt"],
+            }
         return result
 
     def _audit(self, p, op, data):

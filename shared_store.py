@@ -366,33 +366,72 @@ def referenced_workloads(record, index):
         if isinstance(value, list):
             for item in value:
                 visit(item, unified)
+            return
         if not isinstance(value, dict):
             return
+        # Read known scalar fields directly. A run may carry hundreds of other
+        # metrics; only nested collections among those can contain references.
         for field in ("standard", "suite"):
-            if isinstance(value.get(field), str) and value[field]:
-                unified = value[field] == "Unified"
-        for key, item in value.items():
-            if key in ("workloadId", "基础负载ID") and isinstance(item, str):
+            tag = value.get(field)
+            if isinstance(tag, str) and tag:
+                unified = tag == "Unified"
+        for key in ("workloadId", "基础负载ID"):
+            item = value.get(key)
+            if isinstance(item, str):
                 found.add(item)
-            elif unified and key in ("case_id", "caseId", "Case ID", "standardCaseId", "source_id") and isinstance(item, str):
-                if item in index:
+        if unified:
+            for key in ("case_id", "caseId", "Case ID", "standardCaseId", "source_id"):
+                item = value.get(key)
+                if isinstance(item, str) and item in index:
                     found.add(index[item])
-            elif unified and key == "selected" and isinstance(item, list):
+        for key, item in value.items():
+            if not isinstance(item, (dict, list)):
+                continue
+            if unified and key == "selected" and isinstance(item, list):
                 found.update(index[k] for k in item if isinstance(k, str) and k in index)
             elif unified and key == "scanRequirements" and isinstance(item, dict):
                 for spec in item.values():
                     if isinstance(spec, dict) and isinstance(spec.get("id"), str) and spec["id"] in index:
                         found.add(index[spec["id"]])
-            elif isinstance(item, (dict, list)):
+            else:
                 visit(item, unified)
     visit(record)
     return found
 
 
+WORKLOAD_SOURCES = ("suites", "results", "imports", "baselineReleases", "trash", governance.FIELD)
+
+
+def lost_workloads(previous, state, index):
+    # An unchanged branch cannot lose any references. Only scan the whole
+    # surviving workspace when a changed branch may have lost its last use.
+    changed = [key for key in WORKLOAD_SOURCES if previous.get(key) != state.get(key)]
+    if not changed:
+        return set()
+    if previous.get("configCatalogBindings") != state.get("configCatalogBindings"):
+        changed.append("configCatalogBindings")
+    lost = set()
+    for key in changed:
+        old, new = previous.get(key), state.get(key)
+        if isinstance(old, list) and isinstance(new, list):
+            # Compare each old item with its replacement at the same position.
+            # A move can only overestimate losses; the final scan resolves it.
+            for i, item in enumerate(old):
+                other = new[i] if i < len(new) else None
+                if item != other:
+                    lost.update(referenced_workloads(item, index) - referenced_workloads(other, index))
+        else:
+            lost.update(referenced_workloads(old, index) - referenced_workloads(new, index))
+    lost.difference_update(BUILTIN_WORKLOADS)
+    if lost:
+        # Submitted history cannot stand in for a surviving business reference.
+        lost.difference_update(workspace_workloads({**state, "workloadUsageHistory": []}, index))
+    return lost
+
+
 def workspace_workloads(workspace, index, include_draft=False):
     found = set(workspace.get("workloadUsageHistory", []))
-    for key in ("suites", "results", "imports", "baselineReleases", "trash", governance.FIELD,
-                "configCatalogBindings"):
+    for key in (*WORKLOAD_SOURCES, "configCatalogBindings"):
         found.update(referenced_workloads(workspace.get(key), index))
     if include_draft:
         found.update(referenced_workloads(workspace.get("draft"), index))
@@ -1174,13 +1213,23 @@ class WorkspaceStore:
         return connection
 
     @staticmethod
-    def read(connection):
+    def read(connection, *, suite_digests=None):
         revision, payload = connection.execute(
             "SELECT revision,payload FROM workspace_meta WHERE singleton=1").fetchone()
         state = json.loads(payload)
         for key, table in TABLES:
-            state[key] = [json.loads(row[0]) for row in connection.execute(
-                f"SELECT payload FROM {table} ORDER BY position")]
+            rows = connection.execute(f"SELECT payload FROM {table} ORDER BY position")
+            if key == "suites" and suite_digests is not None:
+                # Bind each digest to its exact request-owned object, not an ID
+                # or version which could survive a restore with changed content.
+                state[key] = []
+                for (payload,) in rows:
+                    suite = json.loads(payload)
+                    state[key].append(suite)
+                    raw = payload.encode("utf8") if isinstance(payload, str) else payload
+                    suite_digests[id(suite)] = sha256(raw).digest()
+            else:
+                state[key] = [json.loads(row[0]) for row in rows]
         if governance.FIELD in state:
             state[governance.FIELD]["active"] = [json.loads(row[0]) for row in connection.execute(
                 "SELECT payload FROM baseline_active ORDER BY position")]
@@ -1198,42 +1247,62 @@ class WorkspaceStore:
 
     @staticmethod
     def write(connection, revision, state, previous):
-        old_runs = records(previous, "results")
-        old_suites = records(previous, "suites")
-        old_batches = records(previous, "imports")
-        for key, table, old in (("results", "runs", old_runs), ("suites", "test_suites", old_suites),
-                                ("imports", "import_batches", old_batches)):
-            connection.executemany(f"DELETE FROM {table} WHERE id=?",
-                                   ((record_id,) for record_id in old.keys() - records(state, key).keys()))
+        # Compare the actual JSON text in SQLite. Python's structural equality
+        # conflates true, 1 and 1.0 and ignores member order. Only changed rows
+        # reach the INSERT/UPDATE triggers, even on restore and reorder.
+        def delta(table, rows, old_rows):
+            baseline = table == "baseline_active"
+            identity = "key" if baseline else "id"
+            pk = "business_key" if baseline else "id"
+            relation = {"runs": "suite_id", "baseline_active": "run_id"}.get(table)
+            related = "runId" if baseline else "suiteId"
+            columns = [pk, "position", "payload"] + ([relation] if relation else [])
+            names = ",".join(columns)
+            args = ",".join(f"?{i}" for i in range(1, len(columns) + 1))
+            updates = ",".join(f"{name}=excluded.{name}" for name in columns[1:])
+
+            def values():
+                for pos, row in enumerate(rows):
+                    if pos < len(old_rows) and row is old_rows[pos]:
+                        continue
+                    yield (row[identity], pos, json_text(row), *([row[related]] if relation else []))
+
+            connection.executemany(f"""
+                INSERT INTO {table} ({names})
+                SELECT {args} WHERE NOT EXISTS (
+                    SELECT 1 FROM {table} WHERE ({names})=({args})
+                )
+                ON CONFLICT({pk}) DO UPDATE SET {updates}
+            """, values())
+
+        # Keep parents until any surviving children have been reparented.
         for key, table in TABLES:
-            if key == "results":
-                connection.executemany("""
-                    INSERT INTO runs (id,suite_id,position,payload) VALUES (?,?,?,?)
-                    ON CONFLICT(id) DO UPDATE SET suite_id=excluded.suite_id,
-                      position=excluded.position,payload=excluded.payload
-                """, ((row["id"], row["suiteId"], pos, json_text(row))
-                      for pos, row in enumerate(state.get(key, []))))
-            else:
-                connection.executemany(f"""
-                    INSERT INTO {table} (id,position,payload) VALUES (?,?,?)
-                    ON CONFLICT(id) DO UPDATE SET position=excluded.position,payload=excluded.payload
-                """, ((row["id"], pos, json_text(row)) for pos, row in enumerate(state.get(key, []))))
+            delta(table, state.get(key, []), previous.get(key, []))
+        for key, table in (("results", "runs"), ("suites", "test_suites"), ("imports", "import_batches")):
+            removed = records(previous, key).keys() - records(state, key).keys()
+            connection.executemany(f"DELETE FROM {table} WHERE id=?", ((record_id,) for record_id in removed))
         metadata = {key: value for key, value in state.items() if key not in {"suites", "results", "imports"}}
         if governance.FIELD in state:
             baseline = state[governance.FIELD]
             metadata[governance.FIELD] = {key: value for key, value in baseline.items() if key != "active"}
-            connection.execute("DELETE FROM baseline_active")
+            entries = baseline["active"]
+            owners = {entry["key"]: entry["runId"] for entry in entries}
+            if len(owners) != len(entries):
+                raise WorkspaceConflict("同一核心配置或 Run 已有活动代表")
+            # Release changed keys first so valid run swaps do not transiently
+            # collide with the UNIQUE constraint on run_id.
+            retired = [(key,) for key, rid in connection.execute("SELECT business_key,run_id FROM baseline_active")
+                       if owners.get(key) != rid]
+            connection.executemany("DELETE FROM baseline_active WHERE business_key=?", retired)
             try:
-                connection.executemany("INSERT INTO baseline_active VALUES (?, ?, ?, ?)",
-                                       ((entry["key"], entry["runId"], pos, json_text(entry))
-                                        for pos, entry in enumerate(baseline["active"])))
+                delta("baseline_active", entries, [])
             except sqlite3.IntegrityError as error:
                 raise WorkspaceConflict("同一核心配置或 Run 已有活动代表") from error
         connection.execute("UPDATE workspace_meta SET revision=?,payload=? WHERE singleton=1",
                            (revision, json_text(metadata)))
 
     def save(self, expected, submitted, admin=False, seed=False, *, publisher=False, restore=False,
-             bindings=None, actor=None, before_restore=None):
+             bindings=None, actor=None, before_restore=None, _command_snapshot=None):
         if type(expected) is not int or expected < 0:
             raise InvalidWorkspace("工作区修订号无效")
         if restore and not admin:
@@ -1242,7 +1311,17 @@ class WorkspaceStore:
             raise InvalidWorkspace("工作区格式无效")
         proposed = {} if bindings is None else bindings
         with self._transaction() as connection:
-            revision, previous = self.read(connection)
+            if _command_snapshot is None:
+                revision, previous = self.read(connection)
+            else:
+                # Only the caller that still owns this BEGIN IMMEDIATE may
+                # reuse its private pre-mutation read. Never trust a client copy.
+                owner, previous = _command_snapshot
+                if owner is not connection or owner is not self._command.get() or not owner.in_transaction:
+                    raise ForbiddenChange("命令与当前事务不匹配")
+                revision, = connection.execute("SELECT revision FROM workspace_meta WHERE singleton=1").fetchone()
+                if revision != expected:
+                    raise WorkspaceConflict("工作区已更新，请刷新后重试")
             current = snapshot(revision, previous, admin, publisher)["workspace"]
             protected = {"configCatalog", "configCatalogBindings", governance.FIELD}
             if seed or restore:
@@ -1346,13 +1425,8 @@ class WorkspaceStore:
                 if restore:
                     history.update(state.get("workloadUsageHistory", []))
                 prior_catalog = previous.get("workloadCatalog", {})
-                if prior_catalog.get("definitions") and any(
-                        previous.get(k) != state.get(k) for k in ("suites", "trash", "results", "imports", "baselineReleases", governance.FIELD)):
-                    prior_index = workload_case_index(prior_catalog)
-                    # A submitted history field cannot stand in for real surviving references.
-                    surviving = workspace_workloads({**state, "workloadUsageHistory": []}, prior_index)
-                    lost = workspace_workloads(previous, prior_index) - surviving
-                    history.update(lost - BUILTIN_WORKLOADS)
+                if prior_catalog.get("definitions"):
+                    history.update(lost_workloads(previous, state, workload_case_index(prior_catalog)))
                 if history:
                     if history.intersection(state.get("workloadCatalog", {}).get("deletedIds", [])):
                         raise InvalidWorkspace("历史负载使用记录与删除状态冲突")

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sqlite3
 from threading import Thread
+from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
 from baseline_governance import BaselineForbidden
@@ -70,6 +71,64 @@ def body_json(env):
         raise InvalidWorkspace("请求 JSON 无效") from error
 
 
+class _PageFragments(NamedTuple):
+    full: tuple
+    inline: tuple
+    attrs: bytes
+    assets: dict
+
+
+def _page_fragments(suffix):
+    """Split the checked static template once. No principal or live data enters a fragment."""
+    if b"<!--lab-part:" not in suffix and b"<!--/lab-part-->" not in suffix:
+        return _PageFragments((suffix,), (suffix,), b"", {})
+    full, inline = [], []
+    groups = {name: [] for name in (b"core", b"scene", b"math")}
+    opening, closing = b"<!--lab-part:", b"<!--/lab-part-->"
+    pos = 0
+    while (i := suffix.find(opening, pos)) >= 0:
+        j = suffix.index(b"-->", i)
+        name = suffix[i + len(opening):j]
+        end = suffix.index(closing, j)
+        common, block = suffix[pos:i], suffix[j + 3:end]
+        # Only source-controlled script tags and the scene template are eligible.
+        # In particular the build's JSON data and any body/shell attributes stay inline.
+        if (name not in groups or opening in block or closing in common
+                or block.count(b'<script') != block.count(b'<script>') or b'<body' in block
+                or not block.startswith((b'<script>', b'<template id="scene-template">'))):
+            raise ValueError("Invalid workbench fragment")
+        groups[name].append(block)
+        full.extend((common, suffix[i:j + 3], block, closing))
+        inline.append(common)
+        pos = end + len(closing)
+    if closing in suffix[pos:] or not all(groups.values()):
+        raise ValueError("Incomplete workbench fragments")
+    tail = suffix[pos:]
+    attrs, assets = [], {}
+    for name, parts in groups.items():
+        digest = hashlib.sha256()
+        for part in parts:
+            digest.update(part)
+        key = digest.hexdigest()
+        attrs.append(f' data-lab-{name.decode()}="{key}"')
+        assets[key] = tuple(parts)
+    return _PageFragments((*full, tail), (*inline, tail), "".join(attrs).encode(), assets)
+
+
+def _asset_response(start, parts, method):
+    # Same-origin fetch only. Serve markup as inert text; the page verifies its digest.
+    start("200 OK", [
+        ("Content-Type", "text/plain; charset=utf-8"),
+        ("Content-Length", str(sum(map(len, parts)))),
+        ("Cache-Control", "private, max-age=31536000, immutable"),
+        ("Cross-Origin-Resource-Policy", "same-origin"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("X-Frame-Options", "DENY"),
+        ("Referrer-Policy", "no-referrer"),
+    ])
+    return list(parts) if method == "GET" else []
+
+
 def _navigation_template(dist, name):
     """Verify a build before sharing its immutable bytes across role variants."""
     document = (dist / name).read_bytes()
@@ -80,7 +139,7 @@ def _navigation_template(dist, name):
     _, marker, after = remainder.partition(b"<!--/lab-shell-->")
     if not marker or b"<!--lab-shell-->" in remainder or b"<!--/lab-shell-->" in after:
         raise ValueError("Expected a single navigation shell")
-    return before, manifest["shells"], b"<!--/lab-shell-->" + after
+    return before, manifest["shells"], _page_fragments(b"<!--/lab-shell-->" + after)
 
 
 def navigation_page(dist, mode, normal_url, *, templates=None):
@@ -142,8 +201,16 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
         from ai_service import Service
         ai = Service(store)
 
+    def is_member(principal):
+        return (mode == "public" and principal and principal["id"].startswith("member:")
+                and principal["role"] in ("engineer", "analyst"))
+
     def lab_page(access, query, grant, principal):
-        head, prefix, variants, suffix = guest_parts if access == "guest" else main_parts
+        head, prefix, variants, fragments = guest_parts if access == "guest" else main_parts
+        suffix = fragments.full
+        if fragments.attrs and is_member(principal):
+            prefix = prefix.replace(b"<body ", b"<body" + fragments.attrs + b" ", 1)
+            suffix = fragments.inline
         if access in {"lab", "guest"}:
             prefix = prefix.replace(b"<body ", b'<body data-scene-summary="true" ', 1)
         default = "published" if admin else "overview"
@@ -167,7 +234,7 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
                      .replace('<div class="topright">', '<div class="topright">' + controls, 1))
         if gateway:
             prefix, shell = gateway.page(principal, prefix, shell)
-        return head, prefix + shell.encode(), suffix
+        return head, prefix + shell.encode(), *suffix
 
     def redirect(start, target, query):
         suffix = "?" + query if query and all(32 < ord(char) < 127 for char in query) else ""
@@ -195,7 +262,13 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
                 "/", "/index.html", "/api/workspace", "/api/scene-limits", "/api/scene-advice"}):
             return reply(start, "403 Forbidden", {"error": "游客账号仅可浏览"}, method)
         if method in {"GET", "HEAD"} and path in pages:
-            parts = lab_page(access, env.get("QUERY_STRING", ""), grant, p)
+            query = env.get("QUERY_STRING", "")
+            if gateway and path == "/index.html" and "asset" in parse_qs(query, keep_blank_values=True):
+                block = after.assets.get(query.removeprefix("asset="))
+                if not is_member(p) or not block or not authorized():
+                    return reply(start, "404 Not Found", {"error": "地址不存在。"}, method)
+                return _asset_response(start, block, method)
+            parts = lab_page(access, query, grant, p)
             return _reply_parts(start, "200 OK", parts, method, "text/html; charset=utf-8",
                                 "same-origin" if grant else "no-referrer")
         if method in {"GET", "HEAD"}:
@@ -229,10 +302,15 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
                     with gateway.state.lock:
                         if not authorized():
                             raise Problem("会话已过期。",401)
-                        light = parse_qs(env.get("QUERY_STRING", "")).get("projection") == ["light"]
-                        if (method == "GET" and light and not admin and not publisher
-                                and p["id"].startswith("member:") and p["role"] in ("engineer", "analyst")):
-                            state, tag = gateway.work.member_light(p, env.get("HTTP_X_LAB_WORKSPACE_TAG", ""))
+                        projection = parse_qs(env.get("QUERY_STRING", "")).get("projection")
+                        light = projection == ["light"]
+                        member = (method == "GET" and not admin and not publisher
+                                  and p["id"].startswith("member:") and p["role"] in ("engineer", "analyst"))
+                        known = env.get("HTTP_X_LAB_WORKSPACE_TAG", "")
+                        if member and light:
+                            state, tag = gateway.work.member_light(p, known)
+                        elif member and projection == ["dual"] and known:
+                            state, tag = gateway.work.member_dual(p, known)
                         else:
                             state = gateway.work.read(p, admin=admin, publisher=publisher,
                                                       comparison=method == "GET" and not light)

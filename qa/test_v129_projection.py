@@ -1,7 +1,9 @@
 """Dual-path projection of synthetic publications and their evidence."""
 import unittest
 from copy import deepcopy
+from unittest.mock import patch
 
+import team_work
 from qa.test_baseline_governance import fixture_run, fixture_suite
 from baseline_governance import candidate, empty
 from dual_path_projection import cell, projection
@@ -73,6 +75,31 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(self.record()["issues"], ["配置版本或指纹证据冲突"])
         del raw["CONFIG_FINGERPRINT"]
         self.assertEqual(self.record()["issues"], ["冻结版本或指纹无法唯一匹配"])
+
+    def test_comparison_delta_reuses_only_exact_frozen_fingerprints(self):
+        def delta(previous):
+            return team_work.projection(None, 7, self.state, False, True,
+                                        previous=previous, current={}, dual_only=True)
+
+        raw = self.run["raw"]
+        # The browser applies compatibility defaults which were not present
+        # in the original evidence. They may not authenticate a publication.
+        compatible = compatible_frozen(self.suite)
+        raw["CONFIG_FINGERPRINT"] = config_fingerprint(compatible)
+        self.assertNotEqual(raw["CONFIG_FINGERPRINT"], config_fingerprint(self.suite))
+        self.assertEqual(delta({})["dualPath"]["records"], [self.record()])
+        self.assertTrue(self.record()["issues"])
+        self.state["suites"][0] = compatible
+        previous = {}
+        team_work.read_fingerprints([compatible], {}, previous)
+        expected = {"revision": 7, "dualPath": projection(self.state, config_fingerprint)}
+        self.assertFalse(expected["dualPath"]["records"][0]["issues"])
+        with patch("shared_store.config_fingerprint", wraps=config_fingerprint) as compute:
+            self.assertEqual(delta(previous), expected)
+            compute.assert_not_called()
+        compatible["rows"][0]["concurrency"] = 16
+        self.assertEqual(delta(previous)["dualPath"]["records"], [self.record()])
+        self.assertTrue(self.record()["issues"])
 
     def test_linked_statistics_require_matching_evidence(self):
         self.suite["profile"]["mode"] = "slo"

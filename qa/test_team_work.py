@@ -288,6 +288,66 @@ class TeamWork(unittest.TestCase):
             view["workFingerprints"], self.work.read(self.a)["workFingerprints"]
         )
 
+    def test_note_delta_receipt_and_private_validator(self):
+        sid = self.create()
+        self.ingest(sid)
+        view, old_tag = self.work.member_light(self.a, "")
+        initial = view["workspace"]["suites"][0]
+        data = dict(suiteId=sid, version=initial["version"], revision=view["revision"],
+                    requestId=uuid4().hex, remark="限定字段", syncNote=True)
+        writes = []
+        write = self.store.write
+
+        def counted(c, *args):
+            count = c.total_changes
+            write(c, *args)
+            writes.append(c.total_changes - count)
+
+        with patch.object(self.store, "write", counted), patch.object(
+                self.store, "read", wraps=self.store.read) as read:
+            result = self.work.handle(self.a, "suites/note", data)
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(writes, [2])
+        updated, new_tag = self.work.member_light(self.a, old_tag)
+        self.assertEqual(updated["revision"], view["revision"] + 1)
+        self.assertNotEqual(old_tag, new_tag)
+        stamp = updated["workspace"]["suites"][0]["remarkUpdatedAt"]
+        self.assertEqual(result["noteSync"], {
+            "before": old_tag, "after": new_tag, "id": sid,
+            "version": initial["version"], "remarkUpdatedAt": stamp})
+        self.assertEqual(updated["workspace"]["suites"][0],
+                         dict(initial, remark=data["remark"], remarkUpdatedAt=stamp))
+        self.assertEqual(self.work.member_light(self.a, new_tag), (None, new_tag))
+        replay = self.work.handle(self.a, "suites/note", data)
+        self.assertEqual(replay, {"revision": updated["revision"]})
+        with closing(self.store.connect()) as c:
+            row = c.execute("SELECT result FROM work_receipts WHERE request=?",
+                            (data["requestId"],)).fetchone()
+            self.assertEqual(json.loads(row[0]), replay)
+        with self.assertRaises(Problem):
+            self.work.handle(self.a, "suites/note", {k: v for k, v in data.items() if k != "syncNote"})
+        for invalid in (False, 1, None, "true"):
+            with self.assertRaises(Problem):
+                self.post(self.a, "suites/note", suiteId=sid, version=initial["version"],
+                          remark="bad", syncNote=invalid)
+        self.assertEqual(self.rev, updated["revision"])
+
+    def test_note_sync_falls_back_on_other_changes_and_legacy_client(self):
+        sid = self.create()
+        data = dict(suiteId=sid, version="1.0")
+        with patch.object(self.work, "_member_tag", side_effect=AssertionError):
+            result = self.post(self.a, "suites/note", **data, remark="旧版")
+            self.assertNotIn("noteSync", result)
+        write = self.store.write
+
+        def metadata_change(c, revision, state, previous):
+            state["seq"] += 1
+            write(c, revision, state, previous)
+
+        with patch.object(self.store, "write", metadata_change):
+            result = self.post(self.a, "suites/note", **data, remark="另有变更", syncNote=True)
+            self.assertNotIn("noteSync", result)
+
     def test_import_guard_and_ticket(self):
         sid = self.create()
         data = self.import_data(sid)

@@ -26,6 +26,10 @@ async function memberView107(view,back,serial){
  const from=S.view, target=new URL(location.href);
  target.searchParams.set('view',view);
  try{
+  if(view==='scenarioSelection' && typeof labLoadFeature==='function'){
+   await labLoadFeature('scene');
+   if(serial!==routeSerial107||S.view!==from)return;
+  }
   const checkTable=baselineTables107.includes(from)||baselineTables107.includes(view);
   const snapshot=LAB_SHARED.snapshotToken();
   const [state,valid]=await Promise.all([

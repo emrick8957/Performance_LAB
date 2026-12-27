@@ -680,7 +680,12 @@ function dualRefresh() {
 
 const dualGoBefore=go;
 go=function(view) {
-  if (!LC_ADMIN&&view==='caseCompare'&&S.view!==view) dualRefresh();
+  if (!LC_ADMIN&&view==='caseCompare'&&S.view!==view) {
+    if(S.view==='compare' && LAB_SHARED.mode && LAB_SHARED.canValidateMemberSnapshot()){
+      if(!lcFresh('dual'))return;
+      dual.error=LAB_SHARED.comparison()?'':'暂时无法读取对比数据，请检查连接后刷新。';
+    }else dualRefresh();
+  }
   return dualGoBefore(view);
 };
 

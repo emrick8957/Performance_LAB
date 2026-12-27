@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Performance LAB · 性能基线工作台 V1.3.5</title><style>@@INCLUDE:src/styles.css@@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Performance LAB · 性能基线工作台 V1.3.6</title><style>@@INCLUDE:src/styles.css@@
 @@INCLUDE:src/performance_analysis.css@@
 @@INCLUDE:src/report_charts.css@@
 </style></head><body><div class="layout">
@@ -7,23 +7,23 @@
 <style>@@INCLUDE:src/baseline_heatmap.css@@</style>
 <style id="lab-module-styles">@@INCLUDE:src/module_header.css@@</style>
 <script>@@INCLUDE:src/shared.js@@</script>
-<template id="scene-template">
+<!--lab-part:scene--><template id="scene-template">
 <style>@@INCLUDE:src/scene_selection.css@@</style>
 @@INCLUDE:src/scene_selection.html@@
-</template>
+</template><!--/lab-part-->
 <template id="bg-style-template"><style>@@INCLUDE:src/publish_comparison.css@@</style></template>
 <script>@@INCLUDE:src/bootstrap.js@@</script>
 <template id="lab-business">
 <script type="application/json" id="dataset">@@INCLUDE:data/dataset.json@@</script>
-<script>@@INCLUDE:src/max106_helpers.js@@</script>
-<script>@@INCLUDE:src/core.js@@</script>
+<!--lab-part:core--><script>@@INCLUDE:src/max106_helpers.js@@</script>
+<script>@@INCLUDE:src/core.js@@</script><!--/lab-part-->
 <script type="application/json" id="legacy-data">@@INCLUDE:data/legacy_cases.json@@</script>
-<script>@@INCLUDE:src/prefix_ratio.js@@</script>
+<!--lab-part:core--><script>@@INCLUDE:src/prefix_ratio.js@@</script>
 <script>@@INCLUDE:src/fixed_pressure.js@@</script>
 <script>@@INCLUDE:src/workload_catalog.js@@</script>
-<script>@@INCLUDE:src/workload_management.js@@</script>
+<script>@@INCLUDE:src/workload_management.js@@</script><!--/lab-part-->
 <script type="application/json" id="config-catalog-seed">@@INCLUDE:src/config_catalog_seed.json@@</script>
-<script>@@INCLUDE:src/config_catalog.js@@</script>
+<!--lab-part:core--><script>@@INCLUDE:src/config_catalog.js@@</script>
 <script>@@INCLUDE:src/baseline_key.js@@</script>
 <script>@@INCLUDE:src/pd_topology.js@@</script>
 <script>@@INCLUDE:src/workflow.js@@</script>
@@ -37,10 +37,10 @@
 <script>@@INCLUDE:src/performance_analysis_intervals.js@@</script>
 <script>@@INCLUDE:src/report_charts.js@@</script>
 <script>@@INCLUDE:src/baseline_reports.js@@</script>
-<script>@@INCLUDE:src/baseline_heatmap.js@@</script>
-<script>@@INCLUDE:src/scene_rules.js@@</script>
-<script>@@INCLUDE:src/scene_selection.js@@</script>
-<script>@@INCLUDE:src/model_baseline.js@@</script>
+<script>@@INCLUDE:src/baseline_heatmap.js@@</script><!--/lab-part-->
+<!--lab-part:scene--><script>@@INCLUDE:src/scene_rules.js@@</script>
+<script>@@INCLUDE:src/scene_selection.js@@</script><!--/lab-part-->
+<!--lab-part:core--><script>@@INCLUDE:src/model_baseline.js@@</script>
 <script>@@INCLUDE:src/lifecycle.js@@</script>
 <script>@@INCLUDE:src/ui104.js@@</script>
 <script>@@INCLUDE:src/revision105.js@@</script>
@@ -54,14 +54,14 @@
 <script>@@INCLUDE:src/performance_analysis_events.js@@</script>
 <script>@@INCLUDE:src/guest.js@@</script>
 <script>@@INCLUDE:src/team_work.js@@</script>
-<script>@@INCLUDE:src/team_ai.js@@</script>
-<script>/*! KaTeX 0.19.2
+<script>@@INCLUDE:src/team_ai.js@@</script><!--/lab-part-->
+<!--lab-part:math--><script>/*! KaTeX 0.19.2
 @@INCLUDE:src/vendor/katex.LICENSE@@
 */
-@@INCLUDE:src/vendor/katex.min.js@@</script>
-<script>@@INCLUDE:src/ai_markup.js@@</script>
+@@INCLUDE:src/vendor/katex.min.js@@</script><!--/lab-part-->
+<!--lab-part:core--><script>@@INCLUDE:src/ai_markup.js@@</script>
 <script>@@INCLUDE:src/scene_ai.js@@</script>
-<script>@@INCLUDE:src/ai_analysis.js@@</script></template>
+<script>@@INCLUDE:src/ai_analysis.js@@</script><!--/lab-part--></template>
 <style>@@INCLUDE:src/ai_analysis.css@@
 @@INCLUDE:src/scene_ai.css@@
 @@INCLUDE:src/team_ui.css@@

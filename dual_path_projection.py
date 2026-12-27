@@ -1,6 +1,7 @@
 """Read-only comparison data derived from the active publication and its evidence."""
 import json
 import re
+from functools import lru_cache
 
 from baseline_governance import evidence_prefix, prefix_pending
 from baseline_key import VERSION, normalize_number
@@ -74,11 +75,11 @@ def compact(label):
     return "".join(label.lower().split()).replace("（", "(").replace("）", ")")
 
 
-def _columns(raw):
+def _columns(raw, normalize=compact):
     # Keep every candidate, including aliases that compact to the same key.
     columns = {}
     for label, value in raw.items():
-        columns.setdefault(compact(label), []).append(value)
+        columns.setdefault(normalize(label), []).append(value)
     return columns
 
 
@@ -243,6 +244,7 @@ def projection(workspace, fingerprint):
     runs = {item["id"]: item for item in workspace["results"]}
     suites = {item["id"]: item for item in workspace["suites"]}
     records, slots, hashes, row_indexes = [], {}, {}, {}
+    normalize = lru_cache(maxsize=256)(compact)
     for entry in authority.get("active", []):
         run = runs.get(entry["runId"], {})
         suite = suites.get(run.get("suiteId"))
@@ -269,7 +271,7 @@ def projection(workspace, fingerprint):
             continue
         binding = run_binding or saved_binding
         try:
-            columns = _columns(run.get("raw") or {})
+            columns = _columns(run.get("raw") or {}, normalize)
             frozen, row, original, problem = resolve_frozen(
                 suite, run, binding, fingerprint, hashes, columns, row_indexes)
         except (ValueError, TypeError, KeyError):

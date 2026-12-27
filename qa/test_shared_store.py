@@ -1,5 +1,6 @@
 """Shared SQLite contracts and workbench/admin HTTP boundaries."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from copy import deepcopy
 from io import BytesIO
 import json
@@ -11,7 +12,7 @@ import unittest
 
 from serve_shared import make_app
 from shared_store import (ForbiddenChange, InvalidWorkspace, WorkspaceConflict, WorkspaceStore,
-                          config_fingerprint, empty_workspace)
+                          config_fingerprint, empty_workspace, lost_workloads, workspace_workloads)
 
 
 def suite(key="TS-000001", name="QA suite"):
@@ -44,6 +45,91 @@ class SharedTest(unittest.TestCase):
         state = empty_workspace()
         state["suites"].append(suite())
         self.state = self.store.save(0, state, admin=True, seed=True)
+
+    def test_delta_write_reorder_swap_reparent_and_rollback(self):
+        # Exercise the SQLite layer directly so key swaps and text identity
+        # can be checked independently of the publication business rules.
+        with closing(self.store.connect()) as db:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                rev, previous = self.store.read(db)
+                state = deepcopy(previous)
+                state["suites"].append(suite("TS-000002", "Other"))
+                add_run(state)
+                add_run(state, 2)
+                state["baselineGovernance"] = {"active": [
+                    {"key": "A", "runId": "RUN-1"}, {"key": "B", "runId": "RUN-2"}]}
+                self.store.write(db, rev + 1, state, previous)
+
+                rev, previous = self.store.read(db)
+                count = db.total_changes
+                self.store.write(db, rev + 1, deepcopy(previous), previous)
+                self.assertEqual(db.total_changes - count, 1)  # revision only
+
+                rev, previous = self.store.read(db)
+                state = deepcopy(previous)
+                state["imports"][0]["accepted"] = True  # True == 1 in Python, distinct in JSON
+                count = db.total_changes
+                self.store.write(db, rev + 1, state, previous)
+                self.assertEqual(db.total_changes - count, 2)
+                self.assertIs(self.store.read(db)[1]["imports"][0]["accepted"], True)
+
+                rev, previous = self.store.read(db)
+                state = deepcopy(previous)
+                for key in ("suites", "results", "imports"):
+                    state[key].reverse()
+                active = state["baselineGovernance"]["active"]
+                active[0]["runId"], active[1]["runId"] = "RUN-2", "RUN-1"
+                self.store.write(db, rev + 1, state, previous)
+                self.assertEqual(self.store.read(db), (rev + 1, state))
+
+                rev, previous = self.store.read(db)
+                state = deepcopy(previous)
+                state["suites"].pop()
+                state["baselineGovernance"]["active"].pop()
+                for key in ("results", "imports"):
+                    state[key].pop()
+                    state[key][0]["suiteId"] = state["suites"][0]["id"]
+                self.store.write(db, rev + 1, state, previous)
+                self.assertEqual(self.store.read(db), (rev + 1, state))
+                self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+            rev, previous = self.store.read(db)
+            for extra in ({"key": "A", "runId": "RUN-3"}, {"key": "C", "runId": "RUN-2"}):
+                with self.assertRaises(WorkspaceConflict), db:
+                    db.execute("BEGIN IMMEDIATE")
+                    state = deepcopy(previous)
+                    state["suites"][0]["name"] = "rollback"
+                    state["baselineGovernance"]["active"].append(extra)
+                    self.store.write(db, rev + 1, state, previous)
+                self.assertEqual(self.store.read(db), (rev, previous))
+
+    def test_workload_history_matches_full_reference_scan(self):
+        index = {"NEW": "custom", "OTHER": "other"}
+        previous = {
+            "suites": [{"selected": ["NEW"]}, {"standard": "Custom", "caseId": "OTHER"}],
+            "results": [{"nested": [{"scanRequirements": {"s": {"id": "NEW"}}}]}],
+            "configCatalogBindings": {"a": {"workloadId": "from-binding"}},
+            "trash": [{"workloadId": "recovered"}],
+        }
+        state = deepcopy(previous)
+        state["suites"].reverse()
+        state["results"].clear()
+        state["imports"] = state.pop("trash")
+        state["configCatalogBindings"].clear()
+        for remove_last in (False, True):
+            if remove_last:
+                state["suites"].pop()
+            expected = workspace_workloads(previous, index) - workspace_workloads(state, index)
+            self.assertEqual(lost_workloads(previous, state, index), expected)
+            self.assertEqual(expected, {"from-binding", "custom"} if remove_last else {"from-binding"})
+
+    def test_save_rejects_foreign_command_snapshot(self):
+        with closing(self.store.connect()) as db, db:
+            db.execute("BEGIN")
+            rev, state = self.store.read(db)
+            with self.assertRaises(ForbiddenChange):
+                self.store.save(rev, state, admin=True, _command_snapshot=(db, state))
 
     def test_scene_limits_validation_concurrency_and_sqlite_backup(self):
         before = self.store.get(admin=True)
