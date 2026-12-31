@@ -171,9 +171,9 @@ const LAB_SHARED = (() => {
   try{return JSON.parse(drafts().getItem(draftKey)||'null');}catch{return null;}
  }
  function saveDraft(draft){
-  if(guest)return;
-  if(named){memoryDraft=draft?copy(draft):null;return;}
-  try{drafts().setItem(draftKey,JSON.stringify(draft??null));}catch{}
+  if(guest)return false;
+  if(named){memoryDraft=draft?copy(draft):null;return true;}
+  try{drafts().setItem(draftKey,JSON.stringify(draft??null));return true;}catch{return false;}
  }
  function localCopy(){
   const data=copy(server.workspace);

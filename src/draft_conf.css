@@ -1,0 +1,63 @@
+.conf-files {position:relative}
+.conf-files > summary {
+  font-weight:600; font-size:13px; padding:6px 10px; border-radius:6px;
+  background:var(--panel); color:var(--ink); list-style:none; cursor:pointer;
+  border:1px solid #cbdbe5; white-space:nowrap;
+}
+.conf-files > summary::after {content:" ▾"; color:var(--muted)}
+.conf-files[open] > summary,.conf-files > summary:hover {border-color:var(--accent); color:var(--accent)}
+.conf-files > div {
+  position:absolute; top:calc(100% + 4px); right:0; z-index:30;
+  background:white; padding:5px; border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 22px #12364f24;
+}
+.conf-files > div button {width:100%; text-align:left; border:0; white-space:nowrap}
+.conf-files > div button:hover {background:#edf7f8; color:#006d7b}
+button.conf-open {background:#effafa; color:#007786; border-color:#98cfd4; font-weight:600}
+#conf-import {
+  padding:0; border:0; color:var(--ink); width:min(980px,94vw);
+  max-height:92vh; border-radius:14px; box-shadow:0 14px 52px #092c4660;
+}
+#conf-import[open] {display:flex; flex-direction:column}
+#conf-import::backdrop {background:#0b253d66}
+#conf-import header,#conf-import footer,#conf-import fieldset,#cf-binding,.cf-pages {
+  display:flex; align-items:center; flex-wrap:wrap; gap:10px;
+}
+#conf-import header,#conf-import footer {padding:15px 22px; justify-content:space-between; border-bottom:1px solid var(--line)}
+#conf-import footer {border:0; border-top:1px solid var(--line); justify-content:flex-end}
+#conf-import h2 {font-size:19px; margin:0}
+#conf-import p,#conf-import small {display:block; color:var(--muted); margin:4px 0 0; font-size:13px; line-height:1.55}
+#conf-import .cf-body {padding:16px 22px; overflow:auto; overscroll-behavior:contain}
+#conf-import .cf-drop {
+  padding:22px 14px; border:1px dashed #60b4bc; color:#007988; background:#f2fbfb;
+  border-radius:9px; display:flex; gap:8px; justify-content:center; cursor:pointer;
+  align-items:center; flex-wrap:wrap; overflow-wrap:anywhere;
+}
+#conf-import .cf-drop:focus-within,#conf-import .cf-drop:hover {outline:2px solid #57b2ba; outline-offset:1px}
+#conf-import .cf-drop span {color:var(--muted); font-size:13px}
+#conf-import #cf-file {position:absolute; opacity:0; width:1px; height:1px; padding:0}
+#conf-import [hidden] {display:none}
+#conf-import fieldset {padding:0; border:0; margin:16px 0 4px; gap:16px}
+#conf-import legend {float:left; font-weight:600; padding:0}
+#conf-import fieldset label {display:flex; align-items:center; gap:5px; cursor:pointer}
+#conf-import input:is([type=checkbox],[type=radio]) {width:15px; height:15px; vertical-align:middle; margin:0; accent-color:var(--accent)}
+#cf-summary {margin-top:12px; padding:10px 12px; background:#eef5fa; border-radius:6px; line-height:1.7; overflow-wrap:anywhere}
+#cf-summary summary {cursor:pointer; color:#a24818}
+#cf-binding {margin-top:12px}
+#cf-source {max-width:100%}
+#conf-import .cf-scroll {max-height:36vh; overflow:auto; border-radius:7px; border:1px solid var(--line); margin-top:12px}
+#conf-import table {width:100%; min-width:690px; table-layout:fixed; font-size:13px}
+#conf-import :is(th,td) {padding:8px 10px; text-align:left; white-space:normal; line-height:1.5; overflow-wrap:anywhere}
+#conf-import th {position:sticky; top:0; background:#eef4f8; z-index:1}
+#conf-import th:first-child {width:78px}
+#conf-import th:nth-child(2) {width:26%}
+#conf-import th:nth-child(3) {width:22%}
+#conf-import .cf-state {color:#007560}
+#conf-import .cf-pending {color:#935916}
+#conf-import .cf-state[data-state="错误"],#cf-message {color:#ad3923}
+#cf-message:not(:empty) {margin-top:10px; font-size:13px; overflow-wrap:anywhere}
+#conf-import .cf-pages {justify-content:flex-end; margin-top:8px}
+@media(max-width:600px) {
+  #conf-import header,#conf-import .cf-body,#conf-import footer {padding:12px}
+  #conf-import header>div {flex:1}
+  .conf-files > div {left:0; right:auto}
+}

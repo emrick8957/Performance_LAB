@@ -1377,6 +1377,8 @@ def parse_import(before, state, data, package):
 EXPORTS = {
     "result.summary",
     "baseline.selection",
+    "draft.conf",
+    "draft.conf.errors",
     "suite.conf",
     "suite.package",
     "suite.snapshot",
@@ -1483,6 +1485,10 @@ def export_scope(state, p, data):
     fields(data, "kind", "ids suiteId version selection fromVersion")
     kind = data["kind"]
     authorize_export(p, kind)
+    if kind in ("draft.conf", "draft.conf.errors"):
+        # Only record the download. Unfrozen rows stay in the engineer's browser.
+        fields(data, "kind")
+        return []
     if kind.startswith(("result.", "suite.")):
         suite = versioned(state, data)
         if kind in ("suite.conf", "suite.package"):
