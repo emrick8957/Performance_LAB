@@ -1025,7 +1025,35 @@ def scan_export_id(suite, row):
     return base + "~" + browser_hash(signature)
 
 
-def make_run(state, suite, raw, kind, index, seen, batch, samples):
+class _ImportSuite:
+    """Derived only from the server's frozen suite, for one preview or commit."""
+
+    def __init__(self, suite):
+        self.suite = suite
+        self.fingerprint = store.config_fingerprint(store.compatible_frozen(suite))
+        self._indexes = {}
+
+    def candidates(self, ids):
+        # Preserve multiplicity and suite order, including repeated scan levels.
+        name, case = ids.get("name"), ids.get("case_id")
+        if not name and not case:
+            return []
+        key = "name" if name else "case_id"
+        if key not in self._indexes:
+            groups = {}
+            for row in self.suite["rows"]:
+                value = row[key]
+                if isinstance(value, str):  # parse_report returns text identifiers
+                    groups.setdefault(value, []).append(row)
+            self._indexes[key] = groups
+        rows = self._indexes[key].get(name or case, [])
+        if name and case:
+            return [row for row in rows if row["case_id"] == case]
+        return rows
+
+
+def make_run(state, frozen, raw, kind, index, seen, batch, samples):
+    suite = frozen.suite
     ids, values, cells, meta = parse_report(raw)
     source_key = ids.get("source_key")
     profile = suite["profile"]
@@ -1047,7 +1075,7 @@ def make_run(state, suite, raw, kind, index, seen, batch, samples):
     else:
         require(not suite.get("reconstructed"), "历史重建套只接受已核验的来源")
 
-    fp = store.config_fingerprint(store.compatible_frozen(suite))
+    fp = frozen.fingerprint
     for keys, expected in [
         (("配置版本", "config_version", "configversion"), suite["version"]),
         (("配置指纹", "config_fingerprint", "configfingerprint"), fp),
@@ -1070,12 +1098,7 @@ def make_run(state, suite, raw, kind, index, seen, batch, samples):
         require(
             actual is None or v == actual, "文件中的路径、环境或套编号与冻结配置不符"
         )
-    candidates = [
-        r
-        for r in suite["rows"]
-        if (not ids.get("name") or ids["name"] == r["name"])
-        and (not ids.get("case_id") or ids["case_id"] == r["case_id"])
-    ]
+    candidates = frozen.candidates(ids)
     if kind == "existing" and not ids.get("name"):
         candidates = list(
             {
@@ -1298,8 +1321,9 @@ def browser_hash(raw):
 def parse_import(before, state, data, package):
     fields(data, "suiteId version fingerprint kind rows file")
     suite = versioned(state, data)
+    frozen = _ImportSuite(suite)
     require(
-        data["fingerprint"] == store.config_fingerprint(store.compatible_frozen(suite)),
+        data["fingerprint"] == frozen.fingerprint,
         "配置指纹不匹配，请刷新后重新预检",
         409,
     )
@@ -1362,12 +1386,13 @@ def parse_import(before, state, data, package):
     for i, raw in enumerate(rows, 1):
         try:
             result.append(
-                make_run(state, suite, raw, data["kind"], i, seen, batch, samples)
+                make_run(state, frozen, raw, data["kind"], i, seen, batch, samples)
             )
         except Problem as exc:
             raise Problem(f"第 {i} 行 · {exc}", exc.status, exc.code) from exc
         except (TypeError, ValueError, OverflowError, KeyError) as exc:
             raise Problem(f"第 {i} 行 · 请核对同义列、指标及冻结配置", 422) from exc
+    del frozen  # Release batch indexes before the independent suite checks below.
     state["results"].extend(result)
     state["imports"].append(batch)
     store.check_editor_imports(before, state)

@@ -15,12 +15,13 @@ import time
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
+from itertools import islice
 
 import ai_provider as api
 from ai_scope import (AIError, ScopeIndex, build_scope, check_scene_stamp, compact,
                       digest, require, scene_stamp, scene_trial)
 from ai_service import clean_error, token
-from team_state import Problem, event
+from team_state import CLEANUP_BATCH, Problem, event
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ai_policy (
@@ -337,22 +338,32 @@ class TeamAI:
     def _principal(self, p):
         return digest([self.wid, self.team.restore_epoch, p["id"], p["session"], p["epoch"], p["role"]])
 
-    def cleanup(self):
-        with self.team.transaction() as db:
-            self._purge(db)
+    def cleanup(self, *, scheduled=False):
+        with self.team.transaction(scheduled=scheduled) as db:
+            return self._purge(db, limit=CLEANUP_BATCH if scheduled else None)
 
-    def _purge(self, db):
+    def _purge(self, db, *, limit=None):
         stamp = now()
+        # Only the scheduled pass is bounded. Startup and command transactions
+        # retain their full purge, including the mandatory deletion evidence.
+        where = "wid=? AND expires<=?"
+        params = (self.wid, stamp)
+        if limit is not None:
+            # Same ordered rowids for tombstones and deletes in this write transaction.
+            where = f"rowid IN (SELECT rowid FROM ai_thread WHERE {where} ORDER BY rowid LIMIT ?)"
+            params += (limit,)
         db.execute(
             "INSERT OR IGNORE INTO ai_deleted SELECT wid,owner,tid,? FROM ai_thread "
-            "WHERE wid=? AND expires<=?",
-            (stamp, self.wid, stamp),
+            f"WHERE {where}",
+            (stamp, *params),
         )
-        db.execute("DELETE FROM ai_thread WHERE wid=? AND expires<=?", (self.wid, stamp))
+        more = db.execute(f"DELETE FROM ai_thread WHERE {where}", params).rowcount == limit
         for bucket in (self.tickets, self.drafts, self.temporary, self.jobs, self.ranges):
-            for k, item in list(bucket.items()):
-                if item["expires"] <= stamp:
-                    bucket.pop(k)
+            expired = list(islice((k for k, item in bucket.items() if item["expires"] <= stamp), limit))
+            for key in expired:
+                bucket.pop(key)
+            more |= len(expired) == limit
+        return more
 
     def _ticket(self, p, purpose, **payload):
         ticket = token()

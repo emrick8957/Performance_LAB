@@ -116,6 +116,23 @@ def run():
                     timeout=6,
                 ) as r:
                     assert json.load(r)["revision"] == baseline["revision"]
+                metrics = "/healthz?metrics=1"
+                flag = {"X-LAB-Metrics": "1"}
+                for endpoint, headers in (
+                    (sites[0], flag), (sites[1], flag), (sites[2], {}),
+                    (sites[2], dict(flag, Origin="https://localhost")),
+                    (sites[2], dict(flag, Host="localhost")),
+                ):
+                    with urlopen(Request(endpoint + metrics, headers=headers), timeout=6) as res:
+                        assert "requests" not in json.load(res)
+                with urlopen(Request(sites[2] + metrics, headers=flag), timeout=6) as res:
+                    stats = json.load(res)
+                    assert stats["personal"] and "no-store" in res.headers["Cache-Control"]
+                    assert stats["requests"]["arrivals"] >= 5
+                    assert stats["requests"]["operations"]["workspace.full"]["2xx"] == 1
+                    assert set(stats["maintenance"]) == {"state", "ai"}
+                    assert stats["queued"] == 0
+                print("PASS private aggregate metrics and unchanged health endpoints")
                 assert personal_enabled(store) and store.get(admin=True) == baseline
                 blocked("--personal", *opts)
                 print(

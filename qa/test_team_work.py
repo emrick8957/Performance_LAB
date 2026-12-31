@@ -20,10 +20,12 @@ from shared_store import (
     ForbiddenChange,
     InvalidWorkspace,
     WorkspaceStore,
+    compatible_frozen,
+    config_fingerprint,
     empty_workspace,
 )
 from team_state import Problem, TeamState, event
-from team_work import Work
+from team_work import Work, parse_import
 
 
 def principal(login, role="engineer", **settings):
@@ -347,6 +349,73 @@ class TeamWork(unittest.TestCase):
         with patch.object(self.store, "write", metadata_change):
             result = self.post(self.a, "suites/note", **data, remark="另有变更", syncNote=True)
             self.assertNotIn("noteSync", result)
+
+    def test_import_fingerprint_is_server_derived_and_scoped_to_one_pass(self):
+        sid = self.create()
+        revised = dict(design(concurrency=64), suiteId=sid, version="1.0")
+        self.post(self.a, "suites/revise", suites=[revised], reason="改并发")
+        data = self.import_data(sid)
+        raw = data["rows"][0]
+        data["rows"] = [{**raw, "Run ID": f"batch-{i}"} for i in range(60)]
+        before = self.store.get()
+        forged = {**data, "fingerprint": "fake", "rows": [{**raw, "配置指纹": "fake"}]}
+        with self.assertRaises(Problem) as rejected:
+            self.post(self.a, "imports/preview", **forged)
+        self.assertEqual(rejected.exception.status, 409)
+        for change in ({"配置版本": "1.0"}, {"配置指纹": ""}, {"config_fingerprint": "wrong"}):
+            bad = deepcopy(data)
+            bad["rows"][-1].update(change)
+            with self.subTest(change=change), self.assertRaisesRegex(Problem, "第 60 行.*指纹"):
+                self.post(self.a, "imports/preview", **bad)
+        self.assertEqual(before, self.store.get())
+
+        # One compatible fingerprint per pass, plus two independent checks
+        # in check_editor_imports. Commit checks again before persistence.
+        with patch("shared_store.config_fingerprint", wraps=config_fingerprint) as fp:
+            ticket = self.post(self.a, "imports/preview", **data)["ticket"]
+            self.assertEqual(fp.call_count, 3)
+            fp.reset_mock()
+            receipt = self.post(self.a, "imports/commit", **data, ticket=ticket)
+            self.assertEqual(fp.call_count, 5)
+        self.assertEqual(receipt["count"], 60)
+        runs = self.store.get()["workspace"]["results"]
+        self.assertEqual([r["raw"] for r in runs], data["rows"])
+        self.assertEqual({r["configFingerprint"] for r in runs}, {data["fingerprint"]})
+
+    def test_import_match_preserves_ambiguity_and_existing_order(self):
+        data = self.import_data(self.create())
+        before = self.store.get()["workspace"]
+        suite = before["suites"][0]
+        row = suite["rows"][0]
+        # Historical suites may repeat either identifier. Keep every match.
+        suite["rows"].extend([dict(row, name="second"), dict(row, case_id="C11")])
+
+        def parse(*pairs):
+            fp = config_fingerprint(compatible_frozen(suite))
+            rows = [
+                {**data["rows"][0], "运行名称": name, "Case ID": case, "Run ID": f"r{i}",
+                 "配置指纹": fp, "基线来源说明": "测试来源"}
+                for i, (name, case) in enumerate(pairs)
+            ]
+            request = dict(data, rows=rows, fingerprint=fp)
+            return parse_import(before, deepcopy(before), request, None)[1]
+
+        first = row["name"]
+        pairs = [(first, "C03"), (first, "C11"), ("second", ""), ("", "C11")]
+        runs = parse(*pairs)
+        self.assertEqual([(r["name"], r["caseId"]) for r in runs],
+                         [*pairs[:2], ("second", "C03"), (first, "C11")])
+        for pair in [(first, ""), ("", "C03"), ("second", "C11"), ("", "")]:
+            with self.subTest(pair=pair), self.assertRaisesRegex(Problem, "第 2 行.*准确编号"):
+                parse(pairs[0], pair)
+
+        # Only existing baselines without a name may collapse equivalent levels.
+        suite["profile"]["mode"] = "slo"
+        data["kind"] = "existing"
+        self.assertEqual(parse(("", "C03"))[0]["baselineBinding"]["linkedExecutionName"], "second")
+        suite["rows"][1]["input_len"] += 1
+        with self.assertRaisesRegex(Problem, "准确编号"):
+            parse(("", "C03"))
 
     def test_import_guard_and_ticket(self):
         sid = self.create()

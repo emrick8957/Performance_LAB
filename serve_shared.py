@@ -8,7 +8,9 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-from threading import Thread
+from threading import Lock, Thread
+from time import monotonic_ns
+from bisect import bisect_left
 from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
@@ -422,6 +424,97 @@ def make_app(store, dist, admin=False, *, publisher=False, normal_url=None, admi
     return app
 
 
+def _operation(env):
+    """Classify by a closed vocabulary. Never retain a path, query, tag or principal."""
+    path = env.get("PATH_INFO", "/")
+    for prefix in ("/member/", PREFIX + "/manage/", PREFIX + "/"):
+        if path.startswith(prefix):
+            path = path[len(prefix) - 1:]
+            break
+    if path == "/api/workspace":
+        if env.get("REQUEST_METHOD") not in ("GET", "HEAD"):
+            return "workspace.write"
+        return {"projection=light": "workspace.light", "projection=dual": "workspace.dual",
+                "": "workspace.full"}.get(env.get("QUERY_STRING", ""), "workspace.other")
+    if path == "/api/work/imports/preview":
+        return "import.preview"
+    if path == "/api/work/imports/commit":
+        return "import.commit"
+    if path.startswith("/api/work/"):
+        return "work"
+    if path.startswith("/api/ai/"):
+        return "ai"
+    if path.startswith("/api/account/"):
+        return "account"
+    if path in ("/", "/index.html", "/admin.html"):
+        return "asset" if env.get("QUERY_STRING", "").startswith("asset=") else "page"
+    return "other"
+
+
+class _MeasuredSite:
+    """Bounded process totals for the named site's synchronous, buffered WSGI responses."""
+
+    limits_ms = (10, 25, 50, 100, 200, 500, 1000, 2000, 5000)
+
+    def __init__(self, app, team_lock):
+        self.app = app
+        self.team_lock = team_lock
+        self._guard = Lock()
+        self._started = monotonic_ns()
+        self._active = self._arrivals = 0
+        self._rows = {}
+
+    def __call__(self, env, start):
+        if env.get("PATH_INFO") == "/healthz":
+            return self.app(env, start)
+        key = _operation(env)
+        began = monotonic_ns()
+        with self._guard:
+            self._arrivals += 1
+            self._active += 1
+        code = ""
+        size = 0
+
+        def capture(status, headers, *args):
+            nonlocal code
+            code = status[:3]
+            return start(status, headers, *args)
+
+        with self.team_lock.measure() as timing:
+            outcome = "exception"
+            try:
+                result = self.app(env, capture)
+                # All current responses are lists/tuples. Never consume a future stream.
+                if isinstance(result, (list, tuple)):
+                    size = sum(map(len, result))
+                outcome = code[0] + "xx" if code[:1] in ("2", "3", "4", "5") else "exception"
+                return result
+            finally:
+                elapsed = monotonic_ns() - began
+                with self._guard:
+                    self._active -= 1
+                    if key not in self._rows:
+                        self._rows[key] = dict(completed=0, unchanged=0, bytes=0,
+                                               totalUs=0, maxUs=0, waitUs=0, holdUs=0,
+                                               bins=[0] * (len(self.limits_ms) + 1))
+                    row = self._rows[key]
+                    row["completed"] += 1
+                    row[outcome] = row.get(outcome, 0) + 1
+                    row["unchanged"] += code == "204" and outcome == "2xx"
+                    row["bytes"] += size
+                    row["totalUs"] += elapsed // 1000
+                    row["maxUs"] = max(row["maxUs"], elapsed // 1000)
+                    row["waitUs"] += timing.wait // 1000
+                    row["holdUs"] += timing.hold // 1000
+                    row["bins"][bisect_left(self.limits_ms, elapsed / 1_000_000)] += 1
+
+    def snapshot(self):
+        with self._guard:
+            return dict(uptimeMs=(monotonic_ns() - self._started) // 1_000_000,
+                        arrivals=self._arrivals, active=self._active, limitsMs=self.limits_ms,
+                        operations={k: dict(v, bins=v["bins"].copy()) for k, v in self._rows.items()})
+
+
 def named_site(store, dist, origin, *, create=False, transport=None):
     auth = AdminState(store.path.parent / "super-admin")
     gateway = Gateway(store,auth,origin,create=create,transport=transport)
@@ -431,7 +524,8 @@ def named_site(store, dist, origin, *, create=False, transport=None):
     public = gateway.mount(make_app(store, dist, **options), body_json)
     workbench = make_app(store, dist, publisher=True, admin_url=MANAGEMENT, remote=True, **options)
     management = make_app(store, dist, admin=True, normal_url=WORKBENCH, remote=True, **options)
-    return mount(public,workbench,management,auth,origin),gateway
+    app = mount(public, workbench, management, auth, origin)
+    return _MeasuredSite(app, gateway.state.lock), gateway
 
 
 def serve(store, dist, editor_port, admin_port, catalog_port, super_admin_origin=None, personal=False):
@@ -471,7 +565,18 @@ def serve(store, dist, editor_port, admin_port, catalog_port, super_admin_origin
         editor = listener(public_app, editor_port, 4)
         def personal_only(env,start):
             if env.get("PATH_INFO")=="/healthz":
-                return reply(start,"200 OK",{"status":"ok","personal":True})
+                info = {"status": "ok", "personal": True}
+                if (env.get("QUERY_STRING") == "metrics=1" and env.get("REQUEST_METHOD") == "GET"
+                        and env.get("REMOTE_ADDR") == "127.0.0.1"
+                        and env.get("HTTP_HOST") == f"127.0.0.1:{catalog_port}"
+                        and env.get("SERVER_PORT") == str(catalog_port)
+                        and env.get("HTTP_X_LAB_METRICS") == "1" and not env.get("HTTP_ORIGIN")):
+                    info["requests"] = public_app.snapshot()
+                    info["maintenance"] = gateway.maintenance_stats()
+                    # A momentary queue depth only. Do not replace the server's dispatcher.
+                    queue = getattr(getattr(editor, "task_dispatcher", None), "queue", None)
+                    info["queued"] = len(queue) if queue is not None else None
+                return reply(start, "200 OK", info)
             if env.get("PATH_INFO","").startswith(("/ops/", "/api/ops/")):
                 return reply(start,"404 Not Found",{"error":"地址不存在。"})
             return reply(start,"403 Forbidden",{"error":"当前库已启用个人账号，请使用 HTTPS 管理入口。"})

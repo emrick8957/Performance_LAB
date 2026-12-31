@@ -4,14 +4,17 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import ssl
 import subprocess
 import sys
 import threading
 import time
-from contextlib import ExitStack, contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from urllib.error import URLError
 from urllib.request import urlopen
 from uuid import uuid4
@@ -35,10 +38,12 @@ from test_super_admin import (
     launch,
     tls_ports,
 )
-from test_team_ai import PRICE, Wire
+from test_team_ai import ADMIN, PRICE, Wire
 
+from ai_scope import AIError
 from serve_shared import named_site
-from team_gateway import exclusive, personal_enabled
+from team_gateway import CLEANUP_INTERVAL, CLEANUP_RETRY, Gateway, exclusive, personal_enabled
+from team_state import CLEANUP_BATCH, digest, event
 
 PW = "temporary-qa-only"
 BASIC = "QA-only-gateway-passphrase"
@@ -425,7 +430,148 @@ def test_paging_roles():
     print("PASS member and shared paging, selections, conditional refresh and read-only controls")
 
 
+def check_cleanup_schedule(gateway):
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(*, scheduled):
+        assert scheduled
+        entered.set()
+        assert release.wait(10)
+        return False
+
+    with patch("team_gateway.time") as clock:
+        due = gateway.next_cleanup
+        clock.monotonic.return_value = due
+        with (
+            patch.object(gateway.state, "cleanup", side_effect=slow) as state,
+            patch.object(gateway.ai, "cleanup", return_value=False) as ai,
+            ThreadPoolExecutor(max_workers=4) as pool,
+        ):
+            owner = pool.submit(gateway._maintenance)
+            try:
+                assert entered.wait(5)
+                followers = [pool.submit(gateway._maintenance) for _ in range(3)]
+                for task in followers:
+                    task.result(5)
+                assert not pool.submit(gateway.maintenance_stats).result(5)["ai"]["ok"]
+            finally:
+                release.set()
+            owner.result(5)
+            state.assert_called_once_with(scheduled=True)
+            ai.assert_called_once_with(scheduled=True)
+        due += CLEANUP_INTERVAL
+        clock.monotonic.return_value = due
+        # A busy business database defers only that scheduled job.
+        store = gateway.state.store
+        with gateway.state.transaction() as db:
+            assert db.execute("PRAGMA busy_timeout").fetchone()[0] == 8000
+            db.execute("UPDATE team_meta SET cleanup=0")
+        with closing(store.connect()) as blocker:
+            blocker.execute("BEGIN IMMEDIATE")
+            started = time.monotonic()
+            gateway._maintenance()
+            assert time.monotonic() - started < 3
+        assert gateway.next_cleanup == due + CLEANUP_RETRY
+        for _ in range(5):
+            gateway._maintenance()
+        counts = gateway.maintenance_stats()
+        assert counts["state"] == dict(ok=1, deferred=1, failed=0, more=0)
+        assert counts["ai"] == dict(ok=2, deferred=0, failed=0, more=0)
+        clock.monotonic.return_value = gateway.next_cleanup
+        gateway._maintenance()
+        assert gateway.maintenance_stats()["state"]["ok"] == 2
+        assert gateway.maintenance_stats()["ai"]["ok"] == 2
+        assert counts["state"]["ok"] == 1
+
+        # A competing writer on either private file leaves both watermarks intact.
+        for i, path in enumerate((gateway.state.path, gateway.state.watermark), 1):
+            clock.monotonic.return_value = gateway._cleanup_due["ai"]
+            with closing(sqlite3.connect(path)) as blocker:
+                blocker.execute("BEGIN IMMEDIATE")
+                started = time.monotonic()
+                gateway._maintenance()
+                assert time.monotonic() - started < 3
+            assert gateway.maintenance_stats()["ai"]["deferred"] == i
+            assert gateway._cleanup_due["ai"] == clock.monotonic.return_value + CLEANUP_RETRY
+        with gateway.state.transaction() as db:
+            assert db.execute("PRAGMA busy_timeout").fetchone()[0] == 8000
+
+
+def check_cleanup_batches(gateway):
+    team, ai = gateway.state, gateway.ai
+    login = "cleanup-qa"
+    info = team.manage(ADMIN, "create", dict(
+        name="QA", role="analyst", roster=login, login=login, confirmed=True, ai=True
+    ))
+    sid, _ = team.authenticate("activate", dict(login=login, password=PW, ticket=info["ticket"]), "qa")
+    actor = team.session(sid)
+    expired = {digest(raw): raw for raw in (f"{i:043d}" for i in range(CLEANUP_BATCH + 1))}
+    with team.transaction() as db:
+        db.execute("UPDATE team_meta SET cleanup=0")
+        for key in expired:
+            db.execute("INSERT INTO member_sessions VALUES(?,?,?,0,0,'qa')", (key, actor["id"], actor["epoch"]))
+            db.execute("INSERT INTO ai_thread(wid,owner,tid,expires) VALUES(?,?,?,0)", (team.wid, actor["id"], key))
+            ai.tickets[key] = {"expires": 0}
+        db.execute("INSERT INTO ai_thread(wid,owner,tid,expires) VALUES(?,?,'live',?)",
+                   (team.wid, actor["id"], int(time.time()) + 3600))
+    with closing(team.store.connect()) as db, db:
+        for _ in expired:
+            event(db, actor, "QA")
+        db.execute("UPDATE team_events SET at=0 WHERE action='QA'")
+    with patch("team_gateway.time") as clock:
+        clock.monotonic.return_value = max(gateway._cleanup_due.values())
+        gateway._maintenance()
+        assert gateway.maintenance_stats()["state"]["more"] == gateway.maintenance_stats()["ai"]["more"] == 1
+        assert gateway.next_cleanup == clock.monotonic.return_value + CLEANUP_RETRY
+        assert team.session(sid) and len(ai.tickets) == 1
+        with closing(team.connect()) as db:
+            stale, = db.execute("SELECT sid FROM member_sessions WHERE seen=0")
+            assert not team.session(expired[stale[0]])
+            leftover, = db.execute("SELECT tid FROM ai_thread WHERE expires=0")
+            deleted = {row[0] for row in db.execute("SELECT tid FROM ai_deleted")}
+            assert deleted == set(expired) - {leftover[0]}
+            try:
+                ai._thread(db, actor, leftover[0])
+            except AIError as error:
+                assert error.status == 404
+            else:
+                raise AssertionError("Expired history visible during batched cleanup")
+        clock.monotonic.return_value = gateway.next_cleanup
+        gateway._maintenance()
+        with closing(team.store.connect()) as db:
+            assert not db.execute("SELECT 1 FROM team_events WHERE action='QA'").fetchone()
+        with closing(team.connect()) as db:
+            assert not db.execute("SELECT 1 FROM member_sessions WHERE seen=0").fetchone()
+            assert {row[0] for row in db.execute("SELECT tid FROM ai_deleted")} == set(expired)
+            assert ai._thread(db, actor, "live") and not ai.tickets
+        # Corrupt a disposable fence. The gateway must propagate this error.
+        with closing(sqlite3.connect(team.watermark)) as db, db:
+            db.execute("UPDATE high_water SET position=position+1")
+        clock.monotonic.return_value = gateway.next_cleanup
+        try:
+            gateway._maintenance()
+        except RuntimeError as error:
+            assert "水位" in str(error)
+            assert gateway.maintenance_stats()["ai"]["failed"] == 1
+        else:
+            raise AssertionError("Private watermark failure was deferred")
+
+
+def test_maintenance():
+    with TemporaryDirectory(dir=os.environ.get("LAB_QA_SCRATCH")) as tmp:
+        origin = "https://localhost"
+        root = Path(tmp) / "super-admin"
+        root.mkdir()
+        auth = AdminState(root)
+        auth.provision(USER, origin, PASSWORD, FACTOR)
+        gateway = Gateway(populate(tmp), auth, origin, create=True, transport=Wire())
+        check_cleanup_schedule(gateway)
+        check_cleanup_batches(gateway)
+    print("PASS scheduled cleanup single runner, busy retry, expiry, tombstones and watermark")
+
+
 def run():
+    test_maintenance()
     test_paging_roles()
     wire = Wire()
     errors = []

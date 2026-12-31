@@ -82,6 +82,62 @@ class WorkspaceReads(unittest.TestCase):
         self.admin = principal("qa-admin", "admin", control=True)
         self.sid = self.activate("reader-a")
 
+    def test_metrics_only_count_buffered_results_without_identities(self):
+        tag, _ = self.read()
+        self.read(tag, status=204)
+        self.read(tag, query="projection=dual")
+        self.read(tag, sid="invalid", status=401)
+        self.read(query="secret=not-for-metrics")
+        summary = self.app.snapshot()
+        self.assertEqual((summary["arrivals"], summary["active"]), (5, 0))
+        rows = summary["operations"]
+        row = rows["workspace.light"]
+        self.assertEqual((row["completed"], row["2xx"], row["unchanged"], row["4xx"]), (3, 2, 1, 1))
+        self.assertGreater(row["bytes"], 0)
+        self.assertGreater(row["holdUs"], 0)
+        self.assertLessEqual(row["holdUs"] + row["waitUs"], row["totalUs"])
+        self.assertEqual(sum(row["bins"]), 3)
+        self.assertEqual(rows["workspace.dual"]["2xx"], 1)
+        self.assertEqual(rows["workspace.other"]["2xx"], 1)
+        for secret in (self.sid, tag, "invalid", "reader-a", "not-for-metrics"):
+            self.assertNotIn(secret, json.dumps(summary))
+        row["bins"].clear()
+        self.assertEqual(sum(self.app.snapshot()["operations"]["workspace.light"]["bins"]), 3)
+
+    def test_concurrent_metrics_and_errors_do_not_leak_across_threads(self):
+        from serve_shared import _MeasuredSite
+        from team_state import TeamLock
+        lock = TeamLock()
+        barrier = Barrier(4)
+
+        def run(env, start):
+            barrier.wait(timeout=10)
+            with lock, lock:
+                if env["fail"]:
+                    raise RuntimeError("sensitive diagnostic")
+                start("503 Service Unavailable", [])
+                return [b"abc"]
+
+        app = _MeasuredSite(run, lock)
+
+        def request(i):
+            env = {"PATH_INFO": "/member/api/work/imports/preview", "fail": i % 2}
+            if env["fail"]:
+                with self.assertRaisesRegex(RuntimeError, "sensitive"):
+                    app(env, lambda *a: None)
+            else:
+                self.assertEqual(app(env, lambda *a: None), [b"abc"])
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(request, range(12)))
+        summary = app.snapshot()
+        self.assertEqual((summary["arrivals"], summary["active"]), (12, 0))
+        row = summary["operations"]["import.preview"]
+        self.assertEqual((row["5xx"], row["exception"], row["bytes"]), (6, 6, 18))
+        self.assertEqual(sum(row["bins"]), 12)
+        self.assertLessEqual(row["holdUs"] + row["waitUs"], row["totalUs"])
+        self.assertNotIn("sensitive", json.dumps(summary))
+
     def activate(self, login, role="engineer"):
         data = dict(login=login, name=login, roster=login, role=role, confirmed=True)
         issued = self.team.manage(self.admin, "create", data)

@@ -37,6 +37,7 @@ RESERVED = {
 STALE = "账号已变化，请刷新列表后重新确认。"
 TICKET = 24 * 3600
 RETENTION = 180 * 86400
+CLEANUP_BATCH = 128
 
 
 class Problem(Exception):
@@ -158,12 +159,59 @@ def anonymous():
     }
 
 
+class TeamLock:
+    """One reentrant lock. Only the outer acquisitions on a measured thread contribute."""
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._local = threading.local()
+
+    @contextmanager
+    def measure(self):
+        previous = getattr(self._local, "current", None)
+        sample = self._local.current = _LockTimes()
+        try:
+            yield sample
+        finally:
+            self._local.current = previous
+
+    def __enter__(self):
+        sample = getattr(self._local, "current", None)
+        if sample is None:
+            return self._lock.__enter__()
+        if not sample.depth:
+            start = time.monotonic_ns()
+        acquired = self._lock.__enter__()
+        if not sample.depth:
+            sample.entered = time.monotonic_ns()
+            sample.wait += sample.entered - start
+        sample.depth += 1
+        return acquired
+
+    def __exit__(self, *args):
+        try:
+            sample = getattr(self._local, "current", None)
+            if sample is not None:
+                sample.depth -= 1
+                if not sample.depth:
+                    sample.hold += time.monotonic_ns() - sample.entered
+        finally:
+            self._lock.__exit__(*args)
+
+
+class _LockTimes:
+    __slots__ = ("depth", "entered", "wait", "hold")
+
+    def __init__(self):
+        self.depth = self.entered = self.wait = self.hold = 0
+
+
 class TeamState:
     """One writer process. This lock also serializes last-mile work and assistant authorization."""
 
     def __init__(self, store, *, create=False):
         self.store = store
-        self.lock = threading.RLock()
+        self.lock = TeamLock()
         self.root = Path(str(store.path.resolve()) + ".team-private")
         self.path = self.root / "assistant.sqlite"
         self.watermark = Path(str(store.path.resolve()) + ".team-watermark.sqlite")
@@ -222,8 +270,8 @@ class TeamState:
             self._restore = meta["restore_epoch"]
         self._prefix = ("LAB:" + self.wid + ":").encode()
 
-    def connect(self):
-        db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=8)
+    def connect(self, *, scheduled=False):
+        db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=0 if scheduled else 8)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA secure_delete=ON")
@@ -247,8 +295,10 @@ class TeamState:
             )
 
     @contextmanager
-    def transaction(self):
-        with self.lock, closing(self.connect()) as db, db:
+    def transaction(self, *, scheduled=False):
+        # Connection-wide timeout also covers the attached watermark. The same
+        # immediate transaction, verification and atomic commit apply in both modes.
+        with self.lock, closing(self.connect(scheduled=scheduled)) as db, db:
             self._attach(db)
             db.execute("BEGIN IMMEDIATE")
             self._verify(db)
@@ -289,27 +339,45 @@ class TeamState:
             db.execute("DELETE FROM member_sessions")
         self._restore += 1
 
-    def cleanup(self):
-        """Keep security metadata independent of thread retention and of schema 6 backups."""
+    def cleanup(self, *, scheduled=False):
+        """Bound each table's writes. Authorization and expiry are enforced at point of use."""
         now = int(time.time())
-        with self.lock, closing(self.connect()) as db:
+        with self.lock, closing(self.connect(scheduled=scheduled)) as db:
             if db.execute("SELECT cleanup FROM team_meta").fetchone()[0] > now - 3600:
-                return
+                return False
+
+            def prune_events(conn):
+                return conn.execute(
+                    "DELETE FROM team_events WHERE rowid IN "
+                    "(SELECT rowid FROM team_events WHERE at<=? ORDER BY at LIMIT ?)",
+                    (now - RETENTION, CLEANUP_BATCH),
+                ).rowcount
+
             with closing(self.store.connect()) as business, business:
-                business.execute(
-                    "DELETE FROM team_events WHERE at<=?", (now - RETENTION,)
-                )
+                if scheduled:
+                    business.execute("PRAGMA busy_timeout=0")
+                events = prune_events(business)
             with db:
-                db.execute("DELETE FROM team_events WHERE at<=?", (now - RETENTION,))
-                db.execute(
-                    "DELETE FROM member_sessions WHERE seen<=? OR created<=?",
-                    (now - IDLE, now - LIFETIME),
-                )
-                db.execute("DELETE FROM member_attempts WHERE at<=?", (now - 300,))
-                db.execute(
-                    "UPDATE members SET ticket=NULL,until=NULL WHERE until<=?", (now,)
-                )
+                private_events = prune_events(db)
+                sessions = db.execute(
+                    "DELETE FROM member_sessions WHERE rowid IN "
+                    "(SELECT rowid FROM member_sessions WHERE seen<=? OR created<=? LIMIT ?)",
+                    (now - IDLE, now - LIFETIME, CLEANUP_BATCH),
+                ).rowcount
+                attempts = db.execute(
+                    "DELETE FROM member_attempts WHERE rowid IN "
+                    "(SELECT rowid FROM member_attempts WHERE at<=? LIMIT ?)",
+                    (now - 300, CLEANUP_BATCH),
+                ).rowcount
+                tickets = db.execute(
+                    "UPDATE members SET ticket=NULL,until=NULL WHERE rowid IN "
+                    "(SELECT rowid FROM members WHERE until<=? LIMIT ?)", (now, CLEANUP_BATCH)
+                ).rowcount
+                # Leave the persisted hourly deadline due until the last partial batch.
+                if max(events, private_events, sessions, attempts, tickets) == CLEANUP_BATCH:
+                    return True
                 db.execute("UPDATE team_meta SET cleanup=?", (now,))
+                return False
 
     def shared(self):
         with closing(self.connect()) as db:

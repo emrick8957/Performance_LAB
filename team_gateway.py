@@ -5,6 +5,7 @@ import json
 import os
 import secrets
 import sqlite3
+import threading
 import time
 from contextlib import closing, contextmanager
 from html import escape
@@ -43,6 +44,8 @@ IDLE_PATHS = {
 }
 SHARED_EXPORT = {"/api/work/exports/preview", "/api/work/exports/issue"}
 TEMP_OPS = {"scope", "scene-evaluate", "preferences", "preview", "start", "poll", "cancel", "clear"}
+CLEANUP_INTERVAL = 3600
+CLEANUP_RETRY = 60
 
 
 def personal_enabled(store):
@@ -148,14 +151,48 @@ class Gateway:
         self.state = TeamState(store, create=create and not personal_enabled(store))
         self.ai = TeamAI(self.state, **({"transport": transport} if transport else {}))
         self.work = Work(self.state)
-        self.state.cleanup()
-        self.next_cleanup = time.monotonic() + 3600
+        more = self.state.cleanup()
+        now = time.monotonic()
+        self._cleanup_lock = threading.Lock()
+        self._cleanup_due = {
+            "state": now + (CLEANUP_RETRY if more else CLEANUP_INTERVAL),
+            "ai": now + CLEANUP_INTERVAL,
+        }
+        self.next_cleanup = min(self._cleanup_due.values())
+        self._cleanup_stats = {
+            name: dict(ok=0, more=0, deferred=0, failed=0) for name in self._cleanup_due
+        }
+
+    def maintenance_stats(self):
+        """Fixed counters only. Health probes never wait behind cleanup or the team lock."""
+        return {name: counts.copy() for name, counts in self._cleanup_stats.items()}
 
     def _maintenance(self):
-        if time.monotonic() >= self.next_cleanup:
-            self.state.cleanup()
-            self.ai.cleanup()
-            self.next_cleanup = time.monotonic() + 3600
+        if time.monotonic() < self.next_cleanup or not self._cleanup_lock.acquire(False):
+            return
+        try:
+            for name, service in (("state", self.state), ("ai", self.ai)):
+                # A previous runner may have finished between the fast check and acquire.
+                if time.monotonic() < self._cleanup_due[name]:
+                    continue
+                counts = self._cleanup_stats[name]
+                try:
+                    result = "more" if service.cleanup(scheduled=True) else "ok"
+                except Exception as exc:
+                    # Only transient lock contention in scheduled cleanup is deferrable.
+                    # Never mask missing storage, integrity or watermark failures.
+                    if not isinstance(exc, sqlite3.OperationalError) or (
+                        getattr(exc, "sqlite_errorcode", 0) & 0xFF
+                    ) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                        counts["failed"] += 1
+                        raise
+                    result = "deferred"
+                counts[result] += 1
+                delay = CLEANUP_INTERVAL if result == "ok" else CLEANUP_RETRY
+                self._cleanup_due[name] = time.monotonic() + delay
+        finally:
+            self.next_cleanup = min(self._cleanup_due.values())
+            self._cleanup_lock.release()
 
     def mount(self, public, read):
         """Member paths are routed by Caddy before Basic auth and never served on HTTP."""
