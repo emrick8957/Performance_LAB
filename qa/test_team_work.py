@@ -521,6 +521,14 @@ class TeamWork(unittest.TestCase):
         sid = self.create()
         rid = self.ingest(sid)["runIds"][0]
         scoped = {"suiteId": sid, "version": "1.0"}
+        for kind in ("draft.conf", "draft.conf.errors"):
+            revision = self.rev
+            self.assertEqual(self._export(self.a, kind=kind)["count"], 0)
+            self.assertEqual(self.rev, revision)
+            with self.assertRaises(Problem):
+                self.post(self.a, "exports/preview", kind=kind, **scoped)
+            with self.assertRaises(Problem):
+                self.post({**self.viewer, "export": True}, "exports/preview", kind=kind)
         for who in (
             self.viewer,
             {**self.viewer, "ai": True},
@@ -530,6 +538,8 @@ class TeamWork(unittest.TestCase):
         ):
             self._export(who, kind="scene.summary")
             for op, args in [
+                ("exports/preview", dict(kind="draft.conf")),
+                ("exports/preview", dict(kind="draft.conf.errors")),
                 ("exports/preview", dict(kind="result.summary", ids=[rid], **scoped)),
                 ("suites/note", dict(remark="无权", **scoped)),
                 ("suites/create", {"suites": [design("无权")]}),
@@ -986,8 +996,30 @@ def browser_check():
         engineer.evaluate("W=defaultDraft()")
         engineer.evaluate("""() => {
             W.selected=['C03'];W.paths=['MA_SERVICE'];makeRows();
-            W.step=W.maxStep=7; W.confirmed=true;saveDraft();render();
+            W.step=W.maxStep=5;saveDraft();render();
         }""")
+        # A draft download is authorized independently of frozen-suite exports.
+        before_draft = store.get()
+        engineer.locator(".conf-files summary").click()
+        with engineer.expect_download() as exported:
+            engineer.locator('[data-v6="draft-conf-export"][data-key="all"]').click()
+        conf = exported.value.path().read_bytes()
+        assert conf.startswith(b"# ") and len(conf.splitlines()[1].split(b",")) == 14
+        engineer.locator('[data-v6="draft-conf-import"]').click()
+        engineer.locator("#cf-file").set_input_files(
+            {"name":"invalid.conf", "mimeType":"text/plain", "buffer":b"bad,1"}
+        )
+        with engineer.expect_download() as report:
+            engineer.locator('[data-cf="errors"]').click()
+        assert "第 1 行" in report.value.path().read_text("utf8")
+        assert engineer.locator('[data-cf="commit"]').is_disabled()
+        engineer.locator("#cf-file").set_input_files(
+            {"name":"draft.conf", "mimeType":"text/plain", "buffer":conf.replace(b",1001,", b",1234,")}
+        )
+        engineer.locator('[data-cf="commit"]').click()
+        assert engineer.evaluate("W.rows[0].seed===1234 && !W.confirmed")
+        assert store.get() == before_draft
+        engineer.evaluate("W.step=W.maxStep=7; W.confirmed=true;saveDraft();render();")
         name = engineer.locator("[data-suite109-name]").first
         name.fill("团队合成测试")
         engineer.locator('.side [data-team-action="log"]').click()

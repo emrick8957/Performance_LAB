@@ -13,6 +13,7 @@ if (LAB_SHARED.named) (() => {
     return a ? a.name+'（'+a.login+'）' : '历史共享 / 未知';
   }
   function clearDraft(){
+    document.getElementById('conf-import')?.close();
     W=defaultDraft();
     DB.draft=null;
     edit105=null;
@@ -181,6 +182,11 @@ if (LAB_SHARED.named) (() => {
   };
   download=function(name,content,mime){
     if(approved)return originalDownload(name,content,mime);
+    if(editor && S.view==='design' && W.step===5 && !W.generated.length && !edit105 &&
+       ['draft.conf','selected.conf','template.conf','conf-errors.txt'].includes(name)){
+      const kind=name==='conf-errors.txt'?'draft.conf.errors':'draft.conf';
+      return authorized(kind,{},()=>originalDownload(name,content,mime));
+    }
     if(LC_ADMIN&&name.endsWith('工作区备份.json'))return originalDownload(name,content,mime);
     if(LC_ADMIN&&name.endsWith('批量治理前备份.json')){
       return originalDownload(name,JSON.stringify(LAB_SHARED.backup(),null,2),mime);
