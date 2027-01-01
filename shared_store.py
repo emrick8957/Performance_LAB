@@ -23,6 +23,18 @@ from config_catalog import (edit_catalog, merge_bindings, project_catalog,
 TABLES = (("suites", "test_suites"), ("results", "runs"), ("imports", "import_batches"))
 ROUTES = {"ASCEND_NATIVE", "MA_SERVICE"}
 SCENE_DEFAULTS = {"fastF": 5, "fastP": 20, "bulkF": 5, "bulkP": 50}
+SCENE_STATS = {key + "Stat": "p90" for key in SCENE_DEFAULTS}
+
+
+def validated_scene_limits(limits):
+    """Four legacy numbers mean P90. Never accept a partial or unknown statistical policy."""
+    if (not isinstance(limits, dict) or set(limits) not in (set(SCENE_DEFAULTS), set(SCENE_DEFAULTS) | set(SCENE_STATS))
+            or not all(type(limits[k]) in (int, float) and 0 < limits[k] <= 10_000_000 for k in SCENE_DEFAULTS)
+            or not all(limits.get(k, "p90") in ("p90", "avg") for k in SCENE_STATS)):
+        raise InvalidWorkspace("选型门限数值或统计口径无效")
+    if all(limits.get(k, "p90") == "p90" for k in SCENE_STATS):
+        return {k: limits[k] for k in SCENE_DEFAULTS}
+    return limits
 
 
 # Only workloads supplied with the application can be resolved by other browsers.
@@ -1521,9 +1533,7 @@ class WorkspaceStore:
                 limits = request["limits"]
             else:
                 raise InvalidWorkspace("选型门限请求无效")
-            if (not isinstance(limits, dict) or limits.keys() != SCENE_DEFAULTS.keys()
-                    or not all(type(v) in (int, float) and 0 < v <= 10_000_000 for v in limits.values())):
-                raise InvalidWorkspace("选型门限数值无效")
+            limits = validated_scene_limits(limits)
             if limits != current["limits"]:
                 connection.execute("INSERT INTO scene_limit_versions "
                                    "(revision, limits, published_at, actor, restored_from, version_id) "
@@ -1582,6 +1592,8 @@ class WorkspaceStore:
                 continue
             c, g, goal = item["c"], item["g"], item["goal"]
             values = run.get("values", {})
+            f_key = "ttft_" + limits.get(goal + "FStat", "p90")
+            t_key = "tpot_" + limits.get(goal + "PStat", "p90")
             if (row.get("phase") != "完整PD" or not run.get("valid") or run.get("prefixConflict")
                     or load != SCENE_LOADS[item["scene"]] or (c, g) != (measured_c, measured_g)
                     or not scene_matches(item["context"], c, g)
@@ -1589,9 +1601,9 @@ class WorkspaceStore:
                     or number(values.get("max_concurrency", c), "concurrency") != str(c)
                     or number(values.get("total_req", row.get("data_num")), "data_num") != number(row.get("data_num"), "data_num")
                     or not all(governance.is_number(values.get(k)) and values[k] >= 0
-                               for k in ("ttft_p90", "tpot_p90", "output_tps"))
-                    or values["ttft_p90"] > limits[goal + "F"] * 1000
-                    or values["tpot_p90"] > limits[goal + "P"]):
+                               for k in (f_key, t_key, "output_tps"))
+                    or values[f_key] > limits[goal + "F"] * 1000 + 1e-8
+                    or values[t_key] > limits[goal + "P"] + 1e-8):
                 raise InvalidWorkspace("该档位与实测条件或公网门限不符")
             if defaults.get((resource, load, item["context"])) != sample:
                 raise InvalidWorkspace("建议档位不属于当前默认采样")

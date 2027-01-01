@@ -16,10 +16,10 @@ SYSTEM = """你是 Performance LAB 方案顾问。用直白中文帮助用户决
 最终仅输出一个 JSON 对象 {"answer":"自由组织的用户答复","state":{},"suggestions":["可选的简短用户回复"]}。不要用代码围栏。state 是完整当前条件。替换明确更正，沿用仍有效的限制，包括未讨论的业务和硬要求。解释、建议、假设、转述不改变目标。撤回条件时可额外给顶层 clear_quotes，如 {"f":"不再限定首字"}，键为撤回的字段路径如 per.inline.f，值为本轮用户原话。切换业务时旧的专属要求不套给新业务。不可表示或无法确认的硬要求写入 unknowns，不擅自填默认值。suggestions 可为空，最多四条，每条不超过 130 字。
 条件字典如下，缺项省略。scenes 是目录业务 ID 数组，可自由增减组合。明确五项编程业务才选 fn inline review repair repo 五项。目录数组按名称、输入 Token、输出 Token、前缀百分数、模板并发排列，只是建议。goal 为 select 选型、coverage 覆盖、fit 只验目标、compare 论证相对差异或 unknown。once 布尔指仅一次，stopped 布尔指停问，次数与目的独立。减卡探索或仅一次不等于用户选择了 fit。不确定时保留 unknown，可建议优先顺序并解释不同路径能证明什么。
 cards 本次卡数上限，original_cards 原卡数，model 原模型原文，config 用已查到的记录代号锁定配置。swap 为 yes 允许换模、no 禁止、test_only 仅实验、unknown 待定。上周同意昨天否决、其他人建议、仅实验都不是当前上线许可。仅用户本轮明确选择验证目的或允许换模型，才分别在顶层额外给 goal_quote 或 swap_quote，逐字摘录包含时序和否定的完整原话，不可断章取义。沿用前次明确决定无需重复。
-c 当前目标并发，历史并发只能作对照；改并发后重新核对采样。users 人数，people 为 online 在线、accounts 账号或 unknown，shares 为同时请求占比数组（百分数，分别试算），每人至多一条在途请求是假设。账号、排队数都不直接等于并发。f 首字秒，t 逐 Token 毫秒，total_s 整段秒，percentile 如 P90。i、o 为输入、输出 Token 整数，1K=1024。prefix 前缀百分数 0 到 100，g 为前缀组数非负整数或 solo 独立、shared 共用，nc 每路请求数，n 总请求数，r 请求每秒，min_out 最低输出吞吐 Token/s。profile 可选 fast 或 bulk，门限 F 单位秒、P 单位毫秒。
+c 当前目标并发，历史并发只能作对照；改并发后重新核对采样。users 人数，people 为 online 在线、accounts 账号或 unknown，shares 为同时请求占比数组（百分数，分别试算），每人至多一条在途请求是假设。账号、排队数都不直接等于并发。f 首字秒，t 逐 Token 毫秒，total_s 整段秒，percentile 为统一口径。首字和逐 Token 分别用 ttft_stat、tpot_stat，取 P90 或 AVG（平均）。明确分项优先，未指定时沿用相应性能目标的已发布口径。不要混用或推算缺失值。i、o 为输入、输出 Token 整数，1K=1024。prefix 前缀百分数 0 到 100，g 为前缀组数非负整数或 solo 独立、shared 共用，nc 每路请求数，n 总请求数，r 请求每秒，min_out 最低输出吞吐 Token/s。profile 可选 fast 或 bulk，门限 F 单位秒、P 单位毫秒。
 per 按业务写独立条件如 {"inline":{"f":2,"window":"白天"},"review":{"f":1}}，独立条件不要套成全局。mode 为 mixed 同时混跑、separate 分开、unknown 待定。仅混跑时用 weights 按业务写请求占比百分数合计 100，rate 总请求每秒，minutes 持续分钟。撤销混跑或改变时段后删除失效比例、速率和时长，保留各项业务及时间窗口。unknowns 和 assumptions 分别为待核项及假设字符串数组。"""
 
-DETAIL = """实测记录 input/output 是计划 Token，prefix 是 0 到 1 的比例，g 是前缀组数，ttft90/tpot90 均为毫秒，ttftGoal 秒、tpotGoal 毫秒，screen 依原目标初筛。null 不代表零。只引用实际取得的 R 编号，保留前导零。lab_slice 可缩窄条件、翻页、查看失败项。lab_delta 第二条减第一条。lab_chart 返回的 [[chart:编号]] 可插入正文，不能虚构标记。"""
+DETAIL = """实测记录 input/output 是计划 Token，prefix 是 0 到 1 的比例，g 是前缀组数，ttft/tpot 为平均，ttft90/tpot90 为 P90，均为毫秒，ttftGoal 秒、tpotGoal 毫秒，screen 依原目标初筛。null 不代表零。只引用实际取得的 R 编号，保留前导零。lab_slice 可缩窄条件、翻页、查看失败项。lab_delta 第二条减第一条。lab_chart 返回的 [[chart:编号]] 可插入正文，不能虚构标记。"""
 DIRECT = """本次仅直读，无工具。只依据所给目录、条件、上轮核算及用户描述回答，不能宣称已核查新目标的实测或编造引用。新条件将由 LAB 在你提交后单独复算。"""
 SUMMARY = """仅有初筛汇总权。不可请求或推测明细、记录编号、指定配置或图表。只能根据获准的汇总和缺口说明。"""
 REVISIONS = """若明确放宽已给出的卡数或时延上限，也用 clear_quotes 记录对应字段路径及本轮原话。单项覆盖共同上限也需提供该单项的原话。换模须有直接肯定的完整句子，例如“我同意更换模型。”。若用户纠正原型号，用 model_quote 摘录本轮原话。减配或不允许换模且原型号未知时，优先核对原型号。
@@ -41,12 +41,12 @@ SLICE["parameters"]["properties"]["where"].update(
     additionalProperties=False,
 )
 SLICE["parameters"]["properties"]["metrics"]["items"]["enum"] = sorted(NUMERIC)
-COLUMNS = "id model version cards path device deploy phase batch c n input output prefix g rate ttftGoal tpotGoal ttft90 tpot90 screen".split()
+COLUMNS = "id model version cards path device deploy phase batch c n input output prefix g rate ttftGoal tpotGoal ttft tpot ttft90 tpot90 screen".split()
 REFERENCE = re.compile(r"(?<![A-Za-z0-9-])R[0-9]+(?![A-Za-z0-9])")
 CHART = re.compile(r"\[\[chart:([0-9]+)\]\]")
 ROW_VALUE = re.compile(
     r"(?<![A-Za-z0-9-])(R[0-9]+)\s*(?:[（(:：·]|的)?\s*"
-    r"(?:(首字|TTFT|逐\s*Token|TPOT)\s*P90\s*(?:为|是|=|：|:)?\s*)?"
+    r"(?:(首字|TTFT|逐\s*Token|TPOT)\s*(P90|AVG|平均值?|均值)\s*(?:为|是|=|：|:)?\s*)?"
     r"([0-9]+(?:\.[0-9]+)?)\s*(卡|并发|毫秒|秒|ms|s)(?![A-Za-z0-9])"
 )
 COVERAGE = re.compile(r"(?:单项初筛|初筛通过|初筛|覆盖率|当前目标)\s*(?:为|是|=|：|:)?\s*([0-9]{1,3})\s*[/／]\s*([0-9]{1,3})(?![0-9])")
@@ -74,11 +74,13 @@ def _ratios(result):
 def _check_claims(text, records, ratios, trials):
     """Check direct row/number citations, never interpret or route a user's question."""
     for matched in ROW_VALUE.finditer(text):
-        ref, timing, value, unit = matched.groups()
+        ref, timing, statistic, value, unit = matched.groups()
         if timing is None and unit in ("卡", "并发"):
             field = "cards" if unit == "卡" else "c"
         elif timing and unit in ("毫秒", "秒", "ms", "s"):
-            field = "ttft90" if timing in ("首字", "TTFT") else "tpot90"
+            field = "ttft" if timing in ("首字", "TTFT") else "tpot"
+            if statistic == "P90":
+                field += "90"
         else:
             continue
         actual = records[ref].get(field)

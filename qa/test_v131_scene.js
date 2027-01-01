@@ -3,7 +3,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const {JSDOM, VirtualConsole} = require('jsdom');
 const read = name => fs.readFileSync(path.join(__dirname, '..', 'src', name), 'utf8');
 const rules = vm.runInNewContext(read('scene_rules.js') + '\ncreateSceneRules');
 
@@ -47,7 +46,8 @@ function ruleChecks() {
   console.log('PASS split/mixed evidence and strict gain, TTFT, missing, reversal, split-batch and disabled rules');
 }
 
-async function board(rows, exercise) {
+async function board(rows, exercise, prepare = () => {}) {
+  const {JSDOM, VirtualConsole} = require('jsdom');
   const errors = [], log = new VirtualConsole().on('jsdomError', e => errors.push(e.detail || e));
   const {window: w} = new JSDOM('<main></main><style id="lab-module-styles"></style>' +
     '<template id="scene-template">' + read('scene_selection.html') + '</template>',
@@ -70,6 +70,7 @@ async function board(rows, exercise) {
   w.URL.createObjectURL = data => { download = data; return 'blob:qa'; };
   w.URL.revokeObjectURL = () => {};
   try {
+    prepare(w, limits);
     w.eval(read('scene_rules.js') + '\n' + read('scene_selection.js') +
       '\nsceneBaselineRows=getRows; window.lab=scenarioSelection;');
     await w.lab.mount(w.document.querySelector('main'));
@@ -85,7 +86,7 @@ async function board(rows, exercise) {
     const csv = async () => { act('exportBook'); return (await download.text()).split('\r\n')
       .filter(v => v.includes('跨文件修复')); };
     act('bookMode', 'supply');
-    await exercise({q, click, act, text, strict, csv});
+    await exercise({q, click, act, text, strict, csv, w, root, limits, file: () => download.text()});
     assert.deepEqual(errors, []);
     assert.equal(JSON.stringify({rows, advice}), before);
   } finally { w.close(); }
@@ -157,4 +158,5 @@ async function main() {
   });
   console.log('PASS no override on pending knees or on old non-integral split allocations');
 }
-main().catch(e => {console.error(e); process.exitCode = 1;});
+module.exports = {rules, row, series, board};
+if (require.main === module) main().catch(e => {console.error(e); process.exitCode = 1;});

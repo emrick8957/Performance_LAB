@@ -2,6 +2,33 @@
 function createSceneRules(fixed) {
   const seconds = (ms) => (Number.isFinite(ms) ? Number((ms / 1000).toPrecision(14)) : null);
   const compactDev = (r) => String(r.dev || '设备待核').replace(/^Atlas 800I /, '');
+  // A Run is immutable. Cache no more than four views, one per distinct TTFT/TPOT pair.
+  const stat = (s, g, k) => s[g + k + 'Stat'] === 'avg' ? 'avg' : 'p90';
+  const statText = (s, g, k) => stat(s, g, k) === 'avg' ? '平均' : 'P90';
+  const views = new Map();
+  function view(s, g) {
+    const f = stat(s, g, 'F'), t = stat(s, g, 'P'), key = f + '/' + t;
+    if (!views.has(key)) {
+      const all = fixed.map(r => ({
+        ...r, p90F:r.f, p90P:r.t, fStat:f, tStat:t,
+        f:f === 'avg' ? r.avgF : r.f, t:t === 'avg' ? r.avgP : r.t,
+      }));
+      views.set(key, {...evidenceIndex(all), all});
+    }
+    return views.get(key);
+  }
+  function tailWarning(r, L) {
+    if (!r || !L) return '';
+    const parts = [];
+    if (r.fStat === 'avg' && Number.isFinite(r.f) && r.f <= L.f + 1e-8 && r.p90F > L.f + 1e-8) parts.push('TTFT');
+    if (r.tStat === 'avg' && Number.isFinite(r.t) && r.t <= L.t + 1e-8 && r.p90P > L.t + 1e-8) parts.push('TPOT');
+    return parts.length ? parts.join('、') + ' 平均达标，P90 超限' : '';
+  }
+  function missingStat(r) {
+    return [['f', 'TTFT'], ['t', 'TPOT']]
+      .filter(([k]) => !Number.isFinite(r[k]) || r[k] < 0)
+      .map(([k, n]) => '缺少有效的 ' + n + (r[k + 'Stat'] === 'avg' ? ' 平均值' : ' P90')).join('、');
+  }
   function checkFact(r) {
     const pos = (n) => Number.isSafeInteger(n) && n > 0,
       ok = (v) => typeof v === 'string' && !!v.trim() && !/^(?:unknown|未知|待核|—|缺失|未填写)$/i.test(v.trim());
@@ -28,7 +55,7 @@ function createSceneRules(fixed) {
       return 'P/D 卡数无法按各自实例数整除，需核实配置';
     if (r.configConflict) return '冻结配置待核';
     if (r.o === 1) return 'TPOT 不适用';
-    if ([r.f, r.t, r.out].some((n) => !Number.isFinite(n) || n < 0)) return '指标待核';
+    if ([r.f, r.t, r.out].some((n) => !Number.isFinite(n) || n < 0)) return missingStat(r) || '指标待核';
     return '';
   }
   function evidenceIndex(input) {
@@ -46,8 +73,7 @@ function createSceneRules(fixed) {
         r.c,
         r.g,
         r.rate,
-        r.f,
-        r.t,
+        r.f, r.t, r.avgF, r.avgP, r.p90F, r.p90P,
         r.out,
         r.per,
         r.qps,
@@ -122,14 +148,14 @@ function createSceneRules(fixed) {
     if (typeof p.gainOn !== 'boolean' || typeof p.delayOn !== 'boolean' || !['prefer', 'strict'].includes(p.kMode))
       return '请确认拐点规则及推荐策略。';
     if (!Number.isFinite(p.kGain) || p.kGain < 0 || p.kGain > 100) return '并发增长收益率阈值应为 0～100%。';
-    if (!Number.isFinite(p.kDelay) || p.kDelay < 0 || p.kDelay > 1000) return 'TTFT P90 增幅阈值应为 0～1000%。';
+    if (!Number.isFinite(p.kDelay) || p.kDelay < 0 || p.kDelay > 1000) return 'TTFT 增幅阈值应为 0～1000%。';
     return '';
   }
   function kneeMode(p) {
     return !kneeOn(p) ? '关闭' : p.kMode === 'strict' ? '严格限制在拐点前' : '优先避开拐点';
   }
   function kRule(p) {
-    return [p.gainOn ? '收益率 < ' + p.kGain + '%' : '', p.delayOn ? 'TTFT P90 增幅 > ' + p.kDelay + '%' : '']
+    return [p.gainOn ? '收益率 < ' + p.kGain + '%' : '', p.delayOn ? 'TTFT 增幅 > ' + p.kDelay + '%' : '']
       .filter(Boolean)
       .join(' · ');
   }
@@ -163,7 +189,7 @@ function createSceneRules(fixed) {
       return { pct };
     };
     const q = values('qps', 'qps'),
-      t = values('f', 'ttft90');
+      t = values('f', a.fStat === 'avg' ? 'ttft' : 'ttft90');
     const gain = Number.isFinite(q.pct) ? (q.pct * a.c) / (b.c - a.c) : null;
     const z = {
       x: a.c,
@@ -190,7 +216,7 @@ function createSceneRules(fixed) {
       }
     }
     if (p.delayOn) {
-      if (z.delay == null) z.missing.push('TTFT P90 ' + (t.why || '时延待核'));
+      if (z.delay == null) z.missing.push((a.fStat === 'avg' ? 'TTFT 平均 ' : 'TTFT P90 ') + (t.why || '时延待核'));
       else {
         const [u, v] = scaled6([a.f, b.f]),
           [hundred, cut] = scaled6([100, p.kDelay]);
@@ -298,8 +324,8 @@ function createSceneRules(fixed) {
         if (msg === '指标待核')
           detail =
             [
-              ['f', 'TTFT P90'],
-              ['t', 'TPOT P90'],
+              ['f', r.fStat === 'avg' ? 'TTFT 平均' : 'TTFT P90'],
+              ['t', r.tStat === 'avg' ? 'TPOT 平均' : 'TPOT P90'],
               ['out', '输出吞吐'],
             ]
               .filter(([k]) => !Number.isFinite(r[k]) || r[k] < 0)
@@ -449,8 +475,8 @@ function createSceneRules(fixed) {
     if (!rows.length) return '暂无实测';
     const count = (k, test) => rows.filter((r) => test(r[k])).length;
     const all = rows.length;
-    if (count('f', (v) => v > L.f) === all) return '各档 TTFT P90 均超过 ' + number(seconds(L.f), 5) + ' s';
-    if (count('t', (v) => v > L.t) === all) return '各档 TPOT P90 均超过 ' + number(L.t, 4) + ' ms';
+    if (count('f', (v) => v > L.f) === all) return '各档 TTFT ' + L.fLabel + ' 均超过 ' + number(seconds(L.f), 5) + ' s';
+    if (count('t', (v) => v > L.t) === all) return '各档 TPOT ' + L.tLabel + ' 均超过 ' + number(L.t, 4) + ' ms';
     if (count('out', (v) => v < L.out) === all) return '各档输出吞吐均低于 ' + L.out + ' Token/s';
     return '没有同时通过全部门限的实测档';
   }
@@ -513,7 +539,7 @@ function createSceneRules(fixed) {
     else if (fallback) info = scan.reason ? scan.reason + '，保留单点候选' : '仅拐点后达标，提示风险';
     else if (scan && pick && scan.first) info = '优先选 ' + kSpan(scan.first) + ' 之前的实测档';
     return {
-      scan,
+      rows, check, scan,
       economic,
       ref,
       suggested,
@@ -633,6 +659,7 @@ function createSceneRules(fixed) {
       estimate: false,
       mode,
       goal: 'fast',
+      fastFStat: 'p90', fastPStat: 'p90', bulkFStat: 'p90', bulkPStat: 'p90',
       fastF: 5,
       fastP: 20,
       bulkF: 5,
@@ -664,6 +691,7 @@ function createSceneRules(fixed) {
   const limits = (s, g, res = 0) => ({
     f: (1000 * s[g + 'F'] * (100 - res)) / 100,
     t: (s[g + 'P'] * (100 - res)) / 100,
+    fLabel: statText(s, g, 'F'), tLabel: statText(s, g, 'P'),
     out: s.min,
   });
   const status = (r, L) => {
@@ -676,7 +704,7 @@ function createSceneRules(fixed) {
       !Number.isFinite(r.out) ||
       Math.min(r.f, r.t, r.out) < 0
     )
-      reasons.push('指标待核');
+      reasons.push(missingStat(r) || '指标待核');
     else {
       if (r.f > L.f + 1e-8) reasons.push('首字超限');
       if (r.t > L.t + 1e-8) reasons.push('逐字超限');
@@ -703,8 +731,8 @@ function createSceneRules(fixed) {
   const targetG = (mode, c) => ({ none: 0, high: 1, quarter: c / 4, solo: c })[mode];
   const contextMatches = (s, r) => !s.contextMode || s.contextMode === 'auto' ||
     (Number.isSafeInteger(r.g) && r.g === targetG(s.contextMode, r.c));
-  function scope(s) {
-    const check = facts;
+  function scope(s, goal = s.mode === 'ask' ? s.goal : s.chartGoal) {
+    const check = view(s, goal);
     const env = check.rows.filter(
         (r) => eligible(s, r) && (s.mode === 'ask' || check.issues.get(r) !== '非治理代表')
       ),
@@ -744,7 +772,8 @@ function createSceneRules(fixed) {
   function calculate(s) {
     const c = scope(s);
     if (s.mode === 'ask') return demandEvaluation(s, c);
-    const pair = ['fast', 'bulk'].map((g) => capacity(s, c, g)),
+    const pair = ['fast', 'bulk'].map(g => capacity(s,
+        view(s, g) === c.check ? c : scope(s, g), g)),
       chosen = pair.find((a) => a.goal === s.chartGoal);
     const focus =
       chosen.suggested || chosen.problem?.hi || chosen.observation || chosen.highest || c.rows[0] || null;
@@ -752,6 +781,8 @@ function createSceneRules(fixed) {
   }
   function validate(s) {
     const ask = s.mode === 'ask';
+    if (['fastFStat','fastPStat','bulkFStat','bulkPStat'].some(k => s[k] !== undefined && !['p90','avg'].includes(s[k])))
+      return '请选择平均值或 P90。';
     if (![s.i, s.o].every((n) => Number.isSafeInteger(n) && n > 0)) return '请填写大于 0 的整数 Token 长度。';
     if (
       ask &&
@@ -1031,7 +1062,7 @@ function createSceneRules(fixed) {
   }
 
   return {
-    facts,
+    facts, view, statText, tailWarning,
     targetG,
     req,
     status,

@@ -95,7 +95,8 @@ const LAB_SHARED = (() => {
    const valid=v=>Number.isSafeInteger(v?.revision)&&v.revision>=0&&
     (v.revision===0?v.versionId==='default':typeof v.versionId==='string'&&/^[0-9a-f]{32}$/.test(v.versionId)&&Number.isFinite(Date.parse(v.publishedAt)))&&
     (advice?Array.isArray(v.entries)&&v.entries.every(e=>typeof e?.releaseId==='string'&&
-     Number.isSafeInteger(e.c)&&Number.isSafeInteger(e.g)):Object.keys(v.limits||{}).length===4&&
+     Number.isSafeInteger(e.c)&&Number.isSafeInteger(e.g)):[4,8].includes(Object.keys(v.limits||{}).length)&&
+    (Object.keys(v.limits).length===4||['fastFStat','fastPStat','bulkFStat','bulkPStat'].every(k=>['avg','p90'].includes(v.limits[k])))&&
     ['fastF','fastP','bulkF','bulkP'].every(k=>Number.isFinite(v.limits[k])&&v.limits[k]>0&&v.limits[k]<=1e7));
    if(!valid(response))throw Error(unknown);
    if(mode==='local'&&(!Array.isArray(response.history)||!response.history.every(valid)||

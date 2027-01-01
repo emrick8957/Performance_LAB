@@ -384,7 +384,9 @@ def verify_book(page):
     esc()
     loc("#bSearch").fill("跨文件修复")
     data = download("exportBook", "#boardtools")
-    assert len(data) == 2 and all(len(row) == 16 for row in data) and data[1][2] == "跨文件修复", data
+    assert len(data) == 2 and all(len(row) == 20 for row in data) and data[1][2] == "跨文件修复", data
+    assert data[0][-5:-1] == ["TTFT 统计口径", "TPOT 统计口径", "TTFT 门限 s", "TPOT 门限 ms"]
+    assert data[1][-5:-3] == ["P90", "P90"]
     assert (
         data[1][5].startswith("80（在线约 400 人")
         and "仅供趋势参考" in data[1][5]
@@ -395,7 +397,7 @@ def verify_book(page):
     tap("bGoal", "both", "#bFilter")
     tap("foldAll")
     data = download("exportBook", "#boardtools")
-    assert len(data) == 27 and all(len(r)==17 for r in data) and data[0][-1]=="初筛结果"
+    assert len(data) == 27 and all(len(r)==21 for r in data) and data[0][-1]=="初筛结果"
     tap("foldAll")
     for width in [1085, 731, 730, 390, 1450]:
         page.set_viewport_size({"width": width, "height": 900})

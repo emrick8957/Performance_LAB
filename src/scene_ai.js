@@ -15,7 +15,7 @@ window.makeLabSceneAI = function(deps) {
     users:'人数', people:'人数口径', shares:'同时请求占比（%）', rate:'总请求速率（次/秒）', minutes:'时长（分钟）',
     i:'输入（Token）', o:'输出（Token）', prefix:'公共前缀（%）', g:'前缀组数 G', n:'请求数 N', nc:'N/C',
     r:'采样速率（次/秒）', c:'并发', f:'首字（秒）', t:'逐 Token（毫秒）', total_s:'整段（秒）',
-    percentile:'统计口径', profile:'参考门限', min_out:'最低输出（Token/s）', stopped:'停止追问',
+    percentile:'统一统计口径', ttft_stat:'首字口径', tpot_stat:'逐 Token 口径', profile:'参考门限', min_out:'最低输出（Token/s）', stopped:'停止追问',
     assumptions:'假设', unknowns:'待核'
   };
   const choices = {
@@ -24,6 +24,7 @@ window.makeLabSceneAI = function(deps) {
     people:{online:'在线人数',accounts:'账号数',unknown:'待核'},
     mode:{mixed:'混跑',separate:'分开使用',unknown:'待核'},
     g:{shared:'高度共享',high:'高度共享',quarter:'中等共享',solo:'独立上下文',none:'无固定共享',auto:'不限'},
+    ttft_stat:{P90:'P90',AVG:'平均'}, tpot_stat:{P90:'P90',AVG:'平均'},
     profile:{fast:'低时延',bulk:'高吞吐'}
   };
   const name = id => context().scope.material.sceneSettings.templates[id]?.[0] || id;
@@ -165,11 +166,11 @@ window.makeLabSceneAI = function(deps) {
   }
   function range(model) {
     const {scope}=context(), {material:m}=scope, cfg=m.sceneSettings;
-    const {fastF,fastP,bulkF,bulkP}=cfg.limits;
+    const {fastF,fastP,bulkF,bulkP}=cfg.limits, stat=k=>cfg.limits[k+'Stat']==='avg'?'平均':'P90';
     selected=null;trial=null;
     modal('选型材料与授权范围','<b>'+text(model)+'</b><p>'+text(info(m))+' · 排除 '+text(m.view.excluded)+' 条</p>'+
       '<p>'+text(m.notes)+'</p><p>工作区 v'+text(scope.revision)+' · 建议并发 v'+text(cfg.adviceRevision)+'</p>'+
-      '<p>低时延首字 '+text(fastF)+' 秒，逐 Token '+text(fastP)+' 毫秒。高吞吐首字 '+text(bulkF)+' 秒，逐 Token '+text(bulkP)+' 毫秒。</p>'+
+      '<p>低时延首字 '+stat('fastF')+' '+text(fastF)+' 秒，逐 Token '+stat('fastP')+' '+text(fastP)+' 毫秒。高吞吐首字 '+stat('bulkF')+' '+text(bulkF)+' 秒，逐 Token '+stat('bulkP')+' '+text(bulkP)+' 毫秒。</p>'+
       '<details><summary>业务模板 · 仅供试算</summary>'+list(Object.values(cfg.templates).map(([title,i,o,p,c])=>
         title+' · 输入 '+i+' / 输出 '+o+' Token · 前缀 '+p+'% · '+c+' 并发'))+'</details>'+
       (m.view.summaryOnly?'<p>当前身份仅使用初筛汇总，可查看条件与下载摘要。</p>':
@@ -179,7 +180,7 @@ window.makeLabSceneAI = function(deps) {
       button('close','返回','ai-main'));
   }
 
-  const common=['c','f','t','total_s','profile','percentile','i','o','prefix','g','n','nc','r','min_out','window'];
+  const common=['c','f','t','total_s','profile','percentile','ttft_stat','tpot_stat','i','o','prefix','g','n','nc','r','min_out','window'];
   function inputs(obj,keys,prefix='') {
     return '<div class="sai-inputs">'+keys.map(k=>{
       const blank=prefix?'沿用共同条件':'未指定';

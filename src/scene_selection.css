@@ -5451,7 +5451,7 @@ select.compact {
   padding: 7px 5px;
   white-space: nowrap;
 }
-#work #evidence .levels .grid td:nth-child(3) {
+#work #evidence .levels .grid td.batchSource {
   font-size: 11.5px;
 }
 #work #evidence .levels .grid {
@@ -5460,7 +5460,7 @@ select.compact {
 #work #checkDemand ~ #evidence .levels .grid {
   min-width: 595px;
 }
-#work #checkDemand ~ #evidence .levels .grid td:nth-child(3) {
+#work #checkDemand ~ #evidence .levels .grid td.batchSource {
   font-size: 12px;
 }
 #work #checkDemand ~ #evidence .levels .grid :is(th, td):nth-last-child(2) {
@@ -5474,19 +5474,16 @@ select.compact {
   scrollbar-color: #b5c8d2 #f3f7fa;
   scrollbar-width: thin;
 }
-#work #evidence:has(.batchSource) .split {
-  grid-template-columns: minmax(0, 1fr) 278px;
+#work #evidence .split.evidenceTable {
+  grid-template-columns: minmax(0, 1fr);
 }
-#work #evidence:has(.batchSource) .plot {
+#work #evidence .evidenceTable .plot {
   padding-inline: 12px;
 }
-@media (max-width: 1110px) {
-  #work #evidence:has(.batchSource) .split {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  #work #evidence .insight {
-    padding: 12px 16px;
-  }
+#work #evidence .evidenceTable .insight {
+  padding: 12px 16px;
+  border-left: none;
+  border-top: 1px solid #e3ebef;
 }
 @media (max-width: 780px) {
   #work #evidence .levels .grid td:last-child,
@@ -5501,10 +5498,10 @@ select.compact {
   }
 }
 
-#work #evidence:has(.batchSource) .levels .grid :is(th, td):nth-last-child(-n + 3) {
+#work #evidence .levels .capacityLevels :is(th, td):nth-last-child(-n + 3) {
   text-align: center;
 }
-#work #evidence:has(.batchSource) .levels .grid th:nth-last-child(-n + 3) {
+#work #evidence .levels .capacityLevels th:nth-last-child(-n + 3) {
   min-width: 54px;
 }
 #work #evidence .levels .grid [tabindex='-1']:focus {
@@ -5681,3 +5678,51 @@ select.compact {
 #quickDialog .adviceItem input {width: 16px; height: 16px; accent-color: #007f89}
 #quickDialog footer {justify-content: flex-end}
 #adviceError {color: #ac302d}
+
+/* Scene evidence settings. Keep row selection and column preferences independent. */
+.statLabel { display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-weight:600 }
+.gtrow .statLabel .latencyStat { width:84px; min-width:72px; height:30px; padding:2px 7px; color:#006f78; font-weight:600 }
+#columnViews [aria-pressed="true"] { color:#006d75; background:#e8f7f5; border-color:#75b6b4 }
+.columnLayout { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(205px,1fr); gap:18px; align-items:start }
+.columnLayout>section { min-width:0 }
+.columnLayout>section:last-child { position:sticky; top:0; background:#f5f9fb; padding:14px; border-radius:10px; max-height:52vh; overflow:auto }
+#findMetric { width:100%; padding:9px 12px; border:1px solid #cddadf; border-radius:8px }
+.columnGroup { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:4px 8px }
+.columnGroup label { display:flex; gap:7px; align-items:center; padding:6px 2px; cursor:pointer; font-size:13px }
+.columnGroup label:hover { background:#e7f5f4 }
+.columnGroup input { accent-color:#007b81; width:16px; height:16px }
+#columnOrder>div { display:flex; gap:4px; align-items:center; cursor:grab; padding:3px; border-bottom:1px solid #dce6eb; font-size:13px }
+#columnOrder span { flex:1 }
+#columnOrder .bare { width:25px; height:29px; font-size:16px }
+#work #evidence .levels table.grid.selectable { table-layout:fixed; min-width:0; border-spacing:0; border-collapse:separate; max-width:none }
+#work #evidence .levels .selectable :is(td,th) { overflow:hidden; text-overflow:ellipsis; box-sizing:border-box; min-width:0; line-height:1.35 }
+#work #evidence .levels .selectable th[data-col] { cursor:grab; position:relative; padding:8px 10px 8px 4px; white-space:normal; overflow-wrap:anywhere }
+#work #evidence .levels .selectable th.gateColumn { color:#096d75; background:#e9f6f5 }
+.columnGrip { display:block; position:absolute; right:0; top:0; height:100%; width:7px; cursor:col-resize; touch-action:none; border-right:1px solid #d7e4e9 }
+.columnGrip:hover,.columnGrip:focus { background:#66bbb5; outline:none }
+#work #evidence .levels .selectable tr>:is(:first-child,:last-child) { position:sticky; z-index:2; background:#f4f8fa }
+#work #evidence .levels .selectable tr>:first-child { left:0; box-shadow:1px 0 #dbe5ea }
+#work #evidence .levels .selectable tr>:last-child { right:0; box-shadow:-1px 0 #dbe5ea }
+#work #evidence .levels .selectable tr>:nth-last-child(2),
+#work #evidence .levels .selectable.capacityLevels tr>:nth-last-child(3) {
+  position:sticky; right:106px; background:#f6fafb; z-index:1; white-space:normal; box-shadow:-1px 0 #dbe5ea
+}
+#work #evidence .levels .selectable.capacityLevels tr>:nth-last-child(3) { right:186px }
+#work #evidence .levels .selectable .tag { max-width:100%; white-space:normal; font-size:11.5px; line-height:1.4 }
+#work #evidence .levels .selectable tr:is(.activeRow,.manualPicked)>td { background:#e6f7f5 }
+#work #evidence .levels .selectable .manualAction { font-size:12px; padding:2px 0 }
+#work #evidence .levels { container-type:inline-size; scroll-padding-inline:68px 266px }
+.tailRisk,#matrix .tailRisk,#work .levels .tailRisk { display:block; color:#995700; font-size:11px; line-height:1.4; white-space:normal }
+#evidence .graphTop,.graphTop .seg,#evidence .sectionhead { flex-wrap:wrap; gap:6px }
+@container (max-width: 530px) {
+  #work #evidence .levels table.selectable tr>:nth-last-child(2),
+  #work #evidence .levels table.selectable.capacityLevels tr>:nth-last-child(3) {
+    position:static; box-shadow:none
+  }
+}
+@media(max-width:640px) {
+  .columnLayout { grid-template-columns:1fr }
+  .columnLayout>section:last-child { position:static; max-height:unset }
+  .gtrow .statLabel .latencyStat { max-width:76px }
+  #work #evidence .levels { scroll-padding-right:106px }
+}

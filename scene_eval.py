@@ -42,7 +42,7 @@ _MAXIMUM = {
     "total_s": 10**7, "rate": 10**7, "minutes": 10**6,
 }
 _PER = {"c", "i", "o", "prefix", "n", "nc", "g", "r", "min_out", "f", "t",
-        "total_s", "window", "percentile", "profile"}
+        "total_s", "window", "percentile", "ttft_stat", "tpot_stat", "profile"}
 _FIELDS = set(_MAXIMUM) | set(_ENUMS) | _PER | {
     "once", "stopped", "unknowns", "assumptions", "model", "config", "scenes", "shares", "weights", "per"
 }
@@ -61,7 +61,8 @@ def settings(state, limits, advice, refs):
         for e in advice["entries"] if e["releaseId"] in active
     ]
     return dict(templates={k: list(v) for k, v in TEMPLATES.items()},
-                limits={k: limits["limits"][k] for k in SCENE_DEFAULTS},
+                limits={k: limits["limits"][k] for name in SCENE_DEFAULTS
+                        for k in (name, name + "Stat") if k in limits["limits"]},
                 limitRevision=limits["revision"], limitVersionId=limits["versionId"],
                 adviceRevision=advice["revision"], adviceVersionId=advice["versionId"], advice=entries)
 
@@ -108,13 +109,17 @@ def _conditions(raw, local=False):
             _require(isinstance(v, list) and len(v) <= 32 and
                      all(isinstance(x, str) and 0 < len(x.strip()) <= 320 for x in v), "请核对假设与待核项。")
             v = list(dict.fromkeys(v))
-        elif k in ("model", "window", "percentile", "config"):
+        elif k in ("model", "window", "percentile", "ttft_stat", "tpot_stat", "config"):
             _require(isinstance(v, str) and 0 < len(v.strip()) <= 150, "条件文本待核。")
             v = v.strip()
             if k == "config":
                 _require(_REF.fullmatch(v), "指定配置需要当前记录引用。")
-            if k == "percentile":
+            if k in ("percentile", "ttft_stat", "tpot_stat"):
                 v = v.upper()
+                if v in ("平均", "平均值", "均值", "MEAN", "AVERAGE"):
+                    v = "AVG"
+                if k != "percentile":
+                    _require(v in ("AVG", "P90"), "请选择 AVG 或 P90。")
         elif k == "scenes":
             _require(isinstance(v, list), "业务范围待核。")
             v = list(dict.fromkeys(_scene(x) for x in v))
@@ -207,7 +212,16 @@ def _target(s, key, branch, estimate, limits, assumptions, gaps):
     bulk = key == "doc" or key == "repo" and (s.get("original_cards") or s.get("goal") in ("fit", "compare"))
     profile = a.get("profile", "bulk" if bulk else "fast")
     f, t = a.get("f", limits[profile + "F"]), a.get("t", limits[profile + "P"])
-    total, pct = a.get("total_s"), a.get("percentile", "P90")
+    total, pct = a.get("total_s"), a.get("percentile")
+
+    def statistic(name, key):
+        # An explicit per-scene policy wins over a shared trial policy.
+        value = (local.get(name) or local.get("percentile") or s.get(name) or pct
+                 or limits.get(profile + key + "Stat", "p90")).upper()
+        return "avg" if value == "AVG" else "p90"
+
+    fs, ts = statistic("ttft_stat", "F"), statistic("tpot_stat", "P")
+    fl, tl = ("平均" if fs == "avg" else "P90"), ("平均" if ts == "avg" else "P90")
     g, r, n, nc = a.get("g", "auto"), a.get("r"), a.get("n"), a.get("nc")
     explicit = [("f", "首字"), ("t", "逐 Token")]
     missing = [label for field, label in explicit if field not in a]
@@ -218,8 +232,8 @@ def _target(s, key, branch, estimate, limits, assumptions, gaps):
     if c and c > _MAXIMUM["c"]:
         issues.append("试算并发超过 LAB 的核算范围。")
     if total:
-        issues.append(f"整段 ≤ {_n(total)} s 待实测，不能用首字与逐 Token 的两个 P90 推算。")
-    if pct != "P90":
+        issues.append(f"整段 ≤ {_n(total)} s 待实测，不能用首字与逐 Token 的汇总值推算。")
+    if pct and pct not in ("AVG", "P90"):
         issues.append(f"要求 {pct}，不能用 P90 代替。")
     if o == 1:
         issues.append("输出一个 Token 时逐 Token 时延不适用。")
@@ -254,11 +268,11 @@ def _target(s, key, branch, estimate, limits, assumptions, gaps):
         parts.append("R=" + _n(r) + " 请求/秒")
     criteria = []
     if not total or "f" in a:
-        criteria.append(f"首字 ≤ {_n(f)} s")
+        criteria.append(f"首字{' ' + fl if fs != ts else ''} ≤ {_n(f)} s")
     if not total or "t" in a:
-        criteria.append(f"逐 Token ≤ {_n(t)} ms")
+        criteria.append(f"逐 Token{' ' + tl if fs != ts else ''} ≤ {_n(t)} ms")
     if criteria:
-        parts.append(pct + " " + "，".join(criteria))
+        parts.append(((pct if pct and pct not in ("AVG", "P90") else fl) + " " if fs == ts else "") + "，".join(criteria))
     if total:
         parts.append(f"整段 ≤ {_n(total)} s 待核")
     if a.get("min_out"):
@@ -267,7 +281,8 @@ def _target(s, key, branch, estimate, limits, assumptions, gaps):
         gaps.append(name + " · " + issue)
     return dict(scene=key, name=name, branch=branch, i=i, o=o, p=p / 100, c=c, g=g, r=r,
                 compare_prefix=key == "doc" and "prefix" not in a,
-                n=a.get("n"), nc=a.get("nc"), f=f, t=t, profile=profile, min_out=a.get("min_out", 0),
+                n=a.get("n"), nc=a.get("nc"), f=f, t=t, fkey="ttft" if fs == "avg" else "ttft90",
+                tkey="tpot" if ts == "avg" else "tpot90", profile=profile, min_out=a.get("min_out", 0),
                 issues=issues, target=" · ".join(filter(None, parts)))
 
 
@@ -287,7 +302,7 @@ def _eligible(row):
         return False
     if not all(positive(k) for k in ("input", "output", "n", "c", "cards")):
         return False
-    if not all(nonnegative(k) for k in ("prefix", "g", "rate", "ttft90", "tpot90", "out")):
+    if not all(nonnegative(k) for k in ("prefix", "g", "rate", "out")):
         return False
     if (row["n"] < row["c"] or row["output"] == 1 or row["prefix"] > 1 or
             int(row["g"]) != row["g"] or row["g"] >= 2**53):
@@ -364,9 +379,25 @@ def _sample(t, row):
             and (t["nc"] is None or row["n"] == Decimal(str(t["nc"])) * row["c"]))
 
 
+def _latencies(t, row):
+    return row.get(t["fkey"]), row.get(t["tkey"])
+
+
+def _valid_latency(value):
+    return type(value) in (int, float) and 0 <= value < float("inf")
+
+
+def _missing(t, row):
+    return "、".join("缺少有效的 " + key[:4].upper() + (" P90" if key.endswith("90") else " 平均值")
+                    for key, value in zip((t["fkey"], t["tkey"]), _latencies(t, row))
+                    if not _valid_latency(value))
+
+
 def _deficit(t, row):
-    f = row["ttft90"] - t["f"] * 1000
-    p = row["tpot90"] - t["t"]
+    if missing := _missing(t, row):
+        return missing
+    f = row[t["fkey"]] - t["f"] * 1000
+    p = row[t["tkey"]] - t["t"]
     throughput = t["min_out"] - row["out"]
     failed = []
     if f > _EPS:
@@ -380,7 +411,10 @@ def _deficit(t, row):
 
 def _rank(t, row):
     # src/scene_rules.js sortAsk, balanced. The final stable tie-break is record order.
-    margin = 1 - max(row["ttft90"] / (1000 * t["f"]), row["tpot90"] / t["t"])
+    if _missing(t, row):
+        return (False, float("-inf"), -row["cards"], row["out"])
+    f, p = _latencies(t, row)
+    margin = 1 - max(f / (1000 * t["f"]), p / t["t"])
     return (not _deficit(t, row), margin if t["profile"] == "fast" else row["out"],
             -row["cards"], row["out"])
 
@@ -394,7 +428,7 @@ def _choose(targets, groups):
         hits = passed = comparable = 0
         priorities = []
         for t in targets:
-            samples = [r for r in group if _shape(t, r) and _sample(t, r)]
+            samples = [r for r in group if _shape(t, r) and _sample(t, r) and not _missing(t, r)]
             exact = [r for r in samples if r["c"] == t["c"]]
             comparable += bool(samples)
             if exact:
@@ -421,14 +455,24 @@ def _nearest(samples, c):
 
 
 def _observation(t, row):
+    if missing := _missing(t, row):
+        return f'{row["id"]} · {row["c"]} 并发，{missing}。'
+    f, p = _latencies(t, row)
     status = _deficit(t, row) or "满足本次初筛指标"
     if t["issues"]:
-        status = "仅作 P90 参照"
+        status = "仅作实测参照"
     reason = (f'{row["id"]} · {row["c"]} 并发，G={row["g"]}，N={row["n"]}，R={_n(row["rate"])} 请求/秒，'
-              f'首字 {_n(row["ttft90"])} ms、逐 Token {_n(row["tpot90"])} ms，{status}。')
+              f'首字 {_n(f)} ms、逐 Token {_n(p)} ms，{status}。')
     if t["min_out"]:
         reason += f'输出 {_n(row["out"])} Token/s。'
-    if row.get("ttftGoal") and row.get("tpotGoal"):
+    if not status.startswith("仅作"):
+        for key, value, limit in ((t["fkey"], f, t["f"] * 1000), (t["tkey"], p, t["t"])):
+            tail = row.get(key + "90")
+            if (key in ("ttft", "tpot") and value <= limit + _EPS
+                    and _valid_latency(tail) and tail > limit + _EPS):
+                reason += key.upper() + " 平均达标，P90 超限。"
+    if (row.get("ttftGoal") and row.get("tpotGoal")
+            and _valid_latency(row.get("ttft90")) and _valid_latency(row.get("tpot90"))):
         old = row["ttft90"] > row["ttftGoal"] * 1000 + _EPS or row["tpot90"] > row["tpotGoal"] + _EPS
         if not t["issues"] and old != bool(_deficit(t, row)):
             reason += (f'原测试按 {_n(row["ttftGoal"])} s / {_n(row["tpotGoal"])} ms '
@@ -449,6 +493,8 @@ def _measure(t, chosen, records, s, model, publication):
         verdict = "口径待核"
     elif not exact:
         verdict = "缺同档"
+    elif _missing(t, exact[0]):
+        verdict = "指标待核"
     else:
         passed = not _deficit(t, exact[0])
         verdict = "单项初筛通过" if passed else "指标超限"
@@ -582,6 +628,8 @@ def _evaluate(s, records, cfg):
 
     records = _evidence_index(records, gaps)
     limits = {k: _number("f" if k.endswith("F") else "t", cfg["limits"][k]) for k in SCENE_DEFAULTS}
+    limits.update({k + "Stat": cfg["limits"].get(k + "Stat", "p90") for k in SCENE_DEFAULTS})
+    _require(all(limits[k + "Stat"] in ("avg", "p90") for k in SCENE_DEFAULTS), "门限口径待核。")
     publication = {(e["scene"], e["goal"], e["context"], e["ref"], e["c"], e["g"])
                    for e in cfg.get("advice", [])}
     goal, swap = s.get("goal", "unknown"), s.get("swap", "unknown")
@@ -658,6 +706,13 @@ def _evaluate(s, records, cfg):
         outcomes = []
         for t in targets:
             passed, verdict, reason, refs = _measure(t, chosen, records, s, model, publication)
+            if not chosen:
+                missing = sorted({_missing(t, r) for group in candidates.values() for r in group
+                                  if _shape(t, r) and _sample(t, r) and r["c"] == t["c"] and _missing(t, r)})
+                if missing:
+                    if not t["issues"]:
+                        verdict = "指标待核"
+                    reason += "、".join(missing) + "。"
             if over_budget:
                 if selected["id"] not in refs:
                     refs.append(selected["id"])

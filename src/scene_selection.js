@@ -10,7 +10,7 @@ function sceneBaselineRows() {
     batches = new Map(),
     files = new Map();
   const fingerprints = new Map(),
-    scopes = ['qps', 'ttft90'].map((k) => METRICS8.find((m) => m.baseKey === k));
+    scopes = ['qps', 'ttft90', 'ttft'].map((k) => METRICS8.find((m) => m.baseKey === k));
   for (const run of DB.results) {
     if (!isBaselinePublished103(run)) continue;
     runs.set(run.id, run);
@@ -50,6 +50,26 @@ function sceneBaselineRows() {
       const reported = Object.keys(raw).some((k) => names.includes(normHeader8(k)) && str(raw[k]));
       return (reported || run.metricProvenance?.[key]) && paActualConflict(run, key, value);
     };
+    // Use the Run's registered value first. Only derive when its frozen topology agrees.
+    const cards = num(f.cards), total = num(f.total), original = num(f.pertotal);
+    const profile = snap?.profile;
+    const topologyOK = profile && profile.deploy === f.deploy && Number.isSafeInteger(cards) && cards > 0 && profile.cards === cards &&
+      (f.deploy === 'PD混部' || (f.deploy === 'PD分离' &&
+        [f.pc,f.dc,f.pi,f.di].every(x=>Number.isSafeInteger(x) && x>0) && f.pc+f.dc===cards &&
+        !(f.pc%f.pi) && !(f.dc%f.di) && profile.pcards===f.pc && profile.dcards===f.dc &&
+        profile.p===f.pi && profile.d===f.di));
+    const meta = run.metricProvenance?.e2e_tps_per_card;
+    const computed = meta?.type === '派生计算';
+    const valid = n => Number.isFinite(n) && n >= 0;
+    const derive = !str(f.pertotal) && run.values?.e2e_tps_per_card == null && topologyOK && valid(total);
+    const originalOK = valid(original) && (!computed || (topologyOK &&
+      (!meta.denominatorType || meta.denominatorType === '总卡') &&
+      (meta.denominator == null || num(meta.denominator) === cards)));
+    const perTotal = derive ? total / cards : originalOK ? original : null;
+    const cardSource = perTotal == null ? '' : derive || computed
+      ? '派生计算 · E2E 吞吐 ÷ ' + (meta?.denominator || cards) + ' 张总卡（测试套配置）'
+      : '原始单卡值 · ' + (meta?.field || '单卡 E2E 吞吐');
+    const asPercent = v => valid(v) && v <= 1 ? Number((v*100).toFixed(8)) : null;
     rows.push({
       row: rows.length + 1,
       runId: run.id,
@@ -97,7 +117,10 @@ function sceneBaselineRows() {
       out: num(f.out),
       per: num(f.perout),
       qps: num(f.qps),
-      total: num(f.total),
+      total, perTotal, cardSource, inputTps:num(f.in), perIn:num(f.perin),
+      reqIn:num(f.reqIn), reqOut:num(f.reqOut), prefill:num(f.prefill), sysc:num(f.sysc),
+      success:asPercent(run.values?.success_rate), joint:asPercent(run.values?.joint_slo_rate),
+      cache:asPercent(run.values?.actual_cache_rate),
       scopes: Object.fromEntries(scopes.map((metric) => [metric.baseKey, paScope(run, metric, f.phase)])),
     });
   }
@@ -198,7 +221,7 @@ const scenarioSelection = (() => {
       return;
     }
     const {
-      facts,
+      view, statText, tailWarning,
       targetG,
       req,
       status,
@@ -268,6 +291,13 @@ const scenarioSelection = (() => {
       states = { ask: base('ask'), supply: base('supply') },
       ctx = null;
     const st = () => states[mode];
+    const activeGoal = s => s.mode === 'ask' ? s.goal : s.chartGoal;
+    const metricLabel = (k, s = st(), g = activeGoal(s)) =>
+      (k === 'f' ? 'TTFT ' : 'TPOT ') + statText(s, g, k === 'f' ? 'F' : 'P');
+    const columnStat = (p, goals, k) => {
+      const labels = new Set(goals.map(g => statText(p, g, k)));
+      return labels.size === 1 ? [...labels][0] : '按行口径';
+    };
 
     // USER_INPUT is kept outside the evidence and the automatic selection rules.
     const manualLabel = publicEntry ? '本页试算' : '手动指定';
@@ -285,9 +315,9 @@ const scenarioSelection = (() => {
           s === st() && currentScene && manualDraft.has(key) ? manualDraft.get(key) : manualSaved.get(key);
         if (!choice && c.current !== c.series[0]) continue;
         const record = choice || advice?.entries.find((e) => e.scene === s.sceneId && e.goal === a.goal &&
-          e.context === (s.contextMode || 'auto') && c.rows.includes(byAdviceRef.get(e.releaseId)));
-        const r = record && c.rows.find((x) => (choice || x.adviceRef === record.releaseId) &&
-          x.c === record.c && x.g === record.g && !c.check.issues.has(x));
+          e.context === (s.contextMode || 'auto') && a.rows.some(x => x.adviceRef === e.releaseId));
+        const r = record && a.rows.find((x) => (choice || x.adviceRef === record.releaseId) &&
+          x.c === record.c && x.g === record.g && !a.check.issues.has(x));
         if (!r) continue;
         const restriction = strictKneeReason(a, r);
         if (restriction) {
@@ -402,9 +432,9 @@ const scenarioSelection = (() => {
         ' <small>并发</small></div>' +
         '<div class="manualKv"><span>输出吞吐</span><b>' +
         fixedN(r.out) +
-        ' Token/s</b><span>TTFT P90</span><b>' +
+        ' Token/s</b><span>TTFT ' + a.L.fLabel + '</span><b>' +
         number(seconds(r.f), 4) +
-        ' s</b><span>TPOT P90</span><b>' +
+        ' s</b><span>TPOT ' + a.L.tLabel + '</span><b>' +
         number(r.t, 3) +
         ' ms</b></div>' +
         '<p class="' +
@@ -570,8 +600,11 @@ const scenarioSelection = (() => {
     const detailBtn = (r, g, words = '详情') => link('row', words, r.row, 'data-goal="' + g + '"');
     const metrics = {
       out: ['输出吞吐', 'Token/s'],
-      f: ['TTFT P90', 's'],
-      t: ['TPOT P90', 'ms'],
+      get f() { return [metricLabel('f'), 's']; },
+      get t() { return [metricLabel('t'), 'ms']; },
+      avgF: ['TTFT 平均', 's'], avgP: ['TPOT 平均', 'ms'],
+      p90F: ['TTFT P90', 's'], p90P: ['TPOT P90', 'ms'],
+
       qps: ['QPS', 'req/s'],
       total: ['E2E 吞吐', 'Token/s'],
       per: ['单卡输出', 'Token/s/卡'],
@@ -647,10 +680,10 @@ const scenarioSelection = (() => {
       if (summaryOnly) return '<span class="bothcap">' + esc(duty) + '</span>';
       const ctl = (k, name, u) =>
         '<label>' +
-        name +
+        name + ' ' + statText(p, tier, k) +
         ' ≤ <input type="number" class="quickGate" step="any" min="0" aria-label="' +
         name +
-        ' P90 全表门限" data-gate="' +
+        ' ' + statText(p,tier,k) + ' 全表门限" data-gate="' +
         tier +
         k +
         '" value="' +
@@ -705,8 +738,8 @@ const scenarioSelection = (() => {
         '<div class="decnums">' +
         [
           ['输出吞吐', 'Token/s', fixedN(r.out)],
-          ['TTFT P90', 's', number(seconds(r.f), 4)],
-          ['TPOT P90', 'ms', number(r.t, 4)],
+          [metricLabel('f',s), 's', number(seconds(r.f), 4)],
+          [metricLabel('t',s), 'ms', number(r.t, 4)],
         ]
           .map(
             ([title, unit, val], j) =>
@@ -947,8 +980,8 @@ const scenarioSelection = (() => {
       return (
         '<div class="scroll pickgrid"><table class="grid newRank" aria-label="候选配置和排序依据"><thead><tr><th>选型结论</th><th>配置 / 版本 / 部署</th><th>采样组<small>请求数 · R · G</small></th>' +
         th('输出吞吐', 'Token/s') +
-        th('TTFT P90', 's') +
-        th('TPOT P90', 'ms') +
+        th(metricLabel('f',s), 's') +
+        th(metricLabel('t',s), 'ms') +
         th('单卡输出', 'Token/s/卡') +
         '<th>组内判断 / 排序理由</th>' +
         (add ? '' : '<th>操作</th>') +
@@ -1292,13 +1325,13 @@ const scenarioSelection = (() => {
     }
 
     function gateName(L) {
-      return number(seconds(L.f), 5) + ' s / ' + number(L.t, 4) + ' ms';
+      return L.fLabel + ' ' + number(seconds(L.f), 5) + ' s / ' + L.tLabel + ' ' + number(L.t, 4) + ' ms';
     }
     function reverseText(a) {
       const k = a.problem.metric,
         { lo, hi } = a.problem,
         L = a.rawBreak ? a.L : a.safe;
-      const metric = k === 'f' ? 'TTFT P90' : 'TPOT P90',
+      const metric = k === 'f' ? 'TTFT ' + a.L.fLabel : 'TPOT ' + a.L.tLabel,
         unit = k === 'f' ? ' s' : ' ms';
       return (
         lo.c +
@@ -1322,7 +1355,9 @@ const scenarioSelection = (() => {
     function pointJudgment(r, a, issues) {
       if (issues?.has(r)) return tag(issues.get(r), 'sand');
       const st = status(r, a);
-      return tag(st.pass ? '通过' : st.reasons.join('、'), st.pass ? 'yes' : 'no');
+      const risk = tailWarning(r,a);
+      return tag(st.pass ? '通过' : st.reasons.join('、'), st.pass ? 'yes' : 'no') +
+        (risk ? '<small class="tailRisk" title="'+esc(risk)+'">P90 超限</small>' : '');
     }
     function supplyTable(s, c) {
       return (
@@ -1380,22 +1415,224 @@ const scenarioSelection = (() => {
         '</tbody></table></div>'
       );
     }
-    function batchCell(r) {
-      const label = importLabels.get(r.batchId);
-      if (!label) return '<td title="缺少可关联的导入记录，实际测试批次待核">—</td>';
-      return '<td title="本页序号仅区分导入来源，实际测试批次待核">待核 · ' + label + '</td>';
+    // Column preferences contain stable ids and CSS pixels only. They never participate in selection.
+    const columnDefs = [
+      ['负载','g','前缀数量 G','',64], ['负载','batch','测试批次','',108],
+      ['吞吐','out','输出吞吐','Token/s',90], ['吞吐','total','E2E 吞吐','Token/s',92],
+      ['吞吐','perTotal','单卡 E2E 吞吐','Token/s/卡',112],
+      ['时延','f','首字 · 跟随判定','s'], ['时延','t','逐字 · 跟随判定','ms'],
+      ['吞吐','qps','QPS','req/s',74], ['时延','avgF','TTFT 平均','s',88],
+      ['时延','p90F','TTFT P90','s',88], ['时延','avgP','TPOT 平均','ms',88], ['时延','p90P','TPOT P90','ms',88],
+      ['时延','sec','E2E 时间','s'], ['吞吐','inputTps','输入吞吐','Token/s'],
+      ['吞吐','perIn','单卡输入吞吐','Token/s/卡',132], ['吞吐','per','单卡输出吞吐','Token/s/卡',132],
+      ['吞吐','reqIn','单请求平均输入吞吐','Token/s',164], ['吞吐','reqOut','单请求平均输出吞吐','Token/s',164],
+      ['吞吐','prefill','Prefill 阶段吞吐','Token/s',146],
+      ['负载','n','总请求数 N','个'], ['负载','nc','N/C','',78], ['负载','rate','请求速率','req/s'],
+      ['负载','sysc','系统并发数','个'], ['负载','actualI','平均输入','Token'],
+      ['负载','actualO','平均输出','Token'], ['负载','prefix','公共前缀比例','%',128],
+      ['质量与缓存','success','请求成功率','%'], ['质量与缓存','joint','原测试联合达标率','%',156],
+      ['质量与缓存','cache','实际缓存复用率','%',144],
+      ['配置与分析','cards','总卡数','卡',82], ['配置与分析','pc','P 卡数','卡',82],
+      ['配置与分析','dc','D 卡数','卡',82], ['配置与分析','runId','Run ID','',142],
+      ['配置与分析','marginF','首字余量','%'], ['配置与分析','marginP','逐字余量','%'],
+    ];
+    const definitions = new Map(columnDefs.map(([group,id,label,unit,width=112]) => [id,{group,id,label,unit,width}]));
+    const presets = {
+      general: ['综合选型','g batch out f t qps total perTotal'],
+      latency: ['时延分析','g batch avgF p90F avgP p90P qps out'],
+      efficiency: ['算力效率','g batch inputTps out total perIn per perTotal'],
+      quality: ['负载与质量','g batch n nc sysc rate qps success joint cache'],
+    };
+    // Keep the selected metric and its reference distinct, even after switching the gate.
+    function canonicalKey(id,s) {
+      if (id !== 'f' && id !== 't') return id;
+      const suffix = id === 'f' ? 'F' : 'P';
+      return (s[activeGoal(s)+suffix+'Stat'] === 'avg' ? 'avg' : 'p90') + suffix;
+    }
+    const prefKey = () => ['performanceLAB.scene.columns.v1', LAB_SHARED.mode || 'offline',
+      location.pathname, window.LAB_TEAM?.login || window.LAB_TEAM?.id || 'local'].join('/');
+    const columnStore = () => publicEntry ? sessionStorage : localStorage;
+    const defaultColumns = () => ({ids:presets.general[1].split(' '),widths:{}});
+    const validWidth = v => Number.isInteger(v) && v >= 64 && v <= 360;
+    function readColumns() {
+      if (summaryOnly) return defaultColumns();
+      try {
+        const raw = JSON.parse(columnStore().getItem(prefKey()));
+        if (Array.isArray(raw?.ids)) {
+          const ids = [...new Set(raw.ids.filter(k => definitions.has(k)))];
+          const widths = Object.fromEntries(Object.entries(raw.widths || {}).filter(([k,w]) =>
+            definitions.has(k) && validWidth(w)));
+          if (ids.length) return {ids,widths};
+        }
+      } catch { /* Storage is optional for isolated/private sessions. */ }
+      return defaultColumns();
+    }
+    let columns = readColumns(), draftColumns, dragColumn;
+    function saveColumns(next) {
+      columns = next;
+      try { if (!summaryOnly) columnStore().setItem(prefKey(),JSON.stringify(columns)); }
+      catch { notify('浏览器无法保存列设置，本页仍可使用。'); }
+    }
+    function columnList(s) {
+      const result = [], seen = new Set();
+      for (const id of columns.ids) {
+        const key = canonicalKey(id,s);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const ref = definitions.get(key), gate = key === canonicalKey('f',s) ? 'f' : key === canonicalKey('t',s) ? 't' : '';
+        result.push({...ref, id, key, gate, width:columns.widths[id] || ref.width});
+      }
+      return result;
+    }
+    const columnName = col => col.label + (col.gate ? '（判定）' : '') + (col.unit ? ' · ' + col.unit : '');
+    const batchText = r => importLabels.has(r.batchId) ? '待核 · ' + importLabels.get(r.batchId) : '—';
+    function columnValue(r, key, L) {
+      switch (key) {
+        case 'nc': return ncValue(r);
+        case 'batch': return batchText(r);
+        case 'prefix': return Number.isFinite(r.p) ? Number((100*r.p).toFixed(8)) : null;
+        case 'avgF': case 'p90F': return seconds(r[key]);
+        case 'marginF': case 'marginP': {
+          const k = key === 'marginF' ? 'f' : 't';
+          return Number.isFinite(r[k]) && L[k] > 0 ? Number((100*(1-r[k]/L[k])).toFixed(6)) : null;
+        }
+        case 'pc': case 'dc': if (r.deploy === 'PD混部') return '不适用';
+      }
+      return r[key] ?? null;
+    }
+    function columnTip(r,col) {
+      if (col.key === 'perTotal') return r.cardSource || '缺少可信的单卡值、总吞吐或冻结卡数';
+      if (col.key === 'joint') return '沿用原测试的请求级联合达标率，不按选型门限推算。';
+      if (col.key === 'cache') return '实测跨请求复用率，与公共前缀比例分开。';
+      if (col.key === 'batch') return '导入序号仅区分来源，实际批次待核。';
+      if (col.key.startsWith('margin')) return '按预留前门限计算，余量 = 1 − 实测值 ÷ 门限。';
+      if (col.key === 'sec') return '整批压测用时，历史 E2E 定义以原报告为准。';
+      return columnName(col) + ' · ' + r.runId;
+    }
+    function metricCell(r,col,c) {
+      const val = columnValue(r,col.key,c.L);
+      const text = val == null ? '—' : typeof val === 'string' ? val :
+        number(val, ['avgF','p90F','qps'].includes(col.key) ? 4 : 3);
+      const color = col.gate || col.key === 'out' ? riskColor(r,c.L,col.gate || 'out') : '';
+      return '<td class="num '+(col.key==='batch'?'batchSource ':'')+color+'" title="'+esc(columnTip(r,col))+'">'+esc(text)+'</td>';
+    }
+    const columnHead = col => '<th scope="col" data-col="'+col.id+'" draggable="true" class="'+
+      (col.id==='batch'?'batchSource ':'')+(col.gate?'gateColumn':'')+'" title="'+esc(columnName(col))+'">'+
+      (col.id==='g'?'G':col.label)+'<small>'+(col.gate?'判定 · ':'')+col.unit+'</small><span class="columnGrip" role="separator" aria-orientation="vertical" aria-valuemin="64" aria-valuemax="360" aria-valuenow="'+col.width+'" tabindex="0" aria-label="调整'+col.label+'列宽"></span></th>';
+    function paintColumnChoices() {
+      const {ids}=draftColumns;
+      const query=$('findMetric').value.trim().toLowerCase();
+      const groups=[...new Set(columnDefs.map(([group])=>group))];
+      $('columnChoices').innerHTML=groups.map(group=>{
+        const matches=[...definitions.values()].filter(c=>c.group===group && (c.label+c.unit+c.id+group).toLowerCase().includes(query));
+        return matches.length ? '<h3>'+group+'</h3><div class="columnGroup">'+matches.map(col=>
+          '<label><input type="checkbox" data-column-toggle="'+col.id+'" '+(ids.includes(col.id)?'checked':'')+'>'+col.label+'</label>').join('')+'</div>' : '';
+      }).join('') || '<p>没有匹配的指标。</p>';
+      $('columnOrder').innerHTML=ids.map((id,i)=>'<div draggable="true" data-move-col="'+id+'"><span>⠿ '+definitions.get(id).label+'</span>'+
+        btn('columnUp','↑','bare',id,'aria-label="上移'+definitions.get(id).label+'" '+(!i?'disabled':''))+
+        btn('columnDown','↓','bare',id,'aria-label="下移'+definitions.get(id).label+'" '+(i===ids.length-1?'disabled':''))+'</div>').join('');
+      $('columnCount').textContent='已选 '+ids.length+' 项';
+      $('drawerfoot').querySelector('[data-act=saveCols]').disabled=!ids.length;
+      for (const button of $('columnViews').querySelectorAll('button'))
+        button.setAttribute('aria-pressed',String(presets[button.dataset.id][1]===ids.join(' ')));
+    }
+    function columnSettings() {
+      draftColumns={ids:[...columns.ids],widths:{...columns.widths}};
+      openD('实测依据 · 列设置',
+        '<div id="columnViews" class="cluster">'+Object.entries(presets).map(([k,[label]])=>btn('columnPreset',label,'plain',k)).join('')+
+        '</div><p>并发、判定和操作固定显示。拖动已选项调整顺序，拖动表头边缘调整宽度。跟随判定的列自动切换，重复指标只显示一次。</p>'+
+        '<div class="columnLayout"><section><input type="search" id="findMetric" placeholder="搜索指标或单位" aria-label="搜索指标"><div id="columnChoices"></div></section>'+
+        '<section><b id="columnCount"></b><div id="columnOrder"></div></section></div>',
+        btn('resetCols','恢复默认','link')+btn('close','取消','plain')+btn('saveCols','应用列设置','primary'),true);
+      $('findMetric').addEventListener('input',paintColumnChoices);
+      $('columnChoices').addEventListener('change',e=>{
+        const id=e.target.dataset.columnToggle;
+        if (!definitions.has(id)) return;
+        if (e.target.checked) draftColumns.ids.push(id);
+        else draftColumns.ids=draftColumns.ids.filter(k=>k!==id);
+        paintColumnChoices();
+        $('columnChoices').querySelector('[data-column-toggle="'+id+'"]')?.focus({preventScroll:true});
+      });
+      paintColumnChoices();
+    }
+    function moveColumn(ids,id,to) {
+      const from=ids.indexOf(id);
+      if (from<0 || to<0 || to>=ids.length) return;
+      ids.splice(to,0,...ids.splice(from,1));
+    }
+    function showColumns() {
+      const x=root.querySelector('#evidence .levels')?.scrollLeft || 0;
+      st().chartTable=true;
+      refresh(false);
+      const el=root.querySelector('#evidence .levels');
+      if (el) el.scrollLeft=x;
+    }
+    function bindColumnEvents() {
+      const targetOf=e=>e.target.closest('[data-col],[data-move-col]');
+      root.addEventListener('dragstart',e=>{
+        const th=targetOf(e);
+        if (!th) return;
+        if (e.target.closest('.columnGrip')) {e.preventDefault();return;}
+        dragColumn=th.dataset.col || th.dataset.moveCol;
+        e.dataTransfer?.setData('text/plain',dragColumn);
+      });
+      root.addEventListener('dragover',e=>{ if (dragColumn && targetOf(e)) e.preventDefault(); });
+      root.addEventListener('dragend',()=>dragColumn=null);
+      root.addEventListener('drop',e=>{
+        const th=targetOf(e);
+        if (!dragColumn || !th) return;
+        e.preventDefault();
+        const editing=!!th.dataset.moveCol, ids=editing?draftColumns.ids:columns.ids;
+        moveColumn(ids,dragColumn,ids.indexOf(th.dataset.moveCol || th.dataset.col));
+        dragColumn=null;
+        if (editing) paintColumnChoices();
+        else { saveColumns(columns);showColumns(); }
+      });
+      function resize(e) {
+        if (!e.target.matches('.columnGrip')) return;
+        const th=targetOf(e), id=th.dataset.col, table=th.closest('table');
+        const initial=columnList(st()).find(c=>c.id===id).width, width=parseFloat(table.style.width);
+        const apply=value=>{
+          const w=Math.max(64,Math.min(360,Math.round(value)));
+          columns.widths[id]=w;
+          table.querySelector('col[data-width-id="'+id+'"]').style.width=w+'px';
+          table.style.width=(width+w-initial)+'px';
+          e.target.setAttribute('aria-valuenow',w);
+        };
+        if (e.type==='keydown') {
+          if (!['ArrowLeft','ArrowRight'].includes(e.key)) return;
+          e.preventDefault();apply(initial+(e.key==='ArrowLeft'?-8:8));saveColumns(columns);
+          return;
+        }
+        e.preventDefault();th.draggable=false;
+        const grip=e.target;
+        grip.setPointerCapture(e.pointerId);
+        grip.onpointermove=ev=>apply(initial+ev.clientX-e.clientX);
+        grip.onlostpointercapture=()=>{th.draggable=true;grip.onpointermove=null;saveColumns(columns);};
+      }
+      root.addEventListener('pointerdown',resize);
+      root.addEventListener('keydown',resize);
+    }
+    function exportVisibleColumns() {
+      if (!ctx || validate(st()) || summaryOnly) return;
+      const s=st(), g=activeGoal(s), list=columnList(s), ask=mode==='ask';
+      const rows=[['场景','性能目标','TTFT 口径','TTFT 门限 s','TPOT 口径','TPOT 门限 ms','最低输出 Token/s','时延余量 %',
+        '并发',...list.map(columnName),ask?'本次判定':'预留前',...(ask?[]:['预留后']),'长尾提示']];
+      const result=(r,L)=>ctx.check.issues.get(r) || status(r,L).reasons.join('、') || '通过';
+      for (const r of ctx.trend) rows.push([currentScene?.name,intentName(g),statText(s,g,'F'),s[g+'F'],statText(s,g,'P'),
+        s[g+'P'],s.min,ask?0:s.reserve,r.c,...list.map(col=>columnValue(r,col.key,ctx.L)),result(r,ctx.L),
+        ...(ask?[]:[result(r,ctx.chosen.safe)]),tailWarning(r,ctx.L)]);
+      downloadFile('实测依据_'+intentName(g)+'_'+limitFileTag(s)+'.csv',
+        rows.map(line=>line.map(exportValue).join(',')).join('\r\n'),'text/csv');
     }
     function pressureTable(s, c) {
-      const ask = s.mode === 'ask',
-        goal = ask ? s.goal : s.chartGoal,
-        a = c.chosen;
+      const ask = s.mode === 'ask', goal = activeGoal(s), a = c.chosen, list = columnList(s);
+      const width = (ask ? 254 : 334) + list.reduce((n,col)=>n+col.width,0);
       return (
-        '<div class="scroll levels"><table class="grid r5Levels"><thead><tr><th>并发</th><th>G</th>' +
-        (ask ? '' : '<th class="batchSource">测试批次</th>') +
-        th('输出吞吐', 'Token/s') +
-        th('TTFT', 'P90 · s') +
-        th('TPOT', 'P90 · ms') +
-        th('QPS', 'req/s') +
+        '<div class="scroll levels" tabindex="0" aria-label="实测档位表"><table class="grid r5Levels selectable'+(ask?'':' capacityLevels')+'" style="width:'+width+'px"><colgroup><col style="width:68px">'+
+        list.map(col=>'<col data-width-id="'+col.id+'" style="width:'+col.width+'px">').join('')+
+        '<col style="width:80px">'+(ask?'':'<col style="width:80px">')+'<col style="width:106px"></colgroup>'+
+        '<thead><tr><th>并发</th>'+list.map(columnHead).join('')+
         '<th>' +
         (ask ? '本次判定' : '<span title="按当前设置的时延门限判定">预留前</span>') +
         '</th>' +
@@ -1414,11 +1651,7 @@ const scenarioSelection = (() => {
                     : '') +
               '"><td>' +
               detailBtn(r, goal, r.c) +
-              '</td><td>' +
-              (r.g ?? '—') +
-              '</td>' +
-              (ask ? '' : batchCell(r)) +
-              ['out', 'f', 't', 'qps'].map((k) => dMetric(r, k, ask ? c.L : a.safe)).join('') +
+              '</td>' + list.map(col=>metricCell(r,col,c)).join('') +
               '<td>' +
               pointJudgment(r, c.L, c.check?.issues) +
               '</td>' +
@@ -1484,9 +1717,9 @@ const scenarioSelection = (() => {
         ' 并发 · ' +
         conditionString(s);
       const target =
-        'TTFT P90 ≤ ' +
+        metricLabel('f',s) + ' ≤ ' +
         s[s.goal + 'F'] +
-        ' s · TPOT P90 ≤ ' +
+        ' s · ' + metricLabel('t',s) + ' ≤ ' +
         s[s.goal + 'P'] +
         ' ms' +
         (s.min ? ' · 输出吞吐 ≥ ' + s.min + ' Token/s' : '');
@@ -1805,7 +2038,7 @@ const scenarioSelection = (() => {
     }
 
     function pointMetric(r, k) {
-      return k === 'f' ? seconds(r.f) : r[k];
+      return ['f','avgF','p90F'].includes(k) ? seconds(r[k]) : r[k];
     }
     function evalLimit(L, k) {
       return k === 'f' ? L.f / 1000 : k === 't' ? L.t : k === 'out' && L.out ? L.out : null;
@@ -1841,6 +2074,7 @@ const scenarioSelection = (() => {
         rows.some((x) => c.check.issues.has(x))
       )
         return pressureTable(s, c);
+      if (rows.some(r=>!Number.isFinite(pointMetric(r,k)))) return observationPlot(s,c,rows);
       const vals = rows.map((r) => pointMetric(r, k)),
         thresh = evalLimit(L, k),
         nums = thresh == null ? vals : vals.concat(thresh),
@@ -1954,7 +2188,7 @@ const scenarioSelection = (() => {
               : Math.abs(delta) < 1e-8
                 ? '触及门限'
                 : '余量 ' + number(delta / n, 4) + ' ' + u;
-        return `<div class="gauge"><div class="spread"><span>${k === 'f' ? 'TTFT' : 'TPOT'} P90　<b>${rawTime(f, k)} ${u}</b></span><span class="${delta < 0 ? 'red' : Math.abs(delta) < 1e-8 ? 'amber' : 'tealText'}">${suf}</span></div><div class="track"><i class="${delta < 0 ? 'hit' : delta === 0 ? 'edge' : ''}" style="width:${Math.max(0.2, Math.min(100, ratio * 100))}%"></i></div></div>`;
+        return `<div class="gauge"><div class="spread"><span>${metricLabel(k,s)}　<b>${rawTime(f, k)} ${u}</b></span><span class="${delta < 0 ? 'red' : Math.abs(delta) < 1e-8 ? 'amber' : 'tealText'}">${suf}</span></div><div class="track"><i class="${delta < 0 ? 'hit' : delta === 0 ? 'edge' : ''}" style="width:${Math.max(0.2, Math.min(100, ratio * 100))}%"></i></div></div>`;
       };
       let note = !ok
         ? status(f, L).reasons.join('、') + '。本条实测未通过当前条件。'
@@ -1975,6 +2209,10 @@ const scenarioSelection = (() => {
     function evidence(s, c) {
       const f = c.focus;
       if (!f) return '';
+      if (['avgF','avgP','p90F','p90P'].includes(s.metric)) {
+        if (s.metric === canonicalKey('f',s)) s.metric = 'f';
+        if (s.metric === canonicalKey('t',s)) s.metric = 't';
+      }
       const ask = s.mode === 'ask',
         listOnly =
           c.mixed ||
@@ -1989,6 +2227,7 @@ const scenarioSelection = (() => {
       return `<section id="evidence" class="panel evidence">${title(
         '实测依据',
         '<span class="mutedTxt">' + hdr + '</span>',
+        btn('columns','列设置','plain') + btn('exportCols','导出当前列','plain') +
         (ask
           ? ''
           : seg(
@@ -2011,15 +2250,17 @@ const scenarioSelection = (() => {
                 'small'
               ))
       )}
- <div class="split"><div class="plot">
+ <div class="split${listOnly || s.chartTable ? ' evidenceTable' : ''}"><div class="plot">
  ${
    listOnly || s.chartTable
      ? ''
      : `<div class="spread graphTop"><span class="axisText">${metrics[s.metric].join(' · ')}</span>${seg(
          'metric',
          [
-           ['t', 'TPOT P90'],
-           ['f', 'TTFT P90'],
+           ['t', metricLabel('t',s) + ' · 判定'],
+           ['f', metricLabel('f',s) + ' · 判定'],
+           ...['avgF','avgP','p90F','p90P'].filter(k => k.startsWith('avg') !==
+             (s[activeGoal(s) + k.slice(-1) + 'Stat'] === 'avg')).map(k => [k,metrics[k][0]]),
            ['out', '输出吞吐'],
            ['qps', 'QPS'],
          ],
@@ -2088,7 +2329,7 @@ const scenarioSelection = (() => {
         ) +
           kv([
             ['基线范围', fixed.length + ' 条记录 · ' + configs.length + ' 套配置'],
-            ['待核记录', facts.issues.size + ' 条'],
+            ['待核记录（低时延 / 高吞吐）', view(book.policy,'fast').issues.size + ' / ' + view(book.policy,'bulk').issues.size + ' 条'],
             ['模型', values('model').join(' / ')],
             ['测试路径', values('path').join(' / ')],
             ['设备', values('dev').join(' / ')],
@@ -2126,7 +2367,7 @@ const scenarioSelection = (() => {
               kv([
                 [
                   '低时延',
-                  '两项时延中较小的相对余量越高越好，再看总卡数少、输出吞吐高。余量 = 1 − max(首字 P90 / 首字上限，逐字 P90 / 逐字上限)。',
+                  '两项时延中较小的相对余量越高越好，再看总卡数少、输出吞吐高。余量 = 1 − max(所选首字时延 / 首字上限，所选逐字时延 / 逐字上限)。',
                 ],
                 ['高吞吐', '输出 Token/s 越高越好，相同则选卡数较少的。E2E 吞吐另列。'],
                 ['自定义优先级', '少用卡或单卡输出优先时，在同一拐点风险等级内先比较该项，再按所选性能目标判断。'],
@@ -2135,7 +2376,7 @@ const scenarioSelection = (() => {
               sampleHelp() +
               kRuleHelp() +
               '<h3>按资源查承载</h3><p>点击三级场景名称，在「承载核对」中查看低时延、高吞吐的实测结果和建议。点击对应行切换选档依据，点击「核对档位」查看各档实测。</p><p>先固定配置、负载、N/C 和请求速率。G 可选，变化时只计算实测达标档与趋势参考值。预留前后分别检查时延。低档未过而高档通过，暂停承载建议并提示复测。仅因最低输出不足的低档不触发时延复测。已核对同批次后，低时延取通过的最高实测并发，高吞吐取输出最高的通过点。</p><p>同一配置、负载、N/C 和请求速率下，不同导入批次的实测记录可以逐档判定，取预留前通过的最高实测并发。跨批次时不计算拐点、自动建议或在线人数。</p><h3>' + manualLabel + '并发</h3><p>在「实测依据」点击「设为建议并发」，当前场景和性能目标将采用该档实测。上方 G 筛选不随操作改变。超限档须再次确认，指定后仍保留当前超限提示。点击「恢复自动推荐」后重新按现有规则计算，没有自动推荐值时显示「—」。点击「更新本行」保存当前工况下低时延和高吞吐的选择，点击「取消」则放弃本次修改。</p>' +
-              '<h3>使用边界</h3><p>分项 P90 通过不证明请求级联合达标。每名活跃用户仅一个在途请求时，人数乘同时请求占比向上取整为目标并发，反算向下取整。按资源查承载时，可在设置中启用「在线人数参考估算」，使用建议并发换算。仅供趋势参考的结果保留原提示，缺少建议并发时人数留空。场景描述只供检索。本机设置保存在当前浏览器，共享入口仅保存在当前标签页。CSV 仅供授权范围使用。</p>',
+              '<h3>使用边界</h3><p>两项时延分别达标，仍需核验请求级联合达标率。每名活跃用户仅一个在途请求时，人数乘同时请求占比向上取整为目标并发，反算向下取整。按资源查承载时，可在设置中启用「在线人数参考估算」，使用建议并发换算。仅供趋势参考的结果保留原提示，缺少建议并发时人数留空。场景描述只供检索。本机设置保存在当前浏览器，共享入口仅保存在当前标签页。CSV 仅供授权范围使用。</p>',
         btn('source', '数据来源', 'plain') + btn('close', '知道了', 'primary')
       );
     }
@@ -2144,10 +2385,12 @@ const scenarioSelection = (() => {
       const s = st(),
         goal = g || (mode === 'ask' ? s.goal : s.chartGoal),
         L = limits(s, goal);
+      const evidenceView = view(s, goal);
+      r = evidenceView.all[r.row - 1];
       let t = !ctx
         ? intro('仅查看原记录。', '当前门限输入无效。', 'warn')
-        : facts.issues.has(r)
-          ? intro('证据待核', facts.issues.get(r), 'warn')
+        : evidenceView.issues.has(r)
+          ? intro('证据待核', evidenceView.issues.get(r), 'warn')
           : intro(
               intentName(goal) + ' · ' + (meet(r, L) ? '该点通过当前指标门限' : status(r, L).reasons.join('、')),
               '仅核对该点指标，配置与负载匹配以场景建议表为准。',
@@ -2179,7 +2422,7 @@ const scenarioSelection = (() => {
               suffix = ' ' + metrics[k][1];
             return (
               '<tr><td>' +
-              metrics[k][0] +
+              (['f','t'].includes(k) ? metricLabel(k,s,goal) : metrics[k][0]) +
               '</td><td class="num ' +
               (ctx ? riskColor(r, L, k) : '') +
               '">' +
@@ -2193,6 +2436,9 @@ const scenarioSelection = (() => {
         '</tbody></table></div>';
       t += kv([
         ['TTFT / TPOT 均值', number(seconds(r.avgF), 5) + ' s / ' + number(r.avgP, 5) + ' ms'],
+        ['单卡 E2E 吞吐', r.perTotal == null ? '—' : number(r.perTotal, 5)+' Token/s/卡 · '+r.cardSource],
+        ['TTFT / TPOT P90', number(seconds(r.p90F), 5) + ' s / ' + number(r.p90P, 5) + ' ms'],
+        ...(tailWarning(r,L) ? [['长尾提示',tailWarning(r,L)]] : []),
         ['当前时延余量', mode === 'supply' && s.reserve ? s.reserve + '% · 另用于建议档筛选' : '未额外预留'],
       ]);
       t +=
@@ -2239,7 +2485,7 @@ const scenarioSelection = (() => {
               ? ctx.items.filter((r) => r.c === ctx.target)
               : id === 'current' && ctx
                 ? ctx.items
-                : fixed,
+                : view(st(), activeGoal(st())).all,
           page: 0,
           kw: '',
           filtered: id === 'current' || id === 'same',
@@ -2284,8 +2530,8 @@ const scenarioSelection = (() => {
       const data = filtered.slice(b.page * 10, b.page * 10 + 10);
       $('matches').innerHTML =
         `<div class="spread browseinfo"><span>${b.same ? '同负载、同并发' : b.filtered ? '同负载各采样组' : '全部基线'} · ${filtered.length} 条</span><div class="cluster">${btn('page', '上一页', 'plain', -1, b.page ? '' : 'disabled')}${b.page + 1} / ${Math.max(1, Math.ceil(filtered.length / 10))}${btn('page', '下一页', 'plain', 1, (b.page + 1) * 10 >= filtered.length ? 'disabled' : '')}</div></div>
- <div class="scroll"><table class="grid registry"><thead><tr><th>行号</th><th>模型与配置</th><th>输入 / 输出 · 前缀</th><th>并发</th><th>N/C · R · G</th><th>输出吞吐<small>Token/s</small></th><th>TTFT / TPOT<small>P90 · s / ms</small></th><th>原记录</th></tr></thead><tbody>
- ${data.map((r) => `<tr><td>${r.row}</td><td><b>${esc(r.model)}</b><small>${esc(r.path + ' ' + r.ver + ' · ' + r.cards + ' 卡 ' + topo(r))}</small></td><td>${token(r.i)} / ${token(r.o)} · ${percent(r.p)}<small>${esc(fileId(r))}</small></td><td>${r.c ?? '—'}</td><td>${ncValue(r)} · ${r.rate ?? '—'} · ${r.g ?? '—'}</td><td>${fixedN(r.out)}</td><td>${r.f == null ? tag('缺 P90', 'sand') : rawTime(r, 'f') + ' / ' + rawTime(r, 't')}</td><td>${link('listed', '详情', r.row)}</td></tr>`).join('')}</tbody></table></div>${data.length ? '' : '<div class="nothing">未找到对应实测记录。</div>'}`;
+ <div class="scroll"><table class="grid registry"><thead><tr><th>行号</th><th>模型与配置</th><th>输入 / 输出 · 前缀</th><th>并发</th><th>N/C · R · G</th><th>输出吞吐<small>Token/s</small></th><th>TTFT / TPOT<small>${statText(st(),activeGoal(st()),'F')} / ${statText(st(),activeGoal(st()),'P')} · s / ms</small></th><th>原记录</th></tr></thead><tbody>
+ ${data.map((r) => `<tr><td>${r.row}</td><td><b>${esc(r.model)}</b><small>${esc(r.path + ' ' + r.ver + ' · ' + r.cards + ' 卡 ' + topo(r))}</small></td><td>${token(r.i)} / ${token(r.o)} · ${percent(r.p)}<small>${esc(fileId(r))}</small></td><td>${r.c ?? '—'}</td><td>${ncValue(r)} · ${r.rate ?? '—'} · ${r.g ?? '—'}</td><td>${fixedN(r.out)}</td><td>${['f','t'].map(k => Number.isFinite(r[k]) && r[k] >= 0 ? rawTime(r,k) : tag('缺 '+metricLabel(k),'sand')).join(' / ')}</td><td>${link('listed', '详情', r.row)}</td></tr>`).join('')}</tbody></table></div>${data.length ? '' : '<div class="nothing">未找到对应实测记录。</div>'}`;
     }
     function comparison() {
       const s = st(),
@@ -2326,7 +2572,7 @@ const scenarioSelection = (() => {
         '<div class="scroll"><table class="grid comparisons"><thead>' +
         line('对比项', (a) => '<b>' + a.n + '</b>') +
         '</thead><tbody>' +
-        line('TTFT / TPOT 门限', (a) => number(a.L.f / 1000, 4) + ' s / ' + number(a.L.t, 4) + ' ms') +
+        line('TTFT / TPOT 门限', (a) => gateName(a.L)) +
         line('筛选说明', (a) => a.state) +
         prop('模型', (r) => esc(r.model)) +
         prop('路径 / 版本 / 精度', (r) => esc(oneLine(r))) +
@@ -2350,7 +2596,7 @@ const scenarioSelection = (() => {
         ['out', 'f', 't', 'per', 'total', 'qps']
           .map((k) =>
             prop(
-              metrics[k].join(' · '),
+              k === 'f' ? 'TTFT · s' : k === 't' ? 'TPOT · ms' : metrics[k].join(' · '),
               (r, a) => '<b class="' + riskColor(r, a.L, k) + '">' + number(pointMetric(r, k), 4) + '</b>'
             )
           )
@@ -2365,6 +2611,8 @@ const scenarioSelection = (() => {
           (ask ? '备选 1 相对首选' : '高吞吐相对低时延') + '的实测变化',
           ['out', 'f', 't']
             .map((k) => {
+              if (a[k+'Stat'] !== b[k+'Stat']) return (k==='f'?'TTFT':'TPOT') + ' 口径不同，跳过比较';
+              if (!a[k]) return metrics[k][0] + ' 起点为零';
               let delta = (100 * (b[k] - a[k])) / a[k];
               return metrics[k][0] + ' ' + (delta > 0 ? '+' : '') + number(delta, 2) + '%';
             })
@@ -2480,7 +2728,7 @@ const scenarioSelection = (() => {
           ],
           ...goals.map((g) => [
             intentName(g),
-            'TTFT P90 ≤ ' + s[g + 'F'] + ' s · TPOT P90 ≤ ' + s[g + 'P'] + ' ms',
+            '' + metricLabel('f',s,g) + ' ≤ ' + s[g + 'F'] + ' s · ' + metricLabel('t',s,g) + ' ≤ ' + s[g + 'P'] + ' ms',
           ]),
           ['最低输出', s.min ? number(s.min) + ' Token/s' : '不限'],
         ]) +
@@ -2511,6 +2759,7 @@ const scenarioSelection = (() => {
         c = ctx,
         ask = mode === 'ask';
       if (!c || validate(s)) return;
+      const suffix = k => columnStat(s,ask ? [s.goal] : ['fast','bulk'],k);
       const records =
         ask && !c.exact.length
           ? [[null, s.goal, '暂无建议', null, null, diagnosis(s, c)]]
@@ -2548,8 +2797,8 @@ const scenarioSelection = (() => {
         '设计输入 Token',
         '设计输出 Token',
         '公共前缀比例',
-        'TTFT P90 门限 s',
-        'TPOT P90 门限 ms',
+        'TTFT ' + suffix('F') + ' 门限 s',
+        'TPOT ' + suffix('P') + ' 门限 ms',
         '时延余量',
         '最低输出 Token/s',
         '目标并发',
@@ -2573,8 +2822,8 @@ const scenarioSelection = (() => {
         '实测请求数',
         '实测并发',
         '输出吞吐 Token/s',
-        'TTFT P90 s',
-        'TPOT P90 ms',
+        'TTFT ' + suffix('F') + ' s',
+        'TPOT ' + suffix('P') + ' ms',
         'QPS',
         '单卡输出 Token/s',
         'E2E 吞吐 Token/s',
@@ -2592,7 +2841,8 @@ const scenarioSelection = (() => {
         '排序规则',
         '最小相对余量 %',
       ];
-      cols.push(...auditCols, ...kHeaders);
+      cols.push(...auditCols, ...kHeaders, 'TTFT 统计口径','TPOT 统计口径','TTFT 平均 s','TPOT 平均 ms',
+                'TTFT 原始 P90 s','TPOT 原始 P90 ms','单卡 E2E 吞吐 Token/s/卡','长尾提示','单卡 E2E 来源');
       const rows = records.map(([r, g, op, choice, high, note]) => {
         const e = r || (ask ? {} : configs[s.conf]) || {},
           share = ask ? s.byUsers : s.estimate;
@@ -2661,7 +2911,7 @@ const scenarioSelection = (() => {
           r
             ? ask
               ? judgment(r, c)
-              : c.check.issues.get(r) || status(r, limits(s, g)).reasons.join('、') || '通过'
+              : view(s, g).issues.get(r) || status(r, limits(s, g)).reasons.join('、') || '通过'
             : '',
           ask ? c.list.length + c.rejected.length : '',
           ask ? c.reps.length : '',
@@ -2669,6 +2919,8 @@ const scenarioSelection = (() => {
           ask && r ? pctMargin(r, c.L) : null,
           ...auditValues(s, c, r, g, op),
           ...kValues(s, c, r, g),
+          statText(s,g,'F'),statText(s,g,'P'),seconds(r?.avgF),r?.avgP,seconds(r?.p90F),r?.p90P,
+          r?.perTotal,tailWarning(r,limits(s,g)),r?.cardSource,
         ];
       });
       const enc = exportValue;
@@ -2760,9 +3012,14 @@ const scenarioSelection = (() => {
     const findScene = (id) => scenes.find((x) => x.id === id);
     const fullName = (d) => [d.A, d.B, d.name].join(' / ');
     const limitKeys = ['fastF', 'fastP', 'bulkF', 'bulkP'];
-    const limitsOf = (p) => Object.fromEntries(limitKeys.map((k) => [k, p[k]]));
-    const activeLimits = () => published?.limits || limitsOf(base('ask'));
-    const trialLimits = (policy) => limitKeys.some((k) => policy[k] !== published.limits[k]);
+    const statKeys = limitKeys.map(k => k + 'Stat');
+    const allLimits = [...limitKeys, ...statKeys];
+    const limitsOf = p => Object.fromEntries([
+      ...limitKeys.map(k => [k, p[k]]), ...statKeys.map(k => [k, p[k] ?? 'p90']),
+    ]);
+    const sameLimits = (p, q) => allLimits.every(k => (p[k] ?? 'p90') === (q[k] ?? 'p90'));
+    const activeLimits = () => limitsOf(published?.limits || base('ask'));
+    const trialLimits = (policy) => !sameLimits(policy, published.limits);
     function limitFileTag(policy) {
       if (!published) return '离线试算';
       const version = published.revision ? 'v' + published.revision + '-' + published.versionId : 'v0-系统默认';
@@ -2904,8 +3161,8 @@ const scenarioSelection = (() => {
           aria-pressed="${n === q.c.target}">${n}</button>`).join('')}</div>
         <h3>同并发看配置 · ${q.c.reps.length} 款</h3>
         <div class="quickScroll"><table><thead><tr><th>模型 / 版本</th><th>卡型 / PD</th><th>G</th><th>N/C</th>
-        <th>输出吞吐<small>Token/s</small></th><th>TTFT<small>P90 · s</small></th>
-        <th>TPOT<small>P90 · ms</small></th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+        <th>输出吞吐<small>Token/s</small></th><th>TTFT<small>${statText(q.s,q.goal,"F")} · s</small></th>
+        <th>TPOT<small>${statText(q.s,q.goal,"P")} · ms</small></th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`);
     }
     function quickAction(e) {
       const el = e.target.closest('[data-quick]');
@@ -3101,7 +3358,7 @@ const scenarioSelection = (() => {
         },
         book.adjustments[d.id] || {}
       );
-      applyKeys(s, p, ['fastF', 'fastP', 'bulkF', 'bulkP', 'min', ...Object.keys(kneeDefaults())]);
+      applyKeys(s, p, [...allLimits, 'min', ...Object.keys(kneeDefaults())]);
       if (method === 'ask') applyKeys(s, p, ['model', 'ver', 'path', 'pd', 'budget', 'ranking']);
       else applyKeys(s, p, ['conf', 'reserve', 'estimate', 'share']);
       const key = rowKey(d, goal);
@@ -3272,7 +3529,10 @@ const scenarioSelection = (() => {
           btn('addScene', ico('plus', 17) + '新增业务场景', 'primary'));
       drawBoard();
     }
-    const capLimit = (p, g) => `${p[g + 'F']} s / ${p[g + 'P']} ms`;
+    const capLimit = (p,g) => {
+      const f = statText(p,g,'F'), t = statText(p,g,'P');
+      return f + ' ' + p[g+'F'] + ' s / ' + (t === f ? '' : t+' ') + p[g+'P'] + ' ms';
+    };
     const limitsText = (p) => `低时延 ${capLimit(p, 'fast')}　高吞吐 ${capLimit(p, 'bulk')}`;
     function controls() {
       const p = book.policy,
@@ -3289,7 +3549,7 @@ const scenarioSelection = (() => {
       const duty =
         tier === 'both'
           ? limitsText(p)
-          : 'TTFT ≤ ' + p[tier + 'F'] + ' s　TPOT ≤ ' + p[tier + 'P'] + ' ms';
+          : metricLabel('f',p,tier) + ' ≤ ' + p[tier + 'F'] + ' s　' + metricLabel('t',p,tier) + ' ≤ ' + p[tier + 'P'] + ' ms';
       const summary = ask
         ? [p.model, p.path, p.ver, p.budget === '*' ? '*' : '≤ ' + p.budget + ' 卡', p.pd]
             .concat(p.min ? ['输出 ≥ ' + p.min] : [])
@@ -3371,7 +3631,7 @@ const scenarioSelection = (() => {
       const cell = (a, b = '') => '<th scope="col">' + a + (b ? '<small>' + b + '</small>' : '') + '</th>';
       return `<colgroup><col class="a1"><col class="a2"><col class="a3"><col class="descCol"><col class="loadcol"><col class="contextCol">${two ? '<col class="gcol">' : ''}${ask ? '' : '<col class="peakcol">'}<col class="ncol"><col class="outcol"><col class="fcol"><col class="tcol"><col class="modelcol"><col class="cardcol"><col class="lastcol"></colgroup>
  <thead><tr class="h1"><th colspan="4" scope="colgroup">业务场景</th><th colspan="${3 + Number(two) + Number(!ask)}" scope="colgroup">${ask ? '客户需求' : '业务负载与承载'}</th><th colspan="3" scope="colgroup">测试数据</th><th colspan="2" scope="colgroup" title="${ask ? '当前门限下的首选配置' : '标注已选的行只显示指定资源，尚无建议并发'}">建议配置</th><th rowspan="2" class="action" scope="col">初筛结果</th></tr>
- <tr class="h2">${cell('一级场景') + cell('二级场景') + cell('三级场景') + cell(summaryOnly ? '场景描述' : '场景描述 ' + ico('pen', 12)) + cell('输入 / 输出', '公共前缀') + cell('可复用上下文', '前缀数量 G') + (two ? cell('模式') : '') + (ask ? '' : '<th scope="col" title="预留余量前，满足本次门限的最高实测并发">最高实测<small>达标并发</small></th>') + cell(ask ? '目标并发' : '建议并发', !ask && book.policy.estimate ? '参考在线人数' : '') + cell('输出吞吐', 'Token/s') + cell('TTFT', 'P90 · s') + cell('TPOT', 'P90 · ms') + cell('模型 / 版本') + cell('卡型 / PD')}</tr></thead>`;
+ <tr class="h2">${cell('一级场景') + cell('二级场景') + cell('三级场景') + cell(summaryOnly ? '场景描述' : '场景描述 ' + ico('pen', 12)) + cell('输入 / 输出', '公共前缀') + cell('可复用上下文', '前缀数量 G') + (two ? cell('模式') : '') + (ask ? '' : '<th scope="col" title="预留余量前，满足本次门限的最高实测并发">最高实测<small>达标并发</small></th>') + cell(ask ? '目标并发' : '建议并发', !ask && book.policy.estimate ? '参考在线人数' : '') + cell('输出吞吐', 'Token/s') + cell('TTFT', columnStat(book.policy,bookGoals(),'F') + ' · s') + cell('TPOT', columnStat(book.policy,bookGoals(),'P') + ' · ms') + cell('模型 / 版本') + cell('卡型 / PD')}</tr></thead>`;
     }
     const tagsOf = (d) =>
       d.custom
@@ -3495,7 +3755,9 @@ const scenarioSelection = (() => {
         }
       }
       if (note && !c.chosen?.manual && !result.some((v) => v.includes(note))) result.push(note);
-      rows.push(contextNames.get(s.contextMode), measured?.g ?? '—', result.join(' · '));
+      rows.push(contextNames.get(s.contextMode), measured?.g ?? '—',
+        statText(s,goal,'F'),statText(s,goal,'P'),s[goal+'F'],s[goal+'P'],
+        [...result,tailWarning(measured,c.L)].filter(Boolean).join(' · '));
       return { shown, sub, load, prefix, model, device, numbers, measured, suggestion, candidate, evidence, rows, highest, note };
     }
     function matrixRow(q, span) {
@@ -3517,7 +3779,7 @@ const scenarioSelection = (() => {
       const test = ['out', 'f', 't']
         .map(
           (key, i) =>
-            `<td class="meas ${v.measured ? riskColor(v.measured, c.L, key) : 'r8empty'}"${detailTitle(v.evidence)}>${v.numbers[i]}${observed && i === 0 ? '<small>' + v.measured.c + ' 并发</small>' : ''}</td>`
+            `<td class="meas ${v.measured ? riskColor(v.measured, c.L, key) : 'r8empty'}"${detailTitle(v.evidence)}>${v.numbers[i]}${i && two && columnStat(s,bookGoals(),i===1?'F':'P')==='按行口径' ? '<small>'+statText(s,goal,i===1?'F':'P')+'</small>' : ''}${observed && i === 0 ? '<small>' + v.measured.c + ' 并发</small>' : ''}</td>`
         )
         .join('');
       const descr = v.candidate
@@ -3560,6 +3822,7 @@ const scenarioSelection = (() => {
         summaryOnly || (!ask && publicEntry) ? '<span class="openCase">' + result + '</span>' :
           btn('scene', result + ico('arrow', 13), 'openCase', d.id, 'data-goal="' + goal + '" aria-label="' +
             rowLabel(q) + ' ' + reason + (ask ? ' 查看方案对照' : ' 查看承载核对') + '" title="' + esc(step) + '"');
+      const tail = tailWarning(v.measured,c.L);
       return (
         fixed + contextCell(q, v) +
         (two ? '<td class="glabel">' + tag(intentName(goal), goal === 'fast' ? 'teal' : 'blue') + '</td>' : '') +
@@ -3568,7 +3831,7 @@ const scenarioSelection = (() => {
         test +
         config('bmodel', v.model) +
         config('bcard', v.device) +
-        `<td class="baction${!ask && publicEntry ? ' staticResult' : ''}">${action}</td>`
+        `<td class="baction${!ask && publicEntry ? ' staticResult' : ''}">${action}${tail ? '<small class="tailRisk">'+esc(tail)+'</small>' : ''}</td>`
       );
     }
 
@@ -3778,7 +4041,7 @@ const scenarioSelection = (() => {
           return;
         }
       }
-      if (limitKeys.every((k) => next[k] === published.limits[k])) {
+      if (sameLimits(next, published.limits)) {
         $('limitError').textContent = '与当前公网门限一致，无需重复发布。';
         $('limitError').scrollIntoView({ block: 'nearest' });
         return;
@@ -3795,7 +4058,7 @@ const scenarioSelection = (() => {
         <table class="limitCompare"><thead><tr><th>性能目标</th><th>当前公网</th><th>本次生效</th></tr></thead><tbody>
         ${['fast', 'bulk'].map(g => `<tr><th>${intentName(g)}</th><td>${capLimit(published.limits, g)}</td>
           <td>${capLimit(next, g)}</td></tr>`).join('')}</tbody></table>
-        <p>每组依次为 TTFT P90 和 TPOT P90。仅更新这四项门限，其他未应用的设置不会保存。已有测试结果和基线保持不变。</p>
+        <p>每组依次为 TTFT 和 TPOT。仅更新四项门限及各自的统计口径，其他未应用的设置不会保存。已有测试结果和基线保持不变。</p>
         <div id="limitFailure" role="alert" class="red"></div>`;
       $('drawerfoot').innerHTML = btn('cancelLimits', '返回设置', 'plain') +
         btn('commitLimits', rollback ? '确认回退' : '确认发布', 'primary');
@@ -3812,7 +4075,7 @@ const scenarioSelection = (() => {
         return;
       }
       pendingLimits = null;
-      Object.assign(book.policy, published.limits);
+      Object.assign(book.policy, activeLimits());
       closeD();
       drawBoard();
       notify('已发布公网门限 v' + published.revision + '，公网用户刷新后生效。');
@@ -3823,8 +4086,13 @@ const scenarioSelection = (() => {
         ask = boardAsk();
       const lim = (k, l, u) => field(l, input('z' + k, l, p[k], u, 'min="0"'));
       const menu = (k, l, values) => field(l, select('z' + k, l, values, p[k]));
-      const dual = (g, kind) =>
-        `<div class="gtrow">${tag(intentName(g), kind)}${lim(g + 'F', '首字 TTFT P90 ≤', 's')}${lim(g + 'P', '逐字 TPOT P90 ≤', 'ms')}</div>`;
+      const target = (g,k,label,u) => {
+        const name=g+k, choices=[['p90','P90'],['avg','平均']];
+        return field('<span class="statLabel">'+label+' '+select('z'+name+'Stat', intentName(g)+label+'统计口径',
+          choices,p[name+'Stat'],'latencyStat')+' ≤</span>', input('z'+name,intentName(g)+label+'上限',p[name],u,'min="0"'));
+      };
+      const dual = (g, kind) => '<div class="gtrow">'+tag(intentName(g),kind)+
+        target(g,'F','首字 TTFT','s')+target(g,'P','逐字 TPOT','ms')+'</div>';
       const m = (k, l, a) => menu(k, l, [['*', '不限']].concat(a));
       const scopes = ask
         ? m('model', '模型', values('model')) +
@@ -3858,9 +4126,9 @@ const scenarioSelection = (() => {
       openD(
         '全表设置',
         `<div id="limitReview" hidden></div><div id="limitFields">${limitPanel()}
- <p>${canPublishLimits ? '“应用到全表”仅供本地试算。“发布到公网”只更新两档时延门限。' :
+ <p>${canPublishLimits ? '“应用到全表”仅供本地试算。“发布到公网”只更新两档时延门限及其统计口径。' :
           '性能目标和拐点规则对两种推荐方式同时生效。负载和并发可逐行调整。'}</p>
- <h3>性能目标</h3><div id="limitError" role="alert" class="red"></div>
+ <div class="spread"><h3>性能目标</h3><div class="cluster">${link('allStats','全部 P90','p90')}${link('allStats','全部平均','avg')}</div></div><div id="limitError" role="alert" class="red"></div>
  ${dual('fast', 'teal')}${dual('bulk', 'blue')}<div class="gtrow alone">${lim('min', '最低输出吞吐，填 0 表示不限', 'Token/s')}</div>
  ${kSettings(p)}
  <h3>${ask ? '候选配置范围' : '已部署资源'}</h3><div class="setgrid">${scopes}</div>
@@ -3903,12 +4171,12 @@ const scenarioSelection = (() => {
       return fields.concat([
         boardAsk() ? '目标并发' : '建议并发',
         '输出吞吐（Token/s）',
-        'TTFT P90（s）',
-        'TPOT P90（ms）',
+        'TTFT ' + columnStat(book.policy,bookGoals(),'F') + '（s）',
+        'TPOT ' + columnStat(book.policy,bookGoals(),'P') + '（ms）',
         '模型 / 版本',
         '卡型 / PD',
         ...(boardAsk() ? [] : ['最高实测达标并发', '指标对应并发']),
-        '可复用上下文', '实测前缀数量 G', '初筛结果',
+        '可复用上下文', '实测前缀数量 G', 'TTFT 统计口径','TPOT 统计口径','TTFT 门限 s','TPOT 门限 ms','初筛结果',
       ]);
     }
     function exportBook() {
@@ -3973,9 +4241,36 @@ const scenarioSelection = (() => {
         case 'applySettings':
           applySettings();
           return;
+        case 'columns': columnSettings(); return;
+        case 'exportCols': exportVisibleColumns(); return;
+        case 'saveCols':
+          saveColumns(draftColumns);
+          closeD();
+          showColumns();
+          return;
+        case 'columnPreset':
+          if (Object.hasOwn(presets,v)) draftColumns.ids=presets[v][1].split(' ');
+          paintColumnChoices();
+          return;
+        case 'columnUp':
+        case 'columnDown':
+          moveColumn(draftColumns.ids,v,draftColumns.ids.indexOf(v)+(a==='columnUp'?-1:1));
+          paintColumnChoices();
+          return;
+        case 'resetCols':
+          draftColumns=defaultColumns();
+          $('findMetric').value='';
+          paintColumnChoices();
+          return;
+        case 'allStats':
+          if (!['p90','avg'].includes(v)) return;
+          for (const key of statKeys) $('z' + key).value = v;
+          kSync(true);
+          return;
         case 'fillLimits':
-          for (const key of limitKeys) $('z' + key).value = published.limits[key];
+          for (const key of allLimits) $('z' + key).value = activeLimits()[key];
           $('limitError').textContent = '';
+          kSync(true);
           return;
         case 'reviewLimits':
           reviewLimits();
@@ -4244,7 +4539,7 @@ const scenarioSelection = (() => {
         goals +
         '<span>' +
         (ask
-          ? 'TTFT P90 ≤ ' + s[s.goal + 'F'] + ' s　TPOT P90 ≤ ' + s[s.goal + 'P'] + ' ms'
+          ? metricLabel('f',s) + ' ≤ ' + s[s.goal + 'F'] + ' s　' + metricLabel('t',s) + ' ≤ ' + s[s.goal + 'P'] + ' ms'
           : '低时延 ' + capLimit(s, 'fast') + '　高吞吐 ' + capLimit(s, 'bulk')) +
         (s.min ? '　最低输出 ' + s.min + ' Token/s' : '') +
         '</span></div>';
@@ -4508,7 +4803,7 @@ const scenarioSelection = (() => {
       if (published && ((publicEntry && published.revision > 0) ||
           (state.limitRevision ?? 0) !== published.revision ||
           (state.limitVersionId ?? 'default') !== published.versionId)) {
-        Object.assign(book.policy, published.limits);
+        Object.assign(book.policy, activeLimits());
       }
       delete book.policy.configKey;
       book.method = state.method;
@@ -4568,6 +4863,7 @@ const scenarioSelection = (() => {
       )
         return false;
       const x = state.policy;
+      if (statKeys.some(k => k in x) && !statKeys.every(k => ['avg','p90'].includes(x[k]))) return false;
       if (kneeValidate(x)) return false;
       const conf = configs.findIndex((r) => setup(r) === x.configKey);
       if (
@@ -4984,10 +5280,7 @@ const scenarioSelection = (() => {
         'pd',
         'budget',
         'ranking',
-        'fastF',
-        'fastP',
-        'bulkF',
-        'bulkP',
+        ...allLimits,
         'min',
         ...Object.keys(kneeDefaults()),
       ]);
@@ -5031,9 +5324,9 @@ const scenarioSelection = (() => {
         .join(' · ');
       const gates =
         (kneeOn(s) ? kneeMode(s) + '　' : '') +
-        'TTFT P90 ≤ ' +
+        metricLabel('f',s,goal) + ' ≤ ' +
         number(s[goal + 'F'], 4) +
-        ' s　TPOT P90 ≤ ' +
+        ' s　' + metricLabel('t',s,goal) + ' ≤ ' +
         number(s[goal + 'P'], 4) +
         ' ms' +
         (s.min ? '　输出 ≥ ' + s.min + ' Token/s' : '');
@@ -5171,7 +5464,7 @@ const scenarioSelection = (() => {
   <div class="kHdr"><h3 id="kt6">拐点候选规则 <small>可选</small></h3><span id="kState" aria-live="polite"></span></div>
   <div class="kBox">
    ${rule('gainOn', 'kGain', '并发增长收益率低于', '并发增长收益率低于 (%)', 100)}
-   ${rule('delayOn', 'kDelay', 'TTFT P90 增幅超过', 'TTFT P90 增幅超过 (%)', 1000)}
+   ${rule('delayOn', 'kDelay', 'TTFT 增幅超过（跟随各档口径）', 'TTFT 增幅超过 (%)', 1000)}
    <div class="kPolicy" id="kPolicy">
     <div class="kChoose"><b>推荐策略</b><div id="kSelector" data-mode="${p.kMode}"></div></div>
     <div class="kText" id="kExplain"></div>
@@ -5246,7 +5539,7 @@ const scenarioSelection = (() => {
         tryEl.textContent = '当前筛选下没有可试算的场景。';
         return;
       }
-      const trial = { ...current.s, ...k },
+      const trial = { ...current.s, ...limitsOf(boardPolicyDraft()), ...k },
         data = automaticResult(trial);
       const scan = boardAsk() ? kScanFor(trial, data, data.focus, trial.goal) : data.chosen?.scan;
       tryEl.textContent =
@@ -5331,9 +5624,9 @@ const scenarioSelection = (() => {
       if (!h) return failReason(a.scan?.rows || [], a.L) + '。';
       const f =
         n && n.f > a.L.f
-          ? 'TTFT P90 ' + number(seconds(n.f), 5) + ' s 超过 ' + number(seconds(a.L.f), 5) + ' s'
+          ? 'TTFT ' + a.L.fLabel + ' ' + number(seconds(n.f), 5) + ' s 超过 ' + number(seconds(a.L.f), 5) + ' s'
           : n && n.t > a.L.t
-            ? 'TPOT P90 ' + number(n.t, 5) + ' ms 超过 ' + number(a.L.t, 5) + ' ms'
+            ? 'TPOT ' + a.L.tLabel + ' ' + number(n.t, 5) + ' ms 超过 ' + number(a.L.t, 5) + ' ms'
             : n
               ? '输出吞吐 ' + number(n.out, 2) + ' Token/s 低于 ' + a.L.out + ' Token/s'
               : '';
@@ -5421,7 +5714,7 @@ const scenarioSelection = (() => {
           );
         if (s.delayOn)
           facts.push(
-            'TTFT P90 增幅 ' +
+            metricLabel('f',s) + ' 增幅 ' +
               kPercent(z.delay) +
               (z.delayFlag ? ' 超过 ' + s.kDelay + '%' : '，未超过 ' + s.kDelay + '%')
           );
@@ -5438,7 +5731,7 @@ const scenarioSelection = (() => {
       if (!ask && z && !t.reason && a.suggested && !a.fallback && a.suggested.c <= z.x) {
         const reasons = [];
         if (z.yieldFlag) reasons.push('并发增长收益率为 ' + kPercent(z.gain) + '，低于 ' + s.kGain + '%');
-        if (z.delayFlag) reasons.push('TTFT P90 增长 ' + kPercent(z.delay) + '，超过 ' + s.kDelay + '%');
+        if (z.delayFlag) reasons.push(metricLabel('f',s) + ' 增长 ' + kPercent(z.delay) + '，超过 ' + s.kDelay + '%');
         const high =
           a.highest && a.highest.c > a.suggested.c ? a.highest.c + ' 并发满足预留前的时延门限。' : '';
         const reason = '并发从 ' + z.x + ' 增至 ' + z.y + ' 时，' + reasons.join('。') + '。';
@@ -5466,7 +5759,7 @@ const scenarioSelection = (() => {
         '<h3>拐点候选规则</h3><p>默认关闭。在全表设置中可分别勾选收益递减和时延劣化。按相同配置、输入输出、公共前缀比例、N/C 和请求速率 R 比较相邻实测档。G 保留在各档明细中。G 变化时仅供趋势参考。</p>' +
         kv([
           ['并发增长收益率', 'QPS 增幅 ÷ 并发增幅 × 100%。默认低于 60% 触发。'],
-          ['TTFT P90 增幅', '（后一档 − 前一档）÷ 前一档 × 100%。默认超过 50% 触发。'],
+          ['TTFT 增幅', '（后一档 − 前一档）÷ 前一档 × 100%。默认超过 50% 触发。'],
           ['首次触发', '任一已选规则触发，取最早区间。使用未舍入数值，刚好等于阈值不触发。'],
           ['优先避开拐点', '达标后优先考虑未触发或拐点前的配置，再看待核项，最后看触发项。同类沿用原排序。'],
           ['严格限制在拐点前', '首次触发区间的上端及更高档位保留实测并停止推荐。拐点待核时也暂缓推荐。'],
@@ -5506,12 +5799,12 @@ const scenarioSelection = (() => {
           return `<tr class="${z === t.first ? 'kFirst' : ''} ${focus === z.y ? 'kAt' : ''}"><td><b>${kSpan(z)}</b><small>G ${z.a.g} → ${z.b.g} · 行 ${z.a.row} / ${z.b.row}</small></td><td>${number(z.a.qps, 5)} → ${number(z.b.qps, 5)}</td><td>${kPercent(z.dx)}</td><td>${kPercent(z.q)}</td>${cell(z.gain, p.gainOn, z.yieldFlag)}<td>${number(seconds(z.a.f), 5)} → ${number(seconds(z.b.f), 5)}</td>${cell(z.delay, p.delayOn, z.delayFlag)}<td>${tag(hint, z.flags.length ? 'sand' : 'muted')}${z.missing.length ? '<small>' + esc(z.missing.join('、')) + '</small>' : ''}</td></tr>`;
         })
         .join('');
-      return `<div class="kScroll"><table class="kGrid"><thead><tr><th>并发区间</th><th>QPS <small>req/s</small></th><th>并发增幅</th><th>QPS 增幅</th><th>收益率<small>${p.gainOn ? '低于 ' + p.kGain + '%' : '未启用'}</small></th><th>TTFT P90 <small>s</small></th><th>首字增幅<small>${p.delayOn ? '超过 ' + p.kDelay + '%' : '未启用'}</small></th><th>${t.reason ? '分项试算' : '区间判定'}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      return `<div class="kScroll"><table class="kGrid"><thead><tr><th>并发区间</th><th>QPS <small>req/s</small></th><th>并发增幅</th><th>QPS 增幅</th><th>收益率<small>${p.gainOn ? '低于 ' + p.kGain + '%' : '未启用'}</small></th><th>TTFT ${t.rows[0]?.fStat==='avg'?'平均':'P90'} <small>s</small></th><th>首字增幅<small>${p.delayOn ? '超过 ' + p.kDelay + '%' : '未启用'}</small></th><th>${t.reason ? '分项试算' : '区间判定'}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
     }
 
     function trendFields(s, c, a, t) {
       const supply = s.mode === 'supply',
-        rows = supply ? c.rows : t?.rows || [];
+        rows = supply ? a.rows : t?.rows || [];
       const note = a?.invalid || t?.reason || (a?.problem ? reverseText(a) : '');
       const b = note
         ? '需核对'
@@ -5537,8 +5830,8 @@ const scenarioSelection = (() => {
       '拐点策略',
       '并发增长收益率启用',
       '收益率低于 (%)',
-      'TTFT P90 增幅启用',
-      'TTFT P90 增幅超过 (%)',
+      'TTFT 增幅启用',
+      'TTFT 增幅超过 (%)',
       '拐点判定',
       '首次候选区间',
       '触发项',
@@ -5547,7 +5840,7 @@ const scenarioSelection = (() => {
       '候选区间并发增幅 (%)',
       '候选区间QPS增幅 (%)',
       '候选区间收益率 (%)',
-      '候选区间TTFT P90增幅 (%)',
+      '候选区间TTFT增幅 (%)',
       '拐点证据状态',
       '拐点规则来源',
       '拐点逐区间核对',
@@ -5655,7 +5948,7 @@ const scenarioSelection = (() => {
       '代表与佐证追溯',
       '资源逐档实测与判定',
       '观察点并发（非承载建议）',
-      '实测点 TTFT P90 原始毫秒',
+      '实测点 TTFT 原始毫秒',
       '预留后复测档',
       '本次门限来源',
       '使用范围',
@@ -5684,7 +5977,7 @@ const scenarioSelection = (() => {
         a = ask ? null : c.pair.find((a) => a.goal === goal),
         e = ask ? r : configs[s.conf],
         safe = ask ? limits(s, goal) : a.safe;
-      const trace = ask ? c.list : c.rows;
+      const trace = ask ? c.list : a.rows;
       const warn = ask ? (r ? conflicting(c, r) : []) : [];
       const applied = ask
         ? ['model', 'ver', 'path', 'budget', 'pd'].map((k) => constraintValue(s[k]))
@@ -5738,7 +6031,7 @@ const scenarioSelection = (() => {
         proofList(trace),
         ask
           ? ''
-          : c.rows
+          : a.rows
               .map(
                 (p) =>
                   '第 ' +
@@ -5754,15 +6047,15 @@ const scenarioSelection = (() => {
                   ' ms · 输出 ' +
                   (p.out ?? '—') +
                   ' Token/s · 预留前 ' +
-                  (c.check.issues.get(p) || status(p, a.L).reasons.join('、') || '通过') +
+                  (a.check.issues.get(p) || status(p, a.L).reasons.join('、') || '通过') +
                   ' · 预留后 ' +
-                  (c.check.issues.get(p) || status(p, a.safe).reasons.join('、') || '通过')
+                  (a.check.issues.get(p) || status(p, a.safe).reasons.join('、') || '通过')
               )
               .join(' | '),
         a?.observation?.c,
         r?.f,
         a?.problem ? [a.problem.lo.c, a.problem.hi.c].join('、') : '',
-        ['F', 'P'].some((k) => s[goal + k] !== baseFilters()[goal + k]) || s.min || (!ask && s.reserve)
+        ['F', 'P', 'FStat', 'PStat'].some(k => s[goal + k] !== baseFilters()[goal + k]) || s.min || (!ask && s.reserve)
           ? 'USER_INPUT'
           : 'RECOMMENDED',
         '活动基线初筛，未核验联合达标或持续承载',
@@ -5902,7 +6195,8 @@ const scenarioSelection = (() => {
         if (s.model && s.model !== '*') context.push('模型 ' + s.model);
         if (s.budget && s.budget !== '*') context.push('上限 ' + s.budget + ' 卡');
       } else if (configs[s.conf]) context.push(configName(configs[s.conf]));
-      if (goal === 'fast' || goal === 'bulk') context.push('首字 P90 ≤ ' + s[goal + 'F'] + ' 秒，逐 Token P90 ≤ ' + s[goal + 'P'] + ' 毫秒');
+      if (goal === 'fast' || goal === 'bulk') context.push(''+intentName(goal)+'，首字 '+statText(s,goal,'F')+' ≤ ' + s[goal + 'F'] + ' 秒，逐 Token '+statText(s,goal,'P')+' ≤ ' + s[goal + 'P'] + ' 毫秒');
+      else context.push(limitsText(s));
       const draft = context.length ? '请按页面条件试算' + (ask ? '可选配置' : '业务覆盖') + '。' +
         context.join('，') + '。这些是试算条件，实际需求还需核实。' : '';
       if (detail) closeScene();
@@ -5929,6 +6223,7 @@ const scenarioSelection = (() => {
       return;
     }
 
+    bindColumnEvents();
     root.addEventListener('keydown', (e) => {
       if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.dot5')) {
         e.preventDefault();
@@ -5985,6 +6280,7 @@ const scenarioSelection = (() => {
         id = el.id,
         v = el.value,
         s = st();
+      if (el.matches('.latencyStat')) { kSync(true); return; }
       if (el.closest('.kEdit')) {
         kSync();
         return;
