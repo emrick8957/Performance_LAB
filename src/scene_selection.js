@@ -4374,6 +4374,8 @@ const scenarioSelection = (() => {
     function applySettings() {
       if (!settingDraft || (summaryOnly && (!personal || !isLive() || !lcFresh() || !freshLimits()))) return;
       const p = boardPolicyDraft();
+      // Keep the draft strategy while switching rules. Reset it only when applying an explicit opt-out.
+      if (!kneeOn(p)) p.kMode = 'prefer';
       if (kneeValidate(p)) {
         kSync();
         root.querySelector('.kEdit [aria-invalid=true]')?.focus();
@@ -5765,10 +5767,6 @@ const scenarioSelection = (() => {
         on ? 'teal' : 'muted'
       );
       $('kPolicy').hidden = !on;
-      if (!on) {
-        $('kSelector').dataset.mode = 'prefer';
-        k.kMode = 'prefer';
-      }
       if (change || !$('kSelector').children.length)
         $('kSelector').innerHTML = seg(
           'kChoice',

@@ -91,7 +91,42 @@ async function member(role) {
   }, publicSite.prepare);
 }
 
+// Switching between rules can temporarily leave both off. A strict choice
+// must still block recommendations when a single measurement cannot show a knee.
+async function switchRule(role) {
+  const site = fixture(role, true, {
+    fastFStat:'avg', fastPStat:'avg', bulkFStat:'avg', bulkPStat:'avg'
+  });
+  await board(rows.slice(0,1), async ({q,act,click,text,file}) => {
+    act('settings');
+    click('#zgainOn');
+    act('kChoice','strict');
+    act('applySettings');
+    assert.equal(text('.bnum'), '—');
+    act('settings');
+    click('#zgainOn');
+    assert(q('#kPolicy').hidden);
+    click('#zdelayOn');
+    assert.equal(q('#kSelector [aria-pressed=true]').dataset.id, 'strict');
+    assert.match(q('#kExplain').textContent, /暂缓推荐/);
+    act('applySettings');
+    for (const goal of ['fast','bulk']) assert.equal(text('.bnum',goal), '—');
+    act('exportBoardCols');
+    const line = (await file()).split('\r\n').find(row => row.includes('跨文件修复'));
+    assert.match(line, /严格限制在拐点前 · TTFT 增幅/);
+    act('settings');
+    click('#zdelayOn');
+    act('applySettings');
+    assert.equal(text('.bnum'), '8');
+    act('settings');
+    click('#zgainOn');
+    assert.equal(q('#kSelector [aria-pressed=true]').dataset.id, 'prefer');
+  }, role ? site.prepare : undefined);
+  assert.deepEqual(site.writes, []);
+}
+
 async function main() {
+  for (const role of ['engineer','analyst',null]) await switchRule(role);
   for (const role of ['engineer','analyst']) await member(role);
   const restricted = fixture('visitor',false);
   await board(rows, async ({w,q,act}) => {
