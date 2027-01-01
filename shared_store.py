@@ -1482,8 +1482,15 @@ class WorkspaceStore:
                     for rev, limits, at, actor, source, version_id in rows]
         versions.append({"revision": 0, "versionId": "default", "limits": SCENE_DEFAULTS.copy(), "publishedAt": None})
         current = {key: versions[0][key] for key in ("revision", "versionId", "limits", "publishedAt")}
+        # V1.3.9 also stores mixed averages/P90. Require the active version
+        # to be all P90; never silently reinterpret a mixed policy on rollback.
+        if not isinstance(current["limits"], dict) or current["limits"].keys() != SCENE_DEFAULTS.keys():
+            raise InvalidWorkspace("请先在 V1.3.9 恢复全 P90 门限再回退程序")
         if history:
-            current["history"] = versions
+            # This UI can only display and restore four-field versions.
+            # Preserve the original revision numbers and every row in SQLite.
+            current["history"] = [v for v in versions if isinstance(v["limits"], dict)
+                                  and v["limits"].keys() == SCENE_DEFAULTS.keys()]
         return current
 
     def scene_limits(self, *, history=False):
