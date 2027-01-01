@@ -167,7 +167,8 @@ TEAM_TESTS = {
              ("test_team_work.py", ()), ("test_v124.py", ()), ("test_team_work.py", ("--browser",))),
 }
 
-VERSION_JS = ("test_v125_pd.js", "test_v126_projection.js", "test_v128_refresh.js", "test_v129_boot.js")
+VERSION_JS = ("test_v125_pd.js", "test_v126_projection.js", "test_v128_refresh.js", "test_v129_boot.js",
+              "test_v139_rules.js")
 VERSION_UNIT = ("test_v128_workspace.py", "test_v129_projection.py", "test_v129_pages.py", "test_v130_coach.py",
                 "test_v139_scene.py")
 SCENE_TESTS = ("test_v130_eval.py", "test_v130_service.py", "test_v130_ui.py")
@@ -179,9 +180,6 @@ def run_version_checks(interpreter, tree, env, log, *, browser=False):
         test = tree / "qa" / script
         if test.is_file() or (script == "test_v125_pd.js" and (tree / "src/pd_topology.js").is_file()):
             run_command([env["LAB_QA_NODE"], test], log, cwd=tree, env=env)
-    scene_rules = tree / "qa" / "test_v139_scene.js"
-    if scene_rules.is_file():
-        run_command([env["LAB_QA_NODE"], scene_rules, "--rules-only"], log, cwd=tree, env=env)
     for script in VERSION_UNIT + (SCENE_TESTS if browser else ()):
         test = tree / "qa" / script
         if test.is_file():
