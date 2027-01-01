@@ -102,6 +102,35 @@ class SceneStatistics(unittest.TestCase):
             with self.assertRaises(AIError):
                 _check_claims(term, evidence, [], {})
 
+    def test_missing_stat_is_not_a_conflicting_measurement(self):
+        # Same configuration and concurrency, two distinct sample sizes.
+        full = record(1, "doc", c=32, ttft=1000, tpot=15)
+        other = dict(full, id="R02", n=640)
+        for stat, key in (("AVG", "ttft"), ("P90", "tpot90")):
+            with self.subTest(stat=stat):
+                args = dict(scenes=["doc"], c=32, percentile=stat)
+                missing = dict(other, **{key: None})
+                row = trial([missing, full], **args)["rows"][0]
+                self.assertTrue(row["passed"])
+                self.assertIn("缺少有效的", row["reason"])
+                self.assertNotIn("结果有分歧", row["reason"])
+                excess = dict(other, **{key: 7000})
+                self.assertIn("结果有分歧", trial([full, excess], **args)["rows"][0]["reason"])
+
+    def test_published_advice_rechecked_with_incomplete_trial_metrics(self):
+        state = dict(scenes=["doc"], c=32, g="solo", profile="bulk", ttft_stat="AVG")
+        cfg = dict(limits=SCENE_DEFAULTS, advice=[
+            dict(scene="doc", goal="bulk", context="solo", ref="R02", c=32, g=32)])
+        neighbor = record(1, "doc", c=16, ttft=1000)
+        published = record(2, "doc", c=32, ttft=None)
+        row = evaluate(state, [neighbor, published], cfg)["rows"][0]
+        self.assertIsNone(row["passed"])
+        self.assertEqual(row["verdict"], "指标待核")
+        self.assertIn("已发布建议为 32 并发（R02），指标待核", row["reason"])
+        self.assertNotIn("按本轮指标超限", row["reason"])
+        excess = dict(published, ttft=7000)
+        self.assertIn("按本轮指标超限", evaluate(state, [neighbor, excess], cfg)["rows"][0]["reason"])
+
     def test_no_cross_run_completion(self):
         data = [record(1, "doc", c=32, ttft=900), record(2, "doc", c=32, tpot=10, cards=16)]
         self.assertIsNone(trial(data, scenes=["doc"], c=32, percentile="avg")["rows"][0]["passed"])

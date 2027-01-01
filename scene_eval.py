@@ -394,8 +394,9 @@ def _missing(t, row):
 
 
 def _deficit(t, row):
-    if missing := _missing(t, row):
-        return missing
+    """None for incomplete evidence, an empty string for a pass, otherwise the measured shortfall."""
+    if _missing(t, row):
+        return None
     f = row[t["fkey"]] - t["f"] * 1000
     p = row[t["tkey"]] - t["t"]
     throughput = t["min_out"] - row["out"]
@@ -415,7 +416,7 @@ def _rank(t, row):
         return (False, float("-inf"), -row["cards"], row["out"])
     f, p = _latencies(t, row)
     margin = 1 - max(f / (1000 * t["f"]), p / t["t"])
-    return (not _deficit(t, row), margin if t["profile"] == "fast" else row["out"],
+    return (_deficit(t, row) == "", margin if t["profile"] == "fast" else row["out"],
             -row["cards"], row["out"])
 
 
@@ -493,15 +494,15 @@ def _measure(t, chosen, records, s, model, publication):
         verdict = "口径待核"
     elif not exact:
         verdict = "缺同档"
-    elif _missing(t, exact[0]):
+    elif (deficit := _deficit(t, exact[0])) is None:
         verdict = "指标待核"
     else:
-        passed = not _deficit(t, exact[0])
+        passed = deficit == ""
         verdict = "单项初筛通过" if passed else "指标超限"
     if exact:
         shown = exact[:3]
         failing = next((r for r in exact if _deficit(t, r)), None)
-        if failing and not _deficit(t, exact[0]):
+        if passed and failing:
             if failing not in shown:
                 shown[-1] = failing
             reason.append("不同共享或采样条件下结果有分歧，不能推广至其他条件。")
@@ -541,7 +542,13 @@ def _measure(t, chosen, records, s, model, publication):
     for r in samples:
         if (t["scene"], t["profile"], context, r["id"], r["c"], r["g"]) in publication:
             refs.append(r["id"])
-            status = "按本轮指标超限" if _deficit(t, r) and not t["issues"] else "仅作参照"
+            deficit = _deficit(t, r)
+            if deficit is None:
+                status = "指标待核"
+            elif deficit and not t["issues"]:
+                status = "按本轮指标超限"
+            else:
+                status = "仅作参照"
             reason.append(f'已发布建议为 {r["c"]} 并发（{r["id"]}），{status}，不替代本次要求。')
             break
     if not exact or s.get("original_cards") or s.get("goal") == "compare":
