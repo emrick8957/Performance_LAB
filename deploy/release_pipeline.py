@@ -168,7 +168,7 @@ TEAM_TESTS = {
 }
 
 VERSION_JS = ("test_v125_pd.js", "test_v126_projection.js", "test_v128_refresh.js", "test_v129_boot.js",
-              "test_v139_rules.js")
+              "test_v139_rules.js", "test_v1310_rules.js")
 VERSION_UNIT = ("test_v128_workspace.py", "test_v129_projection.py", "test_v129_pages.py", "test_v130_coach.py",
                 "test_v139_scene.py")
 SCENE_TESTS = ("test_v130_eval.py", "test_v130_service.py", "test_v130_ui.py")

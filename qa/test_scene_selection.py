@@ -715,7 +715,21 @@ def verify_people_restore(page):
 def verify_summary(page, user):
     loc = page.locator
     export = loc('#boardtools [data-act="exportBook"]')
-    assert loc('#boardtools button').count() == 1 and export.is_enabled()
+    assert loc('#boardtools button').count() == 3 and export.is_enabled()
+    assert loc('#boardtools [data-act="exportBoardCols"]').is_enabled()
+    assert not loc('#workspace [data-act="settings"], #work, #modal').count()
+    loc('#boardtools [data-act="boardColumns"]').click()
+    assert loc('#columnChoices [data-column-toggle]').count() == 30
+    assert not loc('#columnChoices [data-column-toggle="runId"], #columnChoices [data-column-toggle="batch"]').count()
+    loc('#columnViews [data-id="efficiency"]').click()
+    loc('#drawerfoot [data-act="saveCols"]').click()
+    assert loc('#matrix .testGroup').get_attribute("colspan") == "4"
+    assert loc('#matrix th[data-col="perTotal"]').count() == 1
+    assert not loc('#matrix th[data-col="out"], #modal, #work').count()
+    loc('#boardtools [data-act="boardColumns"]').click()
+    loc('#drawerfoot [data-act="resetCols"]').click()
+    loc('#drawerfoot [data-act="saveCols"]').click()
+    assert loc('#matrix .testGroup').get_attribute("colspan") == "6"
     assert loc('.nav[data-view="design"]').is_visible() == (user == "lab")
     for mode in ("ask", "supply"):
         loc(f'#bControls [data-id="{mode}"]').click()
@@ -726,7 +740,8 @@ def verify_summary(page, user):
             loc("#bConf").select_option(label=next(v for v in loc("#bConf option").all_inner_texts() if "模型甲" in v))
         assert not loc('#workspace :is([data-gate], #boardRank, #bReserve, [data-scene], [role=dialog])').count()
         actions = loc('#workspace [data-act]').evaluate_all("els=>els.map(e=>e.dataset.act)")
-        assert set(actions) == {"exportBook", "fold", "foldAll", "bookMode", "bGoal"}
+        assert set(actions) == {"exportBook", "fold", "foldAll", "bookMode", "bGoal",
+                                "boardColumns", "exportBoardCols"}
         assert loc('#matrix :is(.tier3,.bload,.noteCell) :is(button,a,[tabindex])').count() == 0
         if mode == "supply":
             assert loc('#matrix .baction :is(button,a,[tabindex],svg)').count() == 0
@@ -741,6 +756,7 @@ def verify_summary(page, user):
         loc("#bStatus").select_option(label="全部结果")
         loc("#bSearch").fill("没有该场景")
         assert export.is_disabled()
+        assert loc('#boardtools [data-act="exportBoardCols"]').is_disabled()
         loc('#matrix [data-act="clearSearch"]').click()
         loc("#bSearch").fill("跨文件修复")
         assert loc("#matrix .sceneLine").count() == 2
@@ -777,6 +793,12 @@ def verify_summary(page, user):
         assert {r["模式"] for r in rows} == {"低时延", "高吞吐"}
         assert ("目标并发" if mode == "ask" else "建议并发") in rows[0]
         assert all(key not in str(rows) for key in ("QA-private", "TS-QA", "RUN-", "测试批次"))
+        with page.expect_download() as current:
+            loc('#boardtools [data-act="exportBoardCols"]').click()
+        with current.value.path().open(encoding="utf-8-sig", newline="") as src:
+            chosen = list(csv.DictReader(src))
+        assert len(chosen) == 2 and "单卡 E2E 吞吐（Token/s/卡）" in chosen[0]
+        assert all(key not in str(chosen) for key in ("QA-private", "TS-QA", "RUN-", "测试批次", "Run ID"))
         loc("#foldAll").click()
         verify_scene_notes(page, 1, summary=True)
         loc("#bSearch").clear()

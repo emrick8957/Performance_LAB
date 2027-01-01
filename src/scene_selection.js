@@ -127,6 +127,35 @@ function sceneBaselineRows() {
   return rows;
 }
 
+// The board is a projection. Never persist measured records or grant detail access via column preferences.
+function sceneBoardAccess(shared, team) {
+  const member = !!(shared.publicEntry && shared.sceneSummaryOnly &&
+    team?.member === true && !team.admin && !team.control && typeof team.id === 'string' && team.id.startsWith('member:') &&
+    ['engineer', 'analyst'].includes(team.role));
+  return {
+    member,
+    scope: member ? [team.id, team.role].map(encodeURIComponent).join('/') : '',
+    rememberColumns: member || !shared.sceneSummaryOnly,
+  };
+}
+
+// Only a condition that affects this row's decision can supersede a published recommendation.
+// Changing a header, online conversion or the other goal does not change the chosen level.
+function sceneTrialChanges(policy, published, goal) {
+  return ['F','P'].some(k => {
+    const key = goal + k;
+    return policy[key] !== published[key] || (policy[key+'Stat'] || 'p90') !== (published[key+'Stat'] || 'p90');
+  }) || policy.min > 0 || !!(policy.gainOn || policy.delayOn) || policy.reserve > 0;
+}
+
+function sceneBoardColumns(raw, allowed, defaults) {
+  const ids = Array.isArray(raw?.ids) ? [...new Set(raw.ids.filter(id => allowed.has(id)))] : [];
+  if (!ids.length) return { ids: defaults.slice(), widths: {} };
+  const widths = Object.fromEntries(Object.entries(raw.widths || {}).filter(([id, width]) =>
+    allowed.has(id) && Number.isInteger(width) && width >= 64 && width <= 360));
+  return { ids, widths };
+}
+
 // Shadow DOM confines the two-level table, scene detail and settings drawer to this view.
 // LAB continues to own the shell, navigation, identity, and current baseline revision.
 const scenarioSelection = (() => {
@@ -149,7 +178,12 @@ const scenarioSelection = (() => {
       { signal } = controller;
     const summaryOnly = LAB_SHARED.sceneSummaryOnly,
       publicEntry = LAB_SHARED.publicEntry,
-      canPublishLimits = LAB_SHARED.mode === 'local';
+      canPublishLimits = !summaryOnly && LAB_SHARED.mode === 'local';
+    const access = sceneBoardAccess(LAB_SHARED, window.LAB_TEAM);
+    const personal = access.member;
+    const memberEpoch = personal ? window.LAB_TEAM.epoch : undefined;
+    const memberKey = personal ? ['performanceLAB.scene.trial.v1', location.pathname, access.scope,
+      encodeURIComponent(memberEpoch ?? '')].join('/') : '';
     const fixed = sceneBaselineRows();
     const aiEntry = window.labAI?.sceneEnabled
       ? '<button type="button" data-act="sceneAI" class="plain sceneAiButton">✦ AI 辅助选型</button>'
@@ -173,7 +207,9 @@ const scenarioSelection = (() => {
       storeError = '';
     function isLive() {
       if (signal.aborted || !host.isConnected || S.view !== 'scenarioSelection') return false;
-      if (db !== DB || revision !== LAB_SHARED.revision() || summaryOnly !== LAB_SHARED.sceneSummaryOnly) {
+      if (db !== DB || revision !== LAB_SHARED.revision() || summaryOnly !== LAB_SHARED.sceneSummaryOnly ||
+          access.scope !== sceneBoardAccess(LAB_SHARED, window.LAB_TEAM).scope ||
+          (personal && memberEpoch !== window.LAB_TEAM?.epoch)) {
         render();
         return false;
       }
@@ -318,6 +354,12 @@ const scenarioSelection = (() => {
           e.context === (s.contextMode || 'auto') && a.rows.some(x => x.adviceRef === e.releaseId));
         const r = record && a.rows.find((x) => (choice || x.adviceRef === record.releaseId) &&
           x.c === record.c && x.g === record.g && !a.check.issues.has(x));
+        if (!choice && record && personal && sceneTrialChanges(s, activeLimits(), a.goal)) {
+          // Preserve the automatic result, including an empty or trend-only result.
+          const issue = !r ? '实测待核' : manualRisk(r, a) || strictKneeReason(a, r) || '';
+          a.comparison = '已发布 ' + record.c + ' 并发 · ' + (issue || '符合本次门限');
+          continue;
+        }
         if (!r) continue;
         const restriction = strictKneeReason(a, r);
         if (restriction) {
@@ -677,7 +719,9 @@ const scenarioSelection = (() => {
       );
     }
     function boardLimits(p, tier, duty) {
-      if (summaryOnly) return '<span class="bothcap">' + esc(duty) + '</span>';
+      if (summaryOnly) return '<span class="bothcap">' + esc(duty) + '</span>' +
+        (personal ? btn('settings',ico('tune',14)+'设置','bLimits'+(personalTrial(p)?' kActive':''),'',
+          'title="选型设置，仅在当前标签页试算"') : '');
       const ctl = (k, name, u) =>
         '<label>' +
         name + ' ' + statText(p, tier, k) +
@@ -1234,7 +1278,7 @@ const scenarioSelection = (() => {
  </section>`;
     }
     function boardPolicyDraft() {
-      const p = { ...book.policy },
+      const p = { ...(settingDraft || book.policy) },
         rules = kInput();
       for (const k in p) {
         if (k in rules) continue;
@@ -1275,7 +1319,7 @@ const scenarioSelection = (() => {
         trial.textContent = '';
         return;
       }
-      const onRow = !$('work').hidden && mode === 'supply' && !!currentScene;
+      const onRow = !summaryOnly && !$('work').hidden && mode === 'supply' && !!currentScene;
       const row = onRow ? { d: currentScene, goal: st().chartGoal } : activeSupplyRow();
 
       if (!row) {
@@ -1420,7 +1464,7 @@ const scenarioSelection = (() => {
       ['负载','g','前缀数量 G','',64], ['负载','batch','测试批次','',108],
       ['吞吐','out','输出吞吐','Token/s',90], ['吞吐','total','E2E 吞吐','Token/s',92],
       ['吞吐','perTotal','单卡 E2E 吞吐','Token/s/卡',112],
-      ['时延','f','首字 · 跟随判定','s'], ['时延','t','逐字 · 跟随判定','ms'],
+      ['时延','f','TTFT 首字 · 跟随判定','s'], ['时延','t','TPOT 逐字 · 跟随判定','ms'],
       ['吞吐','qps','QPS','req/s',74], ['时延','avgF','TTFT 平均','s',88],
       ['时延','p90F','TTFT P90','s',88], ['时延','avgP','TPOT 平均','ms',88], ['时延','p90P','TPOT P90','ms',88],
       ['时延','sec','E2E 时间','s'], ['吞吐','inputTps','输入吞吐','Token/s'],
@@ -1519,12 +1563,106 @@ const scenarioSelection = (() => {
     const columnHead = col => '<th scope="col" data-col="'+col.id+'" draggable="true" class="'+
       (col.id==='batch'?'batchSource ':'')+(col.gate?'gateColumn':'')+'" title="'+esc(columnName(col))+'">'+
       (col.id==='g'?'G':col.label)+'<small>'+(col.gate?'判定 · ':'')+col.unit+'</small><span class="columnGrip" role="separator" aria-orientation="vertical" aria-valuemin="64" aria-valuemax="360" aria-valuenow="'+col.width+'" tabindex="0" aria-label="调整'+col.label+'列宽"></span></th>';
+    // Board and evidence columns share units and formatters, never their saved selections.
+    // Opt in by ID. Adding a detail field does not automatically expose it on the public board.
+    const boardAllowed = new Set(('inputTps out total qps perIn per perTotal f t avgF p90F avgP p90P sec ' +
+      'n nc rate sysc actualI actualO prefix g cards pc dc success joint cache marginF marginP').split(' '));
+    const boardViews = {
+      general: ['综合选型','out f t qps total perTotal'],
+      latency: ['时延优先','avgF p90F avgP p90P sec'],
+      throughput: ['吞吐优先','inputTps out total qps'],
+      efficiency: ['算力效率','cards perIn per perTotal'],
+    };
+    const boardDefault = () => boardViews.general[1].split(' ');
+    const boardKey = ['performanceLAB.scene.board.v1',LAB_SHARED.mode || 'offline',location.pathname,
+      access.scope || encodeURIComponent(window.LAB_TEAM?.id || 'local')].join('/');
+    function readBoardColumns() {
+      if (access.rememberColumns) {
+        try { return sceneBoardColumns(JSON.parse(localStorage.getItem(boardKey)), boardAllowed, boardDefault()); }
+        catch { /* A restricted browser can still use columns for this page. */ }
+      }
+      return sceneBoardColumns(null, boardAllowed, boardDefault());
+    }
+    let boardColumns = readBoardColumns(), editingBoard = false;
+    let boardMetrics = [];
+    const isCustomBoard = ids => !Object.values(boardViews).some(v=>v[1]===ids.join(' '));
+    let customBoard = isCustomBoard(boardColumns.ids) ? boardColumns : null;
+    if (!customBoard && access.rememberColumns) {
+      try {
+        const saved = sceneBoardColumns(JSON.parse(localStorage.getItem(boardKey+'/custom')),boardAllowed,boardDefault());
+        if (isCustomBoard(saved.ids)) customBoard=saved;
+      } catch { /* Use the current selection when there is no custom layout. */ }
+    }
+    function saveBoardColumns(next) {
+      if (!isLive()) return;
+      boardColumns = sceneBoardColumns(next, boardAllowed, boardDefault());
+      if (isCustomBoard(boardColumns.ids))
+        customBoard = {ids:[...boardColumns.ids],widths:{...boardColumns.widths}};
+      if (!access.rememberColumns) return;
+      try {
+        localStorage.setItem(boardKey, JSON.stringify(boardColumns));
+        if (customBoard) localStorage.setItem(boardKey+'/custom',JSON.stringify(customBoard));
+      }
+      catch { notify('浏览器无法保存列设置，本页仍可使用。'); }
+    }
+    const currentViews = () => editingBoard ? boardViews : presets;
+    function boardMetricList() {
+      const seen = new Set(), list = [];
+      for (const id of boardColumns.ids) {
+        const follows = id === 'f' || id === 't';
+        const keyPart = id === 'f' ? 'F' : 'P';
+        const label = follows ? columnStat(book.policy, bookGoals(), keyPart) : '';
+        const key = !follows || label === '按行口径' ? id :
+          (label === 'P90' ? 'p90' : 'avg') + keyPart;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const def = definitions.get(id);
+        list.push({...def, key, follows, stat:label, label:follows ? (id === 'f' ? 'TTFT' : 'TPOT') : def.label,
+          width:boardColumns.widths[id] || (follows ? 92 : def.width)});
+      }
+      return list;
+    }
+    function boardMetricTitle(col) {
+      return col.label + (col.follows ? ' ' + col.stat : '') + (col.unit ? '（'+col.unit+'）' : '');
+    }
+    function boardHeader(col) {
+      const unit = [col.stat, col.unit].filter(Boolean).join(' · ');
+      const label = esc(boardMetricTitle(col));
+      return '<th scope="col" draggable="true" class="boardMetric" data-col="'+col.id+'" title="'+label+'">'+
+        '<span>'+esc(col.label)+'</span><small>'+esc(unit)+'</small>'+
+        '<span class="columnGrip" role="separator" aria-label="调整'+label+'列宽" tabindex="0" '+
+        'aria-orientation="vertical" aria-valuemin="64" aria-valuemax="360" aria-valuenow="'+col.width+'"></span></th>';
+    }
+    function boardValue(row, col, L) {
+      if (!row) return null;
+      if (col.id === 'f') return seconds(row.f);
+      if (col.id === 't') return row.t;
+      return columnValue(row, col.id, L);
+    }
+    function boardCell(q, row, col, note = '') {
+      const L = q.c.L, value = boardValue(row,col,L);
+      const gate = col.follows || col.id === 'out' ? col.id :
+        col.id === canonicalKey('f',q.s) ? 'f' : col.id === canonicalKey('t',q.s) ? 't' : '';
+      const color = !row ? 'r8empty' : gate ? riskColor(row,L,gate) : '';
+      const display = value == null ? '—' : typeof value === 'string' ? value :
+        col.id === 'out' ? fixedN(value) : number(value, ['f','avgF','p90F','qps'].includes(col.id) ? 4 : 3);
+      const marker = col.stat === '按行口径' ? '<small>'+statText(q.s,q.goal,col.id==='f'?'F':'P')+'</small>' : '';
+      const label = boardMetricTitle(col);
+      // No Run, batch, private field name or file path in a board tooltip.
+      const title = col.id === 'perTotal' ? (value == null ? '缺少可信单卡数据或冻结卡数' :
+        row.cardSource?.startsWith('派生计算') ? 'E2E 吞吐 ÷ 冻结总卡数' : '原始单卡值') :
+        col.id === 'joint' ? '原测试口径，不按本次门限推算' :
+        col.id === 'sec' ? '测试报告的 E2E 时间，不代表单请求时延' : label;
+      return '<td class="meas '+color+'" data-metric="'+col.id+'" data-label="'+esc(label)+'" title="'+
+        esc(title)+'">'+esc(display)+marker+note+'</td>';
+    }
+
     function paintColumnChoices() {
       const {ids}=draftColumns;
       const query=$('findMetric').value.trim().toLowerCase();
       const groups=[...new Set(columnDefs.map(([group])=>group))];
       $('columnChoices').innerHTML=groups.map(group=>{
-        const matches=[...definitions.values()].filter(c=>c.group===group && (c.label+c.unit+c.id+group).toLowerCase().includes(query));
+        const matches=[...definitions.values()].filter(c=>(!editingBoard || boardAllowed.has(c.id)) && c.group===group && (c.label+c.unit+c.id+group).toLowerCase().includes(query));
         return matches.length ? '<h3>'+group+'</h3><div class="columnGroup">'+matches.map(col=>
           '<label><input type="checkbox" data-column-toggle="'+col.id+'" '+(ids.includes(col.id)?'checked':'')+'>'+col.label+'</label>').join('')+'</div>' : '';
       }).join('') || '<p>没有匹配的指标。</p>';
@@ -1534,21 +1672,27 @@ const scenarioSelection = (() => {
       $('columnCount').textContent='已选 '+ids.length+' 项';
       $('drawerfoot').querySelector('[data-act=saveCols]').disabled=!ids.length;
       for (const button of $('columnViews').querySelectorAll('button'))
-        button.setAttribute('aria-pressed',String(presets[button.dataset.id][1]===ids.join(' ')));
+        button.setAttribute('aria-pressed',String((currentViews()[button.dataset.id]?.[1] || '')===ids.join(' ') ||
+          (button.dataset.id==='custom' && isCustomBoard(ids))));
     }
-    function columnSettings() {
-      draftColumns={ids:[...columns.ids],widths:{...columns.widths}};
-      openD('实测依据 · 列设置',
-        '<div id="columnViews" class="cluster">'+Object.entries(presets).map(([k,[label]])=>btn('columnPreset',label,'plain',k)).join('')+
-        '</div><p>并发、判定和操作固定显示。拖动已选项调整顺序，拖动表头边缘调整宽度。跟随判定的列自动切换，重复指标只显示一次。</p>'+
+    function columnSettings(board = false) {
+      if (summaryOnly && !board) return;
+      editingBoard = board;
+      const original = board ? boardColumns : columns;
+      draftColumns={ids:[...original.ids],widths:{...original.widths}};
+      openD(board ? '测试数据 · 列设置' : '实测依据 · 列设置',
+        '<div id="columnViews" class="cluster">'+Object.entries(currentViews()).map(([k,[label]])=>btn('columnPreset',label,'plain',k)).join('')+
+        (board ? btn('columnPreset','自定义','plain','custom') : '')+
+        '</div><p>'+(board ? '两个页签共用列设置。只改变显示，不改变推荐。' : '并发、判定和操作固定显示。')+
+        '拖动已选项调整顺序，拖动表头边缘调整宽度。跟随判定的列自动切换，重复指标只显示一次。</p>'+
         '<div class="columnLayout"><section><input type="search" id="findMetric" placeholder="搜索指标或单位" aria-label="搜索指标"><div id="columnChoices"></div></section>'+
         '<section><b id="columnCount"></b><div id="columnOrder"></div></section></div>',
-        btn('resetCols','恢复默认','link')+btn('close','取消','plain')+btn('saveCols','应用列设置','primary'),true);
+        btn('resetCols','恢复默认','link')+btn('close','取消','plain')+btn('saveCols','应用列设置','primary'),true, board ? 'columns' : '');
       $('findMetric').addEventListener('input',paintColumnChoices);
       $('columnChoices').addEventListener('change',e=>{
         const id=e.target.dataset.columnToggle;
-        if (!definitions.has(id)) return;
-        if (e.target.checked) draftColumns.ids.push(id);
+        if (!definitions.has(id) || (board && !boardAllowed.has(id))) return;
+        if (e.target.checked) draftColumns.ids=[...new Set([...draftColumns.ids,id])];
         else draftColumns.ids=draftColumns.ids.filter(k=>k!==id);
         paintColumnChoices();
         $('columnChoices').querySelector('[data-column-toggle="'+id+'"]')?.focus({preventScroll:true});
@@ -1560,7 +1704,8 @@ const scenarioSelection = (() => {
       if (from<0 || to<0 || to>=ids.length) return;
       ids.splice(to,0,...ids.splice(from,1));
     }
-    function showColumns() {
+    function showColumns(board = false) {
+      if (board) { drawRows(true, true); return; }
       const x=root.querySelector('#evidence .levels')?.scrollLeft || 0;
       st().chartTable=true;
       refresh(false);
@@ -1573,8 +1718,8 @@ const scenarioSelection = (() => {
         const th=targetOf(e);
         if (!th) return;
         if (e.target.closest('.columnGrip')) {e.preventDefault();return;}
-        dragColumn=th.dataset.col || th.dataset.moveCol;
-        e.dataTransfer?.setData('text/plain',dragColumn);
+        dragColumn={id:th.dataset.col || th.dataset.moveCol,scope:th.closest('table,#columnOrder')};
+        e.dataTransfer?.setData('text/plain',dragColumn.id);
       });
       root.addEventListener('dragover',e=>{ if (dragColumn && targetOf(e)) e.preventDefault(); });
       root.addEventListener('dragend',()=>dragColumn=null);
@@ -1582,33 +1727,41 @@ const scenarioSelection = (() => {
         const th=targetOf(e);
         if (!dragColumn || !th) return;
         e.preventDefault();
-        const editing=!!th.dataset.moveCol, ids=editing?draftColumns.ids:columns.ids;
-        moveColumn(ids,dragColumn,ids.indexOf(th.dataset.moveCol || th.dataset.col));
+        if (dragColumn.scope!==th.closest('table,#columnOrder')) return;
+        const editing=!!th.dataset.moveCol, board=!!th.closest('table.big');
+        const ids=editing?draftColumns.ids:board?boardColumns.ids:columns.ids;
+        moveColumn(ids,dragColumn.id,ids.indexOf(th.dataset.moveCol || th.dataset.col));
         dragColumn=null;
         if (editing) paintColumnChoices();
+        else if (board) { saveBoardColumns(boardColumns); showColumns(true); }
         else { saveColumns(columns);showColumns(); }
       });
       function resize(e) {
         if (!e.target.matches('.columnGrip')) return;
         const th=targetOf(e), id=th.dataset.col, table=th.closest('table');
-        const initial=columnList(st()).find(c=>c.id===id).width, width=parseFloat(table.style.width);
+        const board=table.matches('.big'), prefs=board ? boardColumns : columns;
+        const initial=(board ? boardMetricList() : columnList(st())).find(c=>c.id===id)?.width;
+        if (!initial) return;
+        const width=parseFloat(table.style.width);
+        const persistWidth=()=>board ? saveBoardColumns(prefs) : saveColumns(prefs);
         const apply=value=>{
           const w=Math.max(64,Math.min(360,Math.round(value)));
-          columns.widths[id]=w;
+          prefs.widths[id]=w;
           table.querySelector('col[data-width-id="'+id+'"]').style.width=w+'px';
-          table.style.width=(width+w-initial)+'px';
+          if (board) sizeBoard(table);
+          else table.style.width=(width+w-initial)+'px';
           e.target.setAttribute('aria-valuenow',w);
         };
         if (e.type==='keydown') {
           if (!['ArrowLeft','ArrowRight'].includes(e.key)) return;
-          e.preventDefault();apply(initial+(e.key==='ArrowLeft'?-8:8));saveColumns(columns);
+          e.preventDefault();apply(initial+(e.key==='ArrowLeft'?-8:8));persistWidth();
           return;
         }
         e.preventDefault();th.draggable=false;
         const grip=e.target;
         grip.setPointerCapture(e.pointerId);
         grip.onpointermove=ev=>apply(initial+ev.clientX-e.clientX);
-        grip.onlostpointercapture=()=>{th.draggable=true;grip.onpointermove=null;saveColumns(columns);};
+        grip.onlostpointercapture=()=>{th.draggable=true;grip.onpointermove=null;persistWidth();};
       }
       root.addEventListener('pointerdown',resize);
       root.addEventListener('keydown',resize);
@@ -2286,8 +2439,13 @@ const scenarioSelection = (() => {
     }
 
     let priorFocus = null;
-    function openD(name, body, foot = '', wide = false) {
-      if (summaryOnly) return;
+    const boardPanel = $('modal');
+    function openD(name, body, foot = '', wide = false, scope = '') {
+      if (summaryOnly) {
+        if (scope !== 'columns' && !(scope === 'settings' && personal)) return;
+        if (!boardPanel.isConnected) workspace.append(boardPanel);
+      }
+      boardPanel.dataset.scope = scope;
       if ($('modal').hidden) priorFocus = root.activeElement;
       $('drawerhead').innerHTML =
         '<h2 id="dtitle">' + esc(name) + '</h2>' + btn('close', ico('close', 20), 'bare', '', 'aria-label="关闭"');
@@ -2300,8 +2458,10 @@ const scenarioSelection = (() => {
       $('drawer').focus();
     }
     function closeD() {
-      if ($('modal').hidden) return;
-      $('modal').hidden = true;
+      if (boardPanel.hidden) return;
+      boardPanel.hidden = true;
+      settingDraft=null;
+      if (summaryOnly) boardPanel.remove();
       workspace.classList.remove('locked');
       if (priorFocus && root.contains(priorFocus) && priorFocus.focus) priorFocus.focus({ preventScroll: true });
       priorFocus = null;
@@ -3020,10 +3180,57 @@ const scenarioSelection = (() => {
     const sameLimits = (p, q) => allLimits.every(k => (p[k] ?? 'p90') === (q[k] ?? 'p90'));
     const activeLimits = () => limitsOf(published?.limits || base('ask'));
     const trialLimits = (policy) => !sameLimits(policy, published.limits);
+    // A trial stores condition values only. The server remains authoritative for both versions.
+    const trialScope = () => JSON.stringify([published.revision,published.versionId,advice.revision,advice.versionId]);
+    function personalTrial(p) {
+      if (!personal) return false;
+      const defaults = baseFilters();
+      const keys = boardAsk() ? ['model','path','pd','budget','ver','ranking'] : ['reserve','estimate'];
+      return !sameLimits(p,defaults) || p.min > 0 || kneeOn(p) || keys.some(k=>p[k]!==defaults[k]);
+    }
+    function validTrialPolicy(p) {
+      if (!p || !configs[p.conf] || !Number.isInteger(p.conf) || ![0,5,10,15,20,25].includes(p.reserve) ||
+          !['balanced','cards','eff'].includes(p.ranking) || typeof p.estimate!=='boolean' ||
+          !statKeys.every(k=>['avg','p90'].includes(p[k])) || kneeValidate(p) || shareIssue(p.share) ||
+          validate({...base('supply'),...p,estimate:true})) return false;
+      return ['model','path','ver','budget','pd'].every(k => p[k] === '*' ||
+        configs.some(r => String(k==='pd' ? topo(r) : k==='budget' ? r.cards : r[k]) === p[k]));
+    }
+    function saveTrial() {
+      if (!personal || !isLive()) return;
+      try {
+        sessionStorage.setItem(memberKey, JSON.stringify({version:trialScope(),policy:policySnapshot()}));
+      } catch { storeError='当前浏览器无法保留个人试算，刷新后将使用默认条件。'; }
+    }
+    function readTrial() {
+      if (!personal) return;
+      try {
+        const raw = sessionStorage.getItem(memberKey);
+        if (!raw) return;
+        const saved = JSON.parse(raw);
+        if (saved?.version !== trialScope()) {
+          sessionStorage.removeItem(memberKey);
+          storeError='公网门限或建议并发已更新，已恢复默认，请重新确认试算条件。';
+          return;
+        }
+        const p = baseFilters();
+        for (const k of Object.keys(p)) {
+          if (k !== 'conf') p[k] = saved.policy[k];
+        }
+        p.conf = configs.findIndex(r=>setup(r)===saved.policy.configKey);
+        if (!validTrialPolicy(p)) throw Error('invalid trial');
+        book.policy = p;
+      } catch {
+        storeError='上次试算条件不可用，已恢复默认。';
+        try { sessionStorage.removeItem(memberKey); } catch { /* Session data is optional. */ }
+      }
+    }
+    let settingDraft = null;
+
     function limitFileTag(policy) {
       if (!published) return '离线试算';
       const version = published.revision ? 'v' + published.revision + '-' + published.versionId : 'v0-系统默认';
-      return (trialLimits(policy) ? '本地试算_基于' : '') + '公网门限' + version;
+      return (personalTrial(policy) ? '个人试算_基于' : !personal && trialLimits(policy) ? '本地试算_基于' : '') + '公网门限' + version;
     }
     const baseFilters = () => ({
       ...kneeDefaults(),
@@ -3165,7 +3372,9 @@ const scenarioSelection = (() => {
         <th>TPOT<small>${statText(q.s,q.goal,"P")} · ms</small></th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`);
     }
     function quickAction(e) {
+      if (summaryOnly && !boardPanel.hidden) return;
       const el = e.target.closest('[data-quick]');
+      if (summaryOnly && ['publish','confirmAdvice'].includes(el?.dataset.quick)) return;
       if (!el || !isLive()) return;
       e.stopPropagation();
       const action = el.dataset.quick;
@@ -3186,7 +3395,10 @@ const scenarioSelection = (() => {
           if (el.value === 'auto') contextRows.delete(key);
           else contextRows.set(key, el.value);
           break;
-        case 'online': book.policy.estimate = el.checked; break;
+        case 'online':
+          book.policy.estimate = el.checked;
+          if (personal) saveTrial();
+          break;
         case 'reset': clearChoices(); break;
         case 'compare': return compareChoices(q);
         case 'level':
@@ -3521,7 +3733,9 @@ const scenarioSelection = (() => {
         'title="导出筛选范围内的场景、负载、测试数据和建议配置，包含折叠行。' +
           (summaryOnly ? '' : '请从场景详情导出核对依据。') + '"'
       );
-      $('boardtools').innerHTML = aiEntry + (summaryOnly
+      const boardOptions = btn('boardColumns',ico('tune',15)+'列设置','plain') +
+        btn('exportBoardCols',ico('download',15)+'导出当前列','plain');
+      $('boardtools').innerHTML = aiEntry + boardOptions + (summaryOnly
         ? exportButton
         : btn('help', ico('book') + '推荐规则', 'plain') +
           btn('taxonomy', ico('layers') + '场景定义', 'plain') +
@@ -3627,11 +3841,11 @@ const scenarioSelection = (() => {
     }
     function headOfBook() {
       const ask = boardAsk(),
-        two = bookGoal() === 'both';
+        two = bookGoal() === 'both', metrics = boardMetrics;
       const cell = (a, b = '') => '<th scope="col">' + a + (b ? '<small>' + b + '</small>' : '') + '</th>';
-      return `<colgroup><col class="a1"><col class="a2"><col class="a3"><col class="descCol"><col class="loadcol"><col class="contextCol">${two ? '<col class="gcol">' : ''}${ask ? '' : '<col class="peakcol">'}<col class="ncol"><col class="outcol"><col class="fcol"><col class="tcol"><col class="modelcol"><col class="cardcol"><col class="lastcol"></colgroup>
- <thead><tr class="h1"><th colspan="4" scope="colgroup">业务场景</th><th colspan="${3 + Number(two) + Number(!ask)}" scope="colgroup">${ask ? '客户需求' : '业务负载与承载'}</th><th colspan="3" scope="colgroup">测试数据</th><th colspan="2" scope="colgroup" title="${ask ? '当前门限下的首选配置' : '标注已选的行只显示指定资源，尚无建议并发'}">建议配置</th><th rowspan="2" class="action" scope="col">初筛结果</th></tr>
- <tr class="h2">${cell('一级场景') + cell('二级场景') + cell('三级场景') + cell(summaryOnly ? '场景描述' : '场景描述 ' + ico('pen', 12)) + cell('输入 / 输出', '公共前缀') + cell('可复用上下文', '前缀数量 G') + (two ? cell('模式') : '') + (ask ? '' : '<th scope="col" title="预留余量前，满足本次门限的最高实测并发">最高实测<small>达标并发</small></th>') + cell(ask ? '目标并发' : '建议并发', !ask && book.policy.estimate ? '参考在线人数' : '') + cell('输出吞吐', 'Token/s') + cell('TTFT', columnStat(book.policy,bookGoals(),'F') + ' · s') + cell('TPOT', columnStat(book.policy,bookGoals(),'P') + ' · ms') + cell('模型 / 版本') + cell('卡型 / PD')}</tr></thead>`;
+      return `<colgroup><col class="a1"><col class="a2"><col class="a3"><col class="descCol"><col class="loadcol"><col class="contextCol">${two ? '<col class="gcol">' : ''}${ask ? '' : '<col class="peakcol">'}<col class="ncol">${metrics.map(col=>'<col data-width-id="'+col.id+'" style="width:'+col.width+'px">').join('')}<col class="modelcol"><col class="cardcol"><col class="lastcol"></colgroup>
+ <thead><tr class="h1"><th colspan="4" scope="colgroup">业务场景</th><th colspan="${3 + Number(two) + Number(!ask)}" scope="colgroup">${ask ? '客户需求' : '业务负载与承载'}</th><th colspan="${metrics.length}" scope="colgroup" class="testGroup"><span>测试数据</span>${btn('boardColumns',ico('tune',14)+'<span>列设置</span>','groupCols','','aria-label="测试数据列设置"')}</th><th colspan="2" scope="colgroup" title="${ask ? '当前门限下的首选配置' : '标注已选的行只显示指定资源，尚无建议并发'}">建议配置</th><th rowspan="2" class="action" scope="col">初筛结果</th></tr>
+ <tr class="h2">${cell('一级场景') + cell('二级场景') + cell('三级场景') + cell(summaryOnly ? '场景描述' : '场景描述 ' + ico('pen', 12)) + cell('输入 / 输出', '公共前缀') + cell('可复用上下文', '前缀数量 G') + (two ? cell('模式') : '') + (ask ? '' : '<th scope="col" title="预留余量前，满足本次门限的最高实测并发">最高实测<small>达标并发</small></th>') + cell(ask ? '目标并发' : '建议并发', !ask && book.policy.estimate ? '参考在线人数' : '') + metrics.map(boardHeader).join('') + cell('模型 / 版本') + cell('卡型 / PD')}</tr></thead>`;
     }
     const tagsOf = (d) =>
       d.custom
@@ -3652,7 +3866,7 @@ const scenarioSelection = (() => {
       const d = rows[0].d,
         is1 = kind === 1;
       const labels = uniq(rows.map((z) => (is1 ? z.d.B : z.d.name))).join('　·　');
-      return `<th scope="row" class="tier${kind}">${layerButton(is1 ? d.a : d.b, is1 ? d.A : d.B, true)}</th><td colspan="${(bookGoal() === 'both' ? 14 : 13) + Number(!boardAsk()) - kind}" class="shortsum">${btn('fold', '<span>' + esc(labels) + '</span><span>' + rows.filter((z) => (z.ask ? z.reco : z.c.chosen.suggested)).length + ' / ' + rows.length + ' 项有建议</span>', 'widefold', is1 ? d.a : d.b)}</td>`;
+      return `<th scope="row" class="tier${kind}">${layerButton(is1 ? d.a : d.b, is1 ? d.A : d.B, true)}</th><td colspan="${(bookGoal() === 'both' ? 14 : 13) + Number(!boardAsk()) + boardMetrics.length - 3 - kind}" class="shortsum">${btn('fold', '<span>' + esc(labels) + '</span><span>' + rows.filter((z) => (z.ask ? z.reco : z.c.chosen.suggested)).length + ' / ' + rows.length + ' 项有建议</span>', 'widefold', is1 ? d.a : d.b)}</td>`;
     }
 
     // 主表与场景表 CSV 共用逐行结果。建议档、展示指标对应的实测档和最高达标档可不同。
@@ -3755,6 +3969,9 @@ const scenarioSelection = (() => {
         }
       }
       if (note && !c.chosen?.manual && !result.some((v) => v.includes(note))) result.push(note);
+      if (!ask && c.chosen.comparison) result.push(c.chosen.comparison);
+      if (personal && !ask && c.chosen.publishedChoice) result.unshift('采用管理员建议');
+      else if (personalTrial(book.policy)) result.unshift('个人试算');
       rows.push(contextNames.get(s.contextMode), measured?.g ?? '—',
         statText(s,goal,'F'),statText(s,goal,'P'),s[goal+'F'],s[goal+'P'],
         [...result,tailWarning(measured,c.L)].filter(Boolean).join(' · '));
@@ -3774,14 +3991,10 @@ const scenarioSelection = (() => {
   <td class="noteCell" rowspan="${span}">${btn('noteEdit', '<span>' + esc(d.note || '添加描述') + '</span>' + ico('pen', 13), 'inlineNote' + (!d.note ? ' noteEmpty' : ''), d.id, 'aria-label="编辑' + esc(d.name) + '的场景描述" title="' + esc(d.note || '添加描述') + '"')}</td>
   <td class="bload" rowspan="${span}">${btn('scene', '<span>' + v.load + '</span><small>' + v.prefix + '</small>', 'loadlink', d.id, 'data-goal="' + goal + '" title="调整输入、输出和公共前缀"')}</td>`;
       const peak = ask ? '' : `<td class="bpeak${v.highest ? '' : ' r8empty'}" title="预留余量前的最高实测达标并发，不代表持续承载能力">${v.highest ?? '—'}</td>`;
-      const observed = !ask && v.measured && !v.suggestion && v.measured.c !== v.highest;
+      const observed = !ask && v.measured && !v.suggestion;
+      const evidenceLevel = observed ? '<small class="observation">参考 '+esc(v.measured.c)+' 并发</small>' : '';
       const detailTitle = (text) => summaryOnly ? '' : ` title="${esc(text)}"`;
-      const test = ['out', 'f', 't']
-        .map(
-          (key, i) =>
-            `<td class="meas ${v.measured ? riskColor(v.measured, c.L, key) : 'r8empty'}"${detailTitle(v.evidence)}>${v.numbers[i]}${i && two && columnStat(s,bookGoals(),i===1?'F':'P')==='按行口径' ? '<small>'+statText(s,goal,i===1?'F':'P')+'</small>' : ''}${observed && i === 0 ? '<small>' + v.measured.c + ' 并发</small>' : ''}</td>`
-        )
-        .join('');
+      const test = boardMetrics.map((col,i)=>boardCell(q,v.measured,col,i ? '' : evidenceLevel)).join('');
       const descr = v.candidate
         ? (!ask && !v.suggestion
             ? '仅标识已选资源，尚无建议并发。'
@@ -3823,6 +4036,9 @@ const scenarioSelection = (() => {
           btn('scene', result + ico('arrow', 13), 'openCase', d.id, 'data-goal="' + goal + '" aria-label="' +
             rowLabel(q) + ' ' + reason + (ask ? ' 查看方案对照' : ' 查看承载核对') + '" title="' + esc(step) + '"');
       const tail = tailWarning(v.measured,c.L);
+      const comparison = !ask && c.chosen.comparison
+        ? '<small class="adviceCompare">'+esc(c.chosen.comparison)+'</small>'
+        : personal && !ask && c.chosen.publishedChoice ? '<small class="adviceCompare">采用管理员建议</small>' : '';
       return (
         fixed + contextCell(q, v) +
         (two ? '<td class="glabel">' + tag(intentName(goal), goal === 'fast' ? 'teal' : 'blue') + '</td>' : '') +
@@ -3831,7 +4047,7 @@ const scenarioSelection = (() => {
         test +
         config('bmodel', v.model) +
         config('bcard', v.device) +
-        `<td class="baction${!ask && publicEntry ? ' staticResult' : ''}">${action}${tail ? '<small class="tailRisk">'+esc(tail)+'</small>' : ''}</td>`
+        `<td class="baction${!ask && publicEntry ? ' staticResult' : ''}">${action}${comparison}${tail ? '<small class="tailRisk">'+esc(tail)+'</small>' : ''}</td>`
       );
     }
 
@@ -3892,12 +4108,12 @@ const scenarioSelection = (() => {
 
     // Native Tab scrolling counts controls underneath sticky headers and columns as visible.
     $('matrix').addEventListener('focusin', ({ target, currentTarget: matrix }) => {
-      if (!target.matches(':focus-visible') || !target.closest('tbody')) return;
+      if (!target.matches(':focus-visible') || !target.closest('tbody,thead')) return;
       const group = matrix.querySelector('.h1 th');
       if (!group?.offsetWidth) return; // The mobile cards have no frozen header.
       const box = target.getBoundingClientRect();
       const top = matrix.querySelector('.h2 th').getBoundingClientRect().bottom + 4;
-      if (box.top < top) matrix.scrollTop -= Math.ceil(top - box.top);
+      if (target.closest('tbody') && box.top < top) matrix.scrollTop -= Math.ceil(top - box.top);
       if (target.closest('.tier1, .tier2, .tier3, .noteCell') || matrix.scrollWidth <= matrix.clientWidth) return;
       const left = group.getBoundingClientRect().right + 4;
       const right = matrix.getBoundingClientRect().left + matrix.clientLeft + matrix.clientWidth - 4;
@@ -3905,11 +4121,18 @@ const scenarioSelection = (() => {
       else if (box.right > right) matrix.scrollLeft += Math.ceil(box.right - right);
     }, { signal });
 
+    function sizeBoard(table) {
+      // Only metric columns are variable. Keep the frozen pane at its existing size.
+      const width = boardMetricList().reduce((sum,col)=>sum+col.width,0);
+      table.style.setProperty('--board-metrics',width+'px');
+    }
     function fitMatrix(root) {
       const t = root.querySelector('.big');
       const supply = !boardAsk();
       const compact = smallDesktop.matches || (supply && mediumSupply.matches);
-      if (!t || !compact) return;
+      if (!t) return;
+      sizeBoard(t);
+      if (!compact) return;
       t.classList.add('condensed5');
       // Only the supply view omits the two configuration columns. Keep the scene group intact.
       if (!supply) return;
@@ -3927,15 +4150,17 @@ const scenarioSelection = (() => {
       }, { signal });
     }
 
-    function drawRows(keep = false) {
+    function drawRows(keep = false, columnsOnly = false) {
       const m = $('matrix'),
         y = m.scrollTop,
         x = m.scrollLeft;
-      rendered = visibleRows();
+      if (!columnsOnly) rendered = visibleRows();
+      boardMetrics = boardMetricList();
 
       $('foldAll').innerHTML = book.collapsed.size ? ico('down', 14) + '展开全部' : ico('arrow', 14) + '收起全部';
       $('foldAll').disabled = !rendered.length;
-      $('boardtools').querySelector('[data-act="exportBook"]').disabled = !rendered.length;
+      for (const action of ['exportBook','exportBoardCols'])
+        $('boardtools').querySelector('[data-act="'+action+'"]').disabled = !rendered.length;
       m.innerHTML = rendered.length
         ? `<table class="big ${boardAsk() ? '' : book.policy.estimate ? 'supply estOn' : 'supply'} ${bookGoal() === 'both' ? 'twins' : ''}" aria-label="三级业务场景、负载、测试数据与建议配置">${headOfBook()}${renderBody(rendered)}</table>`
         : `<div class="empty"><div class="emptyIcon">${ico('search', 24)}</div><h3>当前筛选没有匹配的场景</h3><p>可用场景名、模型名或输入输出长度检索。</p>${btn('clearSearch', '清除筛选', 'plain')}</div>`;
@@ -4004,7 +4229,7 @@ const scenarioSelection = (() => {
         const latest = LAB_SHARED.sceneLimits();
         const nextAdvice = LAB_SHARED.sceneAdvice();
         if (latest.revision === published.revision && latest.versionId === published.versionId &&
-            advice.versionId === nextAdvice.versionId) return true;
+            advice.revision === nextAdvice.revision && advice.versionId === nextAdvice.versionId) return true;
         render();
         toast('公网门限或建议并发已更新，请核对新的选型结果后再导出。');
       } catch {
@@ -4024,7 +4249,8 @@ const scenarioSelection = (() => {
       return `<section class="limitPanel"><div class="limitVersion"><b>${esc(limitStamp(published))}</b>
         ${link('fillLimits', '填入公网值')}</div>${esc(limitsText(published.limits))}${history}</section>`;
     }
-    const settingsFooter = () => btn('close', '取消', 'plain') +
+    const settingsFooter = () => (personal ? btn('trialReset','恢复默认','link') : '') +
+      btn('close', '取消', 'plain') +
       btn('applySettings', '应用到全表', canPublishLimits ? 'plain' : 'primary') +
       (canPublishLimits ? btn('reviewLimits', '发布到公网', 'primary') : '');
     let pendingLimits;
@@ -4080,9 +4306,12 @@ const scenarioSelection = (() => {
       drawBoard();
       notify('已发布公网门限 v' + published.revision + '，公网用户刷新后生效。');
     }
-    function settings(focusOnline = false) {
+    function settings(focusOnline = false, reset = false) {
+      if (summaryOnly && !personal) return;
       pendingLimits = null;
-      const p = book.policy,
+      // Reset is a draft until Apply. Keep the selected hardware and the independent table layout.
+      settingDraft = reset ? {...baseFilters(),conf:book.policy.conf} : {...book.policy};
+      const p = settingDraft,
         ask = boardAsk();
       const lim = (k, l, u) => field(l, input('z' + k, l, p[k], u, 'min="0"'));
       const menu = (k, l, values) => field(l, select('z' + k, l, values, p[k]));
@@ -4124,16 +4353,17 @@ const scenarioSelection = (() => {
           ) +
           '</div>';
       openD(
-        '全表设置',
+        personal ? '选型设置' : '全表设置',
         `<div id="limitReview" hidden></div><div id="limitFields">${limitPanel()}
  <p>${canPublishLimits ? '“应用到全表”仅供本地试算。“发布到公网”只更新两档时延门限及其统计口径。' :
+          personal ? (reset ? '已填入默认条件，点击“应用到全表”生效。' : '仅在当前标签页试算。性能目标和拐点规则对两个页签生效，不改变管理员发布的门限与建议。') :
           '性能目标和拐点规则对两种推荐方式同时生效。负载和并发可逐行调整。'}</p>
  <div class="spread"><h3>性能目标</h3><div class="cluster">${link('allStats','全部 P90','p90')}${link('allStats','全部平均','avg')}</div></div><div id="limitError" role="alert" class="red"></div>
  ${dual('fast', 'teal')}${dual('bulk', 'blue')}<div class="gtrow alone">${lim('min', '最低输出吞吐，填 0 表示不限', 'Token/s')}</div>
  ${kSettings(p)}
  <h3>${ask ? '候选配置范围' : '已部署资源'}</h3><div class="setgrid">${scopes}</div>
-  ${ask ? '<p class="note">默认评估全部匹配组。每行可限定前缀数、速率或采样组。跨组结果需按相同条件复测。</p>' : onlineSetting(p)}<div id="setErr" role="alert" class="red"></div></div>`,
-        settingsFooter()
+  ${ask ? '<p class="note">默认评估全部匹配组。跨组结果需按相同条件复测。</p>' : onlineSetting(p)}<div id="setErr" role="alert" class="red"></div></div>`,
+        settingsFooter(), false, 'settings'
       );
       kSync(true);
       if (!ask && focusOnline) {
@@ -4142,6 +4372,7 @@ const scenarioSelection = (() => {
       }
     }
     function applySettings() {
+      if (!settingDraft || (summaryOnly && (!personal || !isLive() || !lcFresh() || !freshLimits()))) return;
       const p = boardPolicyDraft();
       if (kneeValidate(p)) {
         kSync();
@@ -4159,10 +4390,15 @@ const scenarioSelection = (() => {
         $('setErr').textContent = err;
         return;
       }
+      if (personal) {
+        if (!validTrialPolicy(p)) { $('setErr').textContent='请确认选型条件和当前可用资源。'; return; }
+        selectedConfigs.clear();
+        storeError = '';
+      }
       book.policy = p;
       closeD();
       drawBoard();
-      notify('已按全表设置重新匹配。');
+      notify(personal ? '已按当前条件重新匹配，仅本标签页生效。' : '已按全表设置重新匹配。');
     }
 
     function bookHeaders() {
@@ -4179,14 +4415,29 @@ const scenarioSelection = (() => {
         '可复用上下文', '实测前缀数量 G', 'TTFT 统计口径','TPOT 统计口径','TTFT 门限 s','TPOT 门限 ms','初筛结果',
       ]);
     }
-    function exportBook() {
+    function exportBook(visible = false) {
       if (!rendered.length) return;
       const h = bookHeaders(),
-        data = rendered.map((x) => sceneCells(x).rows);
+        cells = rendered.map(sceneCells), data = cells.map(cell=>cell.rows);
+      if (visible) {
+        const metrics = boardMetricList(), offset = bookGoal() === 'both' ? 7 : 6;
+        const headers = metrics.map(boardMetricTitle);
+        const context = ['判定来源','最低输出吞吐（Token/s）','时延余量（%）','拐点规则','在线估算占比（%）'];
+        h.splice(offset,3,...headers);
+        h.push(...context);
+        for (const [i,x] of rendered.entries()) {
+          const measured = cells[i].measured, p = book.policy;
+          data[i].splice(offset,3,...metrics.map(col=>boardValue(measured,col,x.c.L) ?? '—'));
+          const source = !x.ask && x.c.chosen.publishedChoice
+            ? '采用管理员建议 v'+advice.revision+' · '+limitFileTag(p) : limitFileTag(p);
+          data[i].push(source,p.min,x.ask?0:p.reserve,kneeOn(p)?kneeMode(p)+' · '+kRule(p):'关闭',
+            !x.ask && p.estimate ? p.share : '—');
+        }
+      }
       const scene = boardAsk() ? '按需求选配置' : '按资源查承载';
       const tier = bookGoal() === 'both' ? '两种对照' : intentName(bookGoal());
       const trend = !boardAsk() && rendered.some((x) => x.c.chosen.trendOnly && x.c.chosen.suggested);
-      const name = ['Performance_LAB', '业务场景表', scene, tier, trend ? '仅供趋势参考' : '选型初筛',
+      const name = ['Performance_LAB', visible ? '业务场景表_当前列' : '业务场景表', scene, tier, trend ? '仅供趋势参考' : '选型初筛',
         limitFileTag(book.policy), ...(advice?.revision ? ['建议v' + advice.revision + '-' + advice.versionId] : [])].join('_');
       if (!downloadFile(name + '.csv', [h, ...data].map((a) => a.map(exportValue).join(',')).join('\r\n'), 'text/csv', 'book')) return;
       notify(
@@ -4238,18 +4489,29 @@ const scenarioSelection = (() => {
         case 'checkTrial':
           decisionTrial();
           return;
+        case 'trialReset':
+          if (personal && settingDraft && freshLimits()) settings(false,true);
+          return;
         case 'applySettings':
           applySettings();
           return;
+        case 'boardColumns': columnSettings(true); return;
+        case 'exportBoardCols': exportBook(true); return;
         case 'columns': columnSettings(); return;
         case 'exportCols': exportVisibleColumns(); return;
         case 'saveCols':
-          saveColumns(draftColumns);
+          if (!draftColumns?.ids.length) return;
+          if (editingBoard) saveBoardColumns(draftColumns);
+          else saveColumns(draftColumns);
           closeD();
-          showColumns();
+          showColumns(editingBoard);
           return;
         case 'columnPreset':
-          if (Object.hasOwn(presets,v)) draftColumns.ids=presets[v][1].split(' ');
+          if (editingBoard && v==='custom') {
+            $('findMetric').value='';
+            if (customBoard) draftColumns={ids:[...customBoard.ids],widths:{...customBoard.widths}};
+            $('findMetric').focus();
+          } else if (Object.hasOwn(currentViews(),v)) draftColumns.ids=currentViews()[v][1].split(' ');
           paintColumnChoices();
           return;
         case 'columnUp':
@@ -4258,7 +4520,7 @@ const scenarioSelection = (() => {
           paintColumnChoices();
           return;
         case 'resetCols':
-          draftColumns=defaultColumns();
+          draftColumns=editingBoard ? {ids:boardDefault(),widths:{}} : defaultColumns();
           $('findMetric').value='';
           paintColumnChoices();
           return;
@@ -4912,12 +5174,11 @@ const scenarioSelection = (() => {
           return false;
       return true;
     }
-    // Persist user inputs and scenario definitions only. Shared browser sessions
-    // on the public endpoint use tab-local preferences; summary-only accounts neither load nor save them.
+    // Only named members persist trial conditions. Summary roles never read editor preferences.
     function startStore() {
       storeKey = ['performanceLAB.scene.v1', LAB_SHARED.mode || 'offline', location.pathname].join('.');
       restoreState(null);
-      if (summaryOnly) return;
+      if (summaryOnly) { readTrial(); return; }
       let saved;
       try {
         storage = publicEntry ? sessionStorage : localStorage;
@@ -4949,6 +5210,7 @@ const scenarioSelection = (() => {
       }
     }
     function persist() {
+      if (personal) { saveTrial(); return; }
       if (summaryOnly || !storage || !isLive()) return;
       try {
         const next = JSON.stringify(sceneState());
@@ -4969,7 +5231,7 @@ const scenarioSelection = (() => {
     }
     const localMsg = () =>
       summaryOnly
-        ? '主表只读，筛选仅本次有效'
+        ? personal ? '试算仅在当前标签页生效，列设置按账号保存在此浏览器' : '主表只读，列设置和筛选仅本次有效'
         : canKeep
           ? publicEntry
             ? '场景和选型条件仅保存在当前标签页'
@@ -4984,20 +5246,28 @@ const scenarioSelection = (() => {
         '</div>';
     }
     function updateMessage() {
+      const hint = $('notice');
+      hint.hidden = !storeError;
+      hint.textContent = storeError;
       if (published) {
         const stamp = $('limitStamp');
+        if (personal) {
+          const active = personalTrial(book.policy);
+          stamp.hidden=false;
+          stamp.classList.toggle('trial',active);
+          stamp.textContent=(active?'个人试算 · 基于公网':'公网默认')+' v'+published.revision;
+          stamp.title='公网门限　'+limitsText(published.limits)+' · 建议 v'+advice.revision;
+          return;
+        }
         const trial = trialLimits(book.policy);
         stamp.hidden = !trial;
         stamp.classList.toggle('trial', trial);
         stamp.textContent = trial ? '本地试算 · 未发布' : '';
         stamp.title = trial ? '当前公网门限　' + limitsText(published.limits) : '';
       }
-      const hint = $('notice');
-      hint.hidden = !storeError;
-      hint.textContent = storeError;
     }
     function checkRevision() {
-      if (isLive() && !document.hidden && lcFresh() && (summaryOnly || $('modal').hidden)) freshLimits();
+      if (isLive() && !document.hidden && lcFresh() && boardPanel.hidden) freshLimits();
     }
     window.addEventListener(
       'storage',
@@ -5475,7 +5745,7 @@ const scenarioSelection = (() => {
  </section>`;
     }
     function kInput() {
-      const config = book.policy;
+      const config = settingDraft || book.policy;
       return {
         gainOn: $('zgainOn').checked,
         delayOn: $('zdelayOn').checked,
@@ -5539,7 +5809,7 @@ const scenarioSelection = (() => {
         tryEl.textContent = '当前筛选下没有可试算的场景。';
         return;
       }
-      const trial = { ...current.s, ...limitsOf(boardPolicyDraft()), ...k },
+      const trial = defaultFor(current.d, book.method, current.goal, boardPolicyDraft()),
         data = automaticResult(trial);
       const scan = boardAsk() ? kScanFor(trial, data, data.focus, trial.goal) : data.chosen?.scan;
       tryEl.textContent =
@@ -5553,7 +5823,7 @@ const scenarioSelection = (() => {
             : scan?.spans.length
               ? '未触发'
               : '缺少可比实测档位')) +
-        '。仅试算拐点规则，其他条件沿用已应用设置。';
+        '。按当前填写的条件预览，应用后更新全表。';
     }
     function kShort(t, r) {
       if (!t) return '';
@@ -6197,33 +6467,77 @@ const scenarioSelection = (() => {
       } else if (configs[s.conf]) context.push(configName(configs[s.conf]));
       if (goal === 'fast' || goal === 'bulk') context.push(''+intentName(goal)+'，首字 '+statText(s,goal,'F')+' ≤ ' + s[goal + 'F'] + ' 秒，逐 Token '+statText(s,goal,'P')+' ≤ ' + s[goal + 'P'] + ' 毫秒');
       else context.push(limitsText(s));
+      if (personal) {
+        const compare = !ask && bookGoals().some(g=>sceneTrialChanges(s,activeLimits(),g));
+        context.push(personalTrial(s) ? (compare ? '个人试算，变更判定条件的档位以已发布建议为对照' : '个人试算') : '公网默认');
+        if (s.min) context.push('最低输出吞吐 '+s.min+' Token/s');
+        if (kneeOn(s)) context.push(kneeMode(s)+'，'+kRule(s));
+        if (!ask) {
+          context.push('时延预留 '+s.reserve+'%');
+          if (s.estimate) context.push('同时请求占比 '+s.share+'%');
+        } else {
+          for (const [key,label] of [['path','路径'],['ver','软件版本'],['pd','部署形态']])
+            if (s[key] !== '*') context.push(label+' '+s[key]);
+          context.push('候选优先级 '+({balanced:'随性能模式排序',cards:'少用卡优先',eff:'单卡效率优先'})[s.ranking]);
+        }
+        context.push('无法使用的试算条件请单独标明');
+      }
       const draft = context.length ? '请按页面条件试算' + (ask ? '可选配置' : '业务覆盖') + '。' +
         context.join('，') + '。这些是试算条件，实际需求还需核实。' : '';
       if (detail) closeScene();
       window.labAI.openScene(draft);
     }, true);
 
-    // Only the table is interactive in summary mode. Do not bind any detail or edit handlers.
+    // Summary roles share only the board projection. No scene editor, raw record or publisher handlers.
+    bindColumnEvents();
     if (summaryOnly) {
       $('work').remove();
       $('modal').remove();
-      const allowed = new Set(['bookMode', 'bGoal', 'fold', 'foldAll', 'clearSearch', 'exportBook']);
-      workspace.addEventListener('click', (e) => {
+      const allowed = new Set(['bookMode','bGoal','fold','foldAll','clearSearch','exportBook','boardColumns','exportBoardCols']);
+      const columnActions = new Set(['columnPreset','columnUp','columnDown','resetCols','saveCols']);
+      const trialActions = new Set(['allStats','fillLimits','applySettings','trialReset']);
+      workspace.addEventListener('click', e => {
+        if (!isLive()) return;
+        if (e.target === boardPanel) { closeD(); return; }
         const el = e.target.closest('[data-act]');
-        if (allowed.has(el?.dataset.act) && isLive()) boardClick(el.dataset.act, el.dataset.id);
+        if (!el) return;
+        const {act,id} = el.dataset;
+        if (boardPanel.hidden) {
+          if ((act === 'bookMode' && !['ask','supply'].includes(id)) ||
+              (act === 'bGoal' && !['fast','bulk','both'].includes(id))) return;
+          if (allowed.has(act) || (act === 'settings' && personal && el.closest('#bFilter') && freshLimits()))
+            boardClick(act,id);
+          return;
+        }
+        if (!boardPanel.contains(el)) return;
+        if (act === 'close') return closeD();
+        if (boardPanel.dataset.scope==='columns' && columnActions.has(act)) return boardClick(act,id);
+        if (!personal || boardPanel.dataset.scope!=='settings') return;
+        if (trialActions.has(act)) return boardClick(act,id);
+        if (act==='kChoice' && ['prefer','strict'].includes(id)) {
+          $('kSelector').dataset.mode=id;
+          kSync(true);
+          $('kSelector').querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+        }
       });
-      workspace.addEventListener('input', ({ target }) => {
-        if (target.id === 'bSearch' && isLive()) searchBook(target.value);
-      });
-      workspace.addEventListener('change', ({ target }) => {
-        if ((target.id === 'bStatus' || target.id === 'bConf') && isLive()) boardChange(target);
-      });
+      function boardInput({target,type}) {
+        if (!isLive()) return;
+        if (!boardPanel.hidden) {
+          if (personal && boardPanel.dataset.scope==='settings' && boardPanel.contains(target) &&
+              target.id.startsWith('z')) kSync(target.matches('.latencyStat'));
+          return;
+        }
+        if (target.id==='bSearch' && type==='input') searchBook(target.value);
+        if (type==='change' && (target.id==='bStatus' || target.id==='bConf')) boardChange(target);
+      }
+      workspace.addEventListener('input',boardInput);
+      workspace.addEventListener('change',boardInput);
+      workspace.addEventListener('keydown',drawerKeys);
       startStore();
       bootBoard();
       return;
     }
 
-    bindColumnEvents();
     root.addEventListener('keydown', (e) => {
       if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.dot5')) {
         e.preventDefault();
@@ -6514,17 +6828,13 @@ const scenarioSelection = (() => {
     }
     for (const ev of ['mouseover', 'focusin', 'mouseout', 'focusout'])
       root.addEventListener(ev, (e) => pointHover(e, ['mouseover', 'focusin'].includes(ev)));
-    root.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && e.target.dataset && e.target.dataset.gate) {
-        e.target.blur();
-        return;
-      }
-      if (sceneKeys(e)) return;
+    function drawerKeys(e) {
+      if (boardPanel.hidden) return;
       if (e.key === 'Escape') {
-        if (!$('modal').hidden) closeD();
+        closeD();
         return;
       }
-      if (e.key === 'Tab' && !$('modal').hidden) {
+      if (e.key === 'Tab') {
         const nodes = Array.from(
             $('drawer').querySelectorAll(
               'button:not([disabled]), input:not([disabled]), textarea, select:not([disabled]), a[href], summary'
@@ -6540,6 +6850,14 @@ const scenarioSelection = (() => {
           a.focus();
         }
       }
+    }
+    root.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.dataset && e.target.dataset.gate) {
+        e.target.blur();
+        return;
+      }
+      if (sceneKeys(e)) return;
+      drawerKeys(e);
       if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('point')) {
         e.preventDefault();
         e.target.dispatchEvent(new MouseEvent('click', { bubbles: true }));

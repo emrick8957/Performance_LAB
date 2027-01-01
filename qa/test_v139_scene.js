@@ -91,8 +91,8 @@ async function ui() {
     act('columnUp','qps'); act('saveCols');
     assert.deepEqual(ids().slice(-2),['qps','perTotal']);
     assert(!ids().includes('f'));
-    const grip=q('th[data-col="qps"] .columnGrip');
-    const width=()=>parseInt(q('col[data-width-id="qps"]').style.width);
+    const grip=table().querySelector('th[data-col="qps"] .columnGrip');
+    const width=()=>parseInt(table().querySelector('col[data-width-id="qps"]').style.width);
     const before=width();
     grip.dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
     assert(width()>before);
