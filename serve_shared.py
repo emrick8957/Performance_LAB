@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import sqlite3
 from threading import Lock, Thread
-from time import monotonic_ns
+from time import perf_counter_ns
 from bisect import bisect_left
 from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
@@ -460,7 +460,7 @@ class _MeasuredSite:
         self.app = app
         self.team_lock = team_lock
         self._guard = Lock()
-        self._started = monotonic_ns()
+        self._started = perf_counter_ns()
         self._active = self._arrivals = 0
         self._rows = {}
 
@@ -468,7 +468,7 @@ class _MeasuredSite:
         if env.get("PATH_INFO") == "/healthz":
             return self.app(env, start)
         key = _operation(env)
-        began = monotonic_ns()
+        began = perf_counter_ns()
         with self._guard:
             self._arrivals += 1
             self._active += 1
@@ -490,7 +490,7 @@ class _MeasuredSite:
                 outcome = code[0] + "xx" if code[:1] in ("2", "3", "4", "5") else "exception"
                 return result
             finally:
-                elapsed = monotonic_ns() - began
+                elapsed = perf_counter_ns() - began
                 with self._guard:
                     self._active -= 1
                     if key not in self._rows:
@@ -510,7 +510,7 @@ class _MeasuredSite:
 
     def snapshot(self):
         with self._guard:
-            return dict(uptimeMs=(monotonic_ns() - self._started) // 1_000_000,
+            return dict(uptimeMs=(perf_counter_ns() - self._started) // 1_000_000,
                         arrivals=self._arrivals, active=self._active, limitsMs=self.limits_ms,
                         operations={k: dict(v, bins=v["bins"].copy()) for k, v in self._rows.items()})
 

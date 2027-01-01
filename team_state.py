@@ -180,10 +180,11 @@ class TeamLock:
         if sample is None:
             return self._lock.__enter__()
         if not sample.depth:
-            start = time.monotonic_ns()
+            # Use the same high-resolution clock as request totals, also on Windows Python 3.11.
+            start = time.perf_counter_ns()
         acquired = self._lock.__enter__()
         if not sample.depth:
-            sample.entered = time.monotonic_ns()
+            sample.entered = time.perf_counter_ns()
             sample.wait += sample.entered - start
         sample.depth += 1
         return acquired
@@ -194,7 +195,7 @@ class TeamLock:
             if sample is not None:
                 sample.depth -= 1
                 if not sample.depth:
-                    sample.hold += time.monotonic_ns() - sample.entered
+                    sample.hold += time.perf_counter_ns() - sample.entered
         finally:
             self._lock.__exit__(*args)
 
