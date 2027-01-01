@@ -220,7 +220,8 @@ def run():
                 return control(env, start)
 
             server = create_server(gateway, host="127.0.0.1", port=0, threads=3)
-            Thread(target=server.run, daemon=True).start()
+            worker = Thread(target=server.run, daemon=True)
+            worker.start()
             endpoint = f"http://127.0.0.1:{server.effective_port}"
             context = browser.new_context(viewport={"width": 1440, "height": 1000})
             retired = []
@@ -242,7 +243,12 @@ def run():
                 assert not retired, role
             finally:
                 context.close()
-                server.close()
+                # Avoid closing a socket while Windows select() is polling it.
+                # Finish requests, then close on the Waitress event-loop thread.
+                server.task_dispatcher.shutdown()
+                server.trigger.pull_trigger(server.close)
+                worker.join(timeout=10)
+                assert not worker.is_alive(), f"navigation server still running for {role}"
         browser.close()
 
 

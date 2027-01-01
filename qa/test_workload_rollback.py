@@ -31,12 +31,25 @@ def rollback_probe(root, db, suite_id):
         browser = pw.chromium.launch(executable_path=os.environ["PLAYWRIGHT_CHROMIUM_EXECUTABLE"])
         page = browser.new_page()
         open_admin(page, url)
-        assert "V1.1.17-compat" in page.title()
-        assert "仅可查看" in page.locator("#content").inner_text()
-        assert not page.locator("#content [data-workload]").count()
+        legacy = "V1.1.17-compat" in page.title()
+        if legacy:
+            assert "仅可查看" in page.locator("#content").inner_text()
+            assert not page.locator("#content [data-workload]").count()
+        else:
+            assert "V1.3.8-compat" in page.title()
+            assert page.locator('#content [data-workload="edit"][data-key="W08"]').count() == 1
         assert "QA deleted workload" not in page.locator("#content").inner_text()
         assert page.locator("#content tbody tr").first.locator("td").first.inner_text() == "W08"
         browser.close()
+
+    if not legacy:
+        # This reader only supports P90. It must omit historical mixed
+        # policies without renumbering or rewriting them.
+        current = store.scene_limits(history=True)
+        assert [v["revision"] for v in current["history"]] == [2, 0]
+        assert all(len(v["limits"]) == 4 for v in current["history"])
+        assert current["limits"] == shared_store.SCENE_DEFAULTS
+        print("PASS P90 rollback skips mixed history without renumbering")
 
     enabled = deepcopy(state)
     enabled["workloadCatalog"]["disabled"].remove("W09")
@@ -55,11 +68,14 @@ def rollback_probe(root, db, suite_id):
         (enabled, False, (InvalidWorkspace, ForbiddenChange)),
         (added, False, (InvalidWorkspace, ForbiddenChange)),
         (ordered, False, (ForbiddenChange,)),
-        (stale_backup, True, (ForbiddenChange,)),
+        (stale_backup, True, (ForbiddenChange,) if legacy else (InvalidWorkspace,)),
         (changed_pressure, False, (ForbiddenChange,)),
     ):
         try:
-            store.save(start["revision"], submitted, admin=True, restore=restore)
+            # The historical read-only package blocked even administrators.
+            # V1.3.8 supports catalog editing, so verify ordinary writer isolation
+            # and the admin guard against restores that would lose tombstones.
+            store.save(start["revision"], submitted, admin=legacy or restore, restore=restore)
         except errors:
             assert store.get(admin=True) == start
         else:
@@ -75,7 +91,7 @@ def rollback_probe(root, db, suite_id):
 
 def run(rollback):
     sys.path.insert(0, str(ROOT))
-    from shared_store import WorkspaceStore, empty_workspace, validate_workspace
+    from shared_store import SCENE_DEFAULTS, SCENE_STATS, WorkspaceStore, empty_workspace, validate_workspace
     from test_shared_store import suite
 
     with TemporaryDirectory() as tmp:
@@ -95,9 +111,19 @@ def run(rollback):
         state["fixedPressureCatalog"] = dict(version=1, changes=[
             dict(workloadId="W08", revision=1, default_data_num=96, default_concurrency=8, default_request_rate=0)])
         initial = store.save(0,state,admin=True,seed=True)
+        mixed = dict(SCENE_DEFAULTS, **SCENE_STATS)
+        mixed["fastFStat"] = "avg"
+        published = store.publish_scene_limits(dict(revision=0, versionId="default", limits=mixed))
+        restored = store.publish_scene_limits(dict(revision=1, versionId=published["versionId"],
+                                                   restoreFrom=0, restoreVersionId="default"))
         sid = state["suites"][0]["id"]
         subprocess.run([sys.executable, "-B", "-X", "utf8", __file__, str(rollback),
                         "--probe-db", str(db), "--suite", sid], check=True, timeout=90)
+        assert store.scene_limits(history=True) == restored
+        again_mixed = store.publish_scene_limits(dict(revision=2, versionId=restored["versionId"],
+                                                      restoreFrom=1, restoreVersionId=published["versionId"]))
+        assert again_mixed["limits"] == mixed
+        print("PASS re-upgrade retains mixed history and restores the exact policy")
         candidate = store.get(admin=True)
         assert candidate["revision"]==initial["revision"]+1
         again = candidate["workspace"]
